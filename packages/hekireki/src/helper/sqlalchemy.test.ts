@@ -1711,13 +1711,22 @@ model Pair {
   label String
 
   @@unique([seq, label])
+}
+model Indexed {
+  id    Int    @id
+  seq   Int    @default(autoincrement())
+  label String
+
+  @@index([seq])
+  @@unique([label, seq])
 }`,
     )
 
     // MySQL takes an AUTO_INCREMENT column only on a key of CREATE TABLE: the unique keys led by
-    // one are UniqueConstraints, written in it.
+    // one are UniqueConstraints, written in it. One keyed only after the table, by an Index, is
+    // left as it was, which MySQL would refuse with AUTO_INCREMENT.
     expect(code).toBe(
-      `from sqlalchemy import FetchedValue, String, UniqueConstraint
+      `from sqlalchemy import FetchedValue, Index, String, UniqueConstraint
 from sqlalchemy.dialects.mysql import BIGINT
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -1757,8 +1766,37 @@ class Pair(Base):
         UniqueConstraint("seq", "label", name="Pair_seq_label_key"),
         {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
     )
+
+class Indexed(Base):
+    __tablename__ = "Indexed"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    seq: Mapped[int] = mapped_column(server_default=FetchedValue())
+    label: Mapped[str]
+
+    __table_args__ = (
+        Index("Indexed_seq_idx", "seq"),
+        Index("Indexed_label_seq_key", "label", "seq", unique=True),
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
+    )
 `,
     )
+  })
+
+  it('writes no CreateColumn compiler where no MySQL column is AUTO_INCREMENT', () => {
+    const code = generateFor(
+      'mysql',
+      `model Indexed {
+  id  Int @id
+  seq Int @default(autoincrement())
+
+  @@index([seq])
+}`,
+    )
+
+    expect(code).toContain('    seq: Mapped[int] = mapped_column(server_default=FetchedValue())\n')
+    expect(code).not.toContain('CreateColumn')
+    expect(code).not.toContain('compiles')
   })
 
   it("is SQL Server's IDENTITY, which the model leaves to the database", () => {

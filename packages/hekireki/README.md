@@ -194,9 +194,11 @@ one) is `AUTO_INCREMENT` in the table the ORM makes, as Prisma Migrate makes it
 `hekireki-sqlalchemy` marks it `info={"auto_increment": True}`, which a `CreateColumn` compiler in
 the models module writes for MySQL and MariaDB. MySQL wants such a column to be a key when the table
 is made: `hekireki-sqlalchemy` writes a unique key led by it as a `UniqueConstraint`, inside
-`CREATE TABLE`, and SeaORM writes a `@unique` one there. A column covered by nothing more than an
-`@@index` (or, in SeaORM, a `@@unique`) is keyed only after the table, which MySQL refuses: make it
-`@unique` for these ORMs to create its table.
+`CREATE TABLE`, and SeaORM writes a `@unique` one there. A column keyed by nothing more than an
+`@@index` (or, in SeaORM, a `@@unique`) would be keyed only after the table, so it is left without
+`AUTO_INCREMENT`: make it `@unique` for these ORMs to create it as Prisma Migrate does. Alembic's
+`op.add_column` writes the column without the compiler, so a migration adding such a column to an
+existing table needs `ALTER TABLE ... MODIFY ... AUTO_INCREMENT` written by hand.
 
 On PostgreSQL, hand the `MapEnums` of the `DbContext` `hekireki-efcore` writes to Npgsql:
 `UseNpgsql(connectionString, AppDbContext.MapEnums)`, or `AppDbContext.MapEnums(builder)` on your

@@ -262,13 +262,26 @@ describe('buildSeaOrmAttributes', () => {
     },
   )
 
-  it('makes an autoincrement member of a composite key a MySQL AUTO_INCREMENT', () => {
-    const field = { ...autoincrementField('Int', null), name: 'seq', dbName: null, isUnique: false }
-    expect(buildSeaOrmAttributes(field, true, true, undefined, [], 'mysql')).toStrictEqual([
-      '    #[sea_orm(primary_key)]',
-      '    #[sea_orm(column_type = "custom(\\"int AUTO_INCREMENT\\")")]',
-    ])
-  })
+  // MySQL refuses an AUTO_INCREMENT column with no key in CREATE TABLE, where sea-orm writes only
+  // a `#[sea_orm(unique)]` one: a column under an `@@index`, a `@@unique` or a composite key keeps
+  // its type.
+  it.each([
+    ['not @unique', false, false, []],
+    ['a member of a composite key', true, true, ['    #[sea_orm(primary_key)]']],
+  ] as const)(
+    'leaves a MySQL autoincrement column %s as it was',
+    (_, isPk, isCompositePk, expected) => {
+      const field = {
+        ...autoincrementField('Int', null),
+        name: 'seq',
+        dbName: null,
+        isUnique: false,
+      }
+      expect(
+        buildSeaOrmAttributes(field, isPk, isCompositePk, undefined, [], 'mysql'),
+      ).toStrictEqual(expected)
+    },
+  )
 
   it('keeps a single autoincrement key to sea-orm auto_increment on MySQL', () => {
     const field = { ...autoincrementField('Int', null), name: 'id', dbName: null, isId: true }

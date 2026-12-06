@@ -590,7 +590,9 @@ function mysqlIntegerType(field: DMMF.Field) {
 // entity's primary key, which `create_table_from_entity` gives only a single key column, so
 // PostgreSQL's column is a custom `serial` (`bigserial` for a BigInt, `smallserial` for a
 // `@db.SmallInt`) and MySQL's a custom `<type> AUTO_INCREMENT` (`int unsigned AUTO_INCREMENT`),
-// as Prisma Migrate creates them. A CockroachDB column keeps its type.
+// as Prisma Migrate creates them. MySQL takes AUTO_INCREMENT only on a column keyed in CREATE
+// TABLE itself, which sea-orm writes for a `#[sea_orm(unique)]` one alone (an index comes after
+// the table), so a MySQL column without `@unique` keeps its type, as does a CockroachDB one.
 function serialColumnType(
   field: DMMF.Field,
   isPk: boolean,
@@ -599,6 +601,7 @@ function serialColumnType(
 ) {
   if ((isPk && !isCompositePk) || !isAutoincrement(field)) return null
   if (provider === 'mysql') {
+    if (!field.isUnique) return null
     const type = mysqlIntegerType(field)
     return type === null ? null : `custom("${type} AUTO_INCREMENT")`
   }
