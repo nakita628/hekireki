@@ -48,5 +48,14 @@ with Session(engine) as session:
     assert child is not None
     assert child.single_level is not None and child.single_level.id == 1, child.single_level
     assert child.parent is not None and child.parent.id == 1, child.parent
+    root = session.get(Groups, 1)
+    assert root is not None
+    assert [group.id for group in root.subgroups] == [2], root.subgroups
+    assert [group.id for group in root.children] == [2], root.children
+    session.add(Groups(id=3, is_root=False, single_level=root))
+    session.commit()
+    third = session.get(Groups, 3)
+    assert third is not None
+    assert (third.parent_id, third.parent_is_root) == (1, True), third
 
 print("ok: a key on a column prefix compiles as Prisma Migrate writes it, and groups loads its parent")
