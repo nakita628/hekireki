@@ -272,10 +272,10 @@ describe('djangoCode', () => {
 
 class User(models.Model):
     id = models.AutoField(primary_key=True)
-    name = models.TextField(default="anonymous")
+    name = models.TextField(default="anonymous", db_default="anonymous")
     age = models.IntegerField(null=True)
-    score = models.FloatField(default=-2.5)
-    active = models.BooleanField(default=True)
+    score = models.FloatField(default=-2.5, db_default=-2.5)
+    active = models.BooleanField(default=True, db_default=True)
     bio = models.TextField(null=True)
     email = models.TextField(unique=True)
 
@@ -1500,12 +1500,12 @@ ${UTC_DATETIME_FIELD}
 
 class Torture(models.Model):
     id = models.AutoField(primary_key=True)
-    big_pos = models.BigIntegerField(db_column="bigPos", default=9007199254740993)
-    precise = models.DecimalField(max_digits=65, decimal_places=30, default=Decimal("12345.6789"))
-    exact_str = models.DecimalField(max_digits=65, decimal_places=30, db_column="exactStr", default=Decimal("99.5"))
+    big_pos = models.BigIntegerField(db_column="bigPos", default=9007199254740993, db_default=9007199254740993)
+    precise = models.DecimalField(max_digits=65, decimal_places=30, default=Decimal("12345.6789"), db_default=Decimal("12345.6789"))
+    exact_str = models.DecimalField(max_digits=65, decimal_places=30, db_column="exactStr", default=Decimal("99.5"), db_default=Decimal("99.5"))
     born = UtcDateTimeField(db_column_type="timestamp(3)", default=datetime.fromisoformat("2020-02-29T23:59:59.999+00:00"))
-    quoted = models.TextField(default="it's a \\"quote\\" and a \\\\ backslash")
-    empty = models.TextField(default="")
+    quoted = models.TextField(default="it's a \\"quote\\" and a \\\\ backslash", db_default="it's a \\"quote\\" and a \\\\ backslash")
+    empty = models.TextField(default="", db_default="")
 
     class Meta:
         db_table = "Torture"
@@ -1611,7 +1611,7 @@ def inventory_labels_default() -> list[str]:
 
 class Inventory(models.Model):
     id = models.AutoField(primary_key=True)
-    tags = ArrayField(models.TextField(), default=list)
+    tags = ArrayField(models.TextField(), default=list, db_default=[])
     codes = ArrayField(models.IntegerField(), default=inventory_codes_default)
     labels = ArrayField(models.TextField(), default=inventory_labels_default)
     weights = ArrayField(models.FloatField())
@@ -1669,7 +1669,7 @@ class Visibility(models.TextChoices):
 
 class Board(models.Model):
     id = models.AutoField(primary_key=True)
-    visibility = models.TextField(choices=Visibility.choices, default=Visibility.LINK_ONLY)
+    visibility = models.TextField(choices=Visibility.choices, default=Visibility.LINK_ONLY, db_default=Visibility.LINK_ONLY)
     fallback = models.TextField(choices=Visibility.choices, null=True)
     audiences = EnumArrayField(models.TextField(choices=Visibility.choices), db_enum="\\"visibility_level\\"")
 
@@ -1858,7 +1858,7 @@ class Child(models.Model):
     loose = models.ForeignKey("Parent", on_delete=models.SET_NULL, related_name="loose", db_column="looseId", null=True, db_index=False)
     no_action = models.ForeignKey("Parent", on_delete=models.DO_NOTHING, related_name="noacts", db_column="noActionId", db_index=False)
     restrict = models.ForeignKey("Parent", on_delete=models.RESTRICT, related_name="restricts", db_column="restrictId", db_index=False)
-    set_default = models.ForeignKey("Parent", on_delete=models.SET_DEFAULT, related_name="defaults", db_column="setDefaultId", db_index=False, default=1)
+    set_default = models.ForeignKey("Parent", on_delete=models.SET_DEFAULT, related_name="defaults", db_column="setDefaultId", db_index=False, default=1, db_default=1)
 
     class Meta:
         db_table = "Child"
@@ -2929,8 +2929,8 @@ class Organization(models.Model):
     models_field = ArrayField(models.TextField(), db_column="models")
     now_milliseconds_field = models.TextField(null=True, db_column="nowMilliseconds")
     uuid_field = models.TextField(db_column="uuid", default=uuid4_str)
-    list_field = ArrayField(models.TextField(), db_column="list", default=list)
-    tags = ArrayField(models.TextField(), default=list)
+    list_field = ArrayField(models.TextField(), db_column="list", default=list, db_default=[])
+    tags = ArrayField(models.TextField(), default=list, db_default=[])
     external_id = models.UUIDField(db_column="externalId", default=uuid.uuid4)
     created_at = UtcDateTimeField(db_column_type="timestamp(3)", db_column="createdAt", default=now_milliseconds)
     date = models.TextField()
@@ -2962,7 +2962,7 @@ class Organization(models.Model):
 class OrderLineItem(models.Model):
     id = models.AutoField(primary_key=True)
     sku_code = models.TextField()
-    qty = models.IntegerField(default=1)
+    qty = models.IntegerField(default=1, db_default=1)
 
     class Meta:
         db_table = "order_line_item"
@@ -2985,22 +2985,22 @@ class OrderLineItem(models.Model):
 
 
 class Fixed(models.Model):
-    id = models.IntegerField(primary_key=True, default=1)
+    id = models.IntegerField(primary_key=True, default=1, db_default=1)
 
     class Meta:
         db_table = "Fixed"
 
 
 class SsoConfig(models.Model):
-    id = models.TextField(primary_key=True, default="sso_config")
-    enabled = models.BooleanField(default=False)
+    id = models.TextField(primary_key=True, default="sso_config", db_default="sso_config")
+    enabled = models.BooleanField(default=False, db_default=False)
 
     class Meta:
         db_table = "SsoConfig"
 
 
 class Blank(models.Model):
-    id = models.TextField(primary_key=True, default="")
+    id = models.TextField(primary_key=True, default="", db_default="")
 
     class Meta:
         db_table = "Blank"
@@ -3028,7 +3028,7 @@ class Blank(models.Model):
 
 
 class Setting(models.Model):
-    key = models.TextField(primary_key=True, default="main")
+    key = models.TextField(primary_key=True, default="main", db_default="main")
 
     class Meta:
         db_table = "Setting"
@@ -3036,7 +3036,7 @@ class Setting(models.Model):
 
 class Membership(models.Model):
     pk = models.CompositePrimaryKey("team_id", "user_id")
-    team_id = models.TextField(db_column="teamId", default="")
+    team_id = models.TextField(db_column="teamId", default="", db_default="")
     user_id = models.IntegerField(db_column="userId")
 
     class Meta:
@@ -3082,7 +3082,7 @@ class Org(models.Model):
 
 
 class OrgProfile(models.Model):
-    org = models.OneToOneField("Org", on_delete=models.RESTRICT, related_name="profile", primary_key=True, db_column="orgId", default="default")
+    org = models.OneToOneField("Org", on_delete=models.RESTRICT, related_name="profile", primary_key=True, db_column="orgId", default="default", db_default="default")
 
     class Meta:
         db_table = "OrgProfile"
@@ -3144,7 +3144,7 @@ class Answer(models.TextChoices):
 
 class Quiz(models.Model):
     id = models.AutoField(primary_key=True)
-    answer = models.TextField(choices=Answer.choices, default=Answer.None_)
+    answer = models.TextField(choices=Answer.choices, default=Answer.None_, db_default=Answer.None_)
 
     class Meta:
         db_table = "Quiz"
@@ -3193,7 +3193,7 @@ class Kind(models.TextChoices):
 
 class Doc(models.Model):
     id = models.AutoField(primary_key=True)
-    kind = models.TextField(choices=Kind.choices, default=Kind.choices_)
+    kind = models.TextField(choices=Kind.choices, default=Kind.choices_, db_default=Kind.choices_)
 
     class Meta:
         db_table = "Doc"
@@ -3812,7 +3812,7 @@ model Script {
       ].join('\n'),
     )
     expect(code).toContain(
-      '    mode = models.TextField(choices=Mode.choices, default=Mode.replace_)',
+      '    mode = models.TextField(choices=Mode.choices, default=Mode.replace_, db_default=Mode.replace_)',
     )
   })
 
@@ -4537,5 +4537,157 @@ model Account {
         # The partial index "Account_n_idx" on ("n") WHERE (alive AND n > 0) is left out:
         # Django's condition= takes a Q, not SQL, so it is left to a migration (e.g. RunSQL).
 `)
+  })
+})
+
+// An enum list is read back through a text cast the RETURNING of a db_default skips.
+describe('an empty list default', () => {
+  it('writes the DEFAULT of a scalar list but not of an enum list', () => {
+    const { models, enums } = datamodelOf(
+      getDMMF({
+        datamodel: [
+          [
+            'schema.prisma',
+            `datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  ADMIN
+  USER
+}
+
+model Account {
+  id    Int      @id
+  tags  String[] @default([])
+  roles Role[]   @default([])
+}`,
+          ],
+        ],
+      }),
+    )
+    expect(
+      djangoCode(models, enums)
+        .split('\n')
+        .filter((line) => / = (Enum)?ArrayField\(/u.test(line)),
+    ).toStrictEqual([
+      '    tags = ArrayField(models.TextField(), default=list, db_default=[])',
+      '    roles = EnumArrayField(models.TextField(choices=Role.choices), db_enum="\\"Role\\"", default=list)',
+    ])
+  })
+})
+
+// Django reads a db_default column back through INSERT ... RETURNING, which skips select_format:
+// a plain column takes db_default, one read through a custom select_format or from_db_value (or a
+// list psycopg cannot load) keeps Python's default only.
+describe('a literal default on a column read back through RETURNING', () => {
+  const defaultLines = (source: string, provider = 'postgresql') => {
+    const { models, enums } = datamodelOf(getDMMF({ datamodel: [['schema.prisma', source]] }))
+    return djangoCode(models, enums, undefined, provider)
+      .split('\n')
+      .filter((line) => /[( ]default=/u.test(line))
+  }
+
+  it('writes the DEFAULT of a plain column and its list', () => {
+    expect(
+      defaultLines(`datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  ADMIN
+  USER
+}
+
+model Plain {
+  id     Int       @id
+  text   String    @default("a")
+  name   String    @default("b") @db.VarChar(10)
+  code   String    @default("c") @db.Char(2)
+  small  Int       @default(1) @db.SmallInt
+  count  Int       @default(2)
+  big    BigInt    @default(3)
+  ratio  Float     @default(1.5)
+  price  Decimal   @default(2.5) @db.Decimal(10, 2)
+  ok     Boolean   @default(true)
+  role   Role      @default(USER)
+  texts  String[]  @default([])
+  names  String[]  @default([]) @db.VarChar(10)
+  counts Int[]     @default([])
+  ratios Float[]   @default([])
+  prices Decimal[] @default([])
+  oks    Boolean[] @default([])
+}`),
+    ).toStrictEqual([
+      '    text = models.TextField(default="a", db_default="a")',
+      '    name = models.CharField(max_length=10, default="b", db_default="b")',
+      '    code = NativeCharField(max_length=2, db_column_type="char(2)", default="c", db_default="c")',
+      '    small = models.SmallIntegerField(default=1, db_default=1)',
+      '    count = models.IntegerField(default=2, db_default=2)',
+      '    big = models.BigIntegerField(default=3, db_default=3)',
+      '    ratio = models.FloatField(default=1.5, db_default=1.5)',
+      '    price = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("2.5"), db_default=Decimal("2.5"))',
+      '    ok = models.BooleanField(default=True, db_default=True)',
+      '    role = models.TextField(choices=Role.choices, default=Role.USER, db_default=Role.USER)',
+      '    texts = ArrayField(models.TextField(), default=list, db_default=[])',
+      '    names = ArrayField(models.CharField(max_length=10), default=list, db_default=[])',
+      '    counts = ArrayField(models.IntegerField(), default=list, db_default=[])',
+      '    ratios = ArrayField(models.FloatField(), default=list, db_default=[])',
+      '    prices = ArrayField(models.DecimalField(max_digits=65, decimal_places=30), default=list, db_default=[])',
+      '    oks = ArrayField(models.BooleanField(), default=list, db_default=[])',
+    ])
+  })
+
+  it('keeps default= only on citext, bit, varbit, xml and money columns and their lists', () => {
+    expect(
+      defaultLines(`datasource db {
+  provider = "postgresql"
+}
+
+model Custom {
+  id      Int       @id
+  handle  String    @default("a") @db.Citext
+  flag    String    @default("1") @db.Bit(1)
+  bits    String    @default("10") @db.VarBit
+  doc     String    @default("<a/>") @db.Xml
+  balance Decimal   @default(0) @db.Money
+  handles String[]  @default([]) @db.Citext
+  flags   String[]  @default([]) @db.Bit(1)
+  varbits String[]  @default([]) @db.VarBit
+  docs    String[]  @default([]) @db.Xml
+  wallets Decimal[] @default([]) @db.Money
+}`),
+    ).toStrictEqual([
+      '    handle = NativeTextField(db_column_type="citext", default="a")',
+      '    flag = NativeTextField(db_column_type="bit(1)", default="1")',
+      '    bits = NativeTextField(db_column_type="varbit", default="10")',
+      '    doc = NativeTextField(db_column_type="xml", default="<a/>")',
+      '    balance = MoneyField(max_digits=65, decimal_places=30, default=Decimal("0"))',
+      '    handles = ArrayField(NativeTextField(db_column_type="citext"), default=list)',
+      '    flags = ArrayField(NativeTextField(db_column_type="bit(1)"), default=list)',
+      '    varbits = ArrayField(NativeTextField(db_column_type="varbit"), default=list)',
+      '    docs = ArrayField(NativeTextField(db_column_type="xml"), default=list)',
+      '    wallets = ArrayField(models.DecimalField(max_digits=65, decimal_places=30), default=list)',
+    ])
+  })
+
+  it('keeps default= only on a MySQL Boolean @db.Bit(1)', () => {
+    expect(
+      defaultLines(
+        `datasource db {
+  provider = "mysql"
+}
+
+model Flag {
+  id     Int     @id
+  active Boolean @default(true) @db.Bit(1)
+  ok     Boolean @default(false)
+}`,
+        'mysql',
+      ),
+    ).toStrictEqual([
+      '    active = models.TextField(default=True)',
+      '    ok = models.BooleanField(default=False, db_default=False)',
+    ])
   })
 })

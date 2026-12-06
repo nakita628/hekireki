@@ -133,8 +133,8 @@ class User(models.Model):
     """Unique login email"""
     name = models.TextField()
     """Display name"""
-    role = models.TextField(choices=Role.choices, default=Role.VIEWER)
-    interests = ArrayField(models.TextField(), default=list)
+    role = models.TextField(choices=Role.choices, default=Role.VIEWER, db_default=Role.VIEWER)
+    interests = ArrayField(models.TextField(), default=list, db_default=[])
     created_at = UtcDateTimeField(db_column_type="timestamp(3)", default=now_milliseconds)
     updated_at = UtcAutoNowDateTimeField(db_column_type="timestamp(3)", auto_now=True)
     objects = AutoNowQuerySet.as_manager()
@@ -152,10 +152,10 @@ class Profile(models.Model):
     id = models.TextField(primary_key=True, default=cuid2_str)
     user = models.OneToOneField("User", on_delete=models.CASCADE, related_name="profile")
     bio = models.TextField(null=True)
-    nickname = models.CharField(max_length=64, default="anonymous")
+    nickname = models.CharField(max_length=64, default="anonymous", db_default="anonymous")
     age = models.SmallIntegerField(null=True)
-    balance = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0"))
-    verified = models.BooleanField(default=False)
+    balance = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0"), db_default=Decimal("0"))
+    verified = models.BooleanField(default=False, db_default=False)
     meta = models.JSONField(null=True)
     avatar = models.BinaryField(null=True)
     last_seen = models.DateTimeField(null=True)
@@ -174,9 +174,9 @@ class Post(models.Model):
     title = models.TextField()
     """Article title"""
     content = models.TextField(null=True)
-    visibility = models.TextField(choices=Visibility.choices, default=Visibility.LINK_ONLY)
-    published = models.BooleanField(default=False)
-    view_count = models.IntegerField(default=0)
+    visibility = models.TextField(choices=Visibility.choices, default=Visibility.LINK_ONLY, db_default=Visibility.LINK_ONLY)
+    published = models.BooleanField(default=False, db_default=False)
+    view_count = models.IntegerField(default=0, db_default=0)
     author = models.ForeignKey("User", on_delete=models.CASCADE, related_name="posts", db_index=False)
     tags: "models.ManyToManyField[Tag, PostToTag]" = models.ManyToManyField("Tag", through="PostToTag", related_name="posts")
     created_at = UtcDateTimeField(db_column_type="timestamp(3)", default=now_milliseconds)
@@ -260,7 +260,7 @@ class OrderItem(models.Model):
     id = models.BigAutoField(primary_key=True)
     order = models.ForeignKey("Order", on_delete=models.CASCADE, related_name="items", db_index=False)
     sku = models.CharField(max_length=32)
-    qty = models.IntegerField(default=1)
+    qty = models.IntegerField(default=1, db_default=1)
     price = models.DecimalField(max_digits=12, decimal_places=2)
 
     class Meta:

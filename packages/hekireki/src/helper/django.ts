@@ -1162,8 +1162,8 @@ function generatedDefaultArgs(field: DMMF.Field) {
 // strings, and Json defaults as JSON text; each needs its Python shape,
 // not a bare quoted string.
 function stringDefaultArgs(model: DMMF.Model, field: DMMF.Field, def: string, names: Names) {
-  if (field.type === 'BigInt') return [`default=${def}`]
-  if (field.type === 'Decimal') return [`default=Decimal("${def}")`]
+  if (field.type === 'BigInt') return tableDefault(field, def)
+  if (field.type === 'Decimal') return tableDefault(field, `Decimal("${def}")`)
   if (field.type === 'DateTime') return [`default=${dateTimeLiteral(field, def)}`]
   // A Bytes default is base64 text; the column holds the bytes it encodes.
   if (field.type === 'Bytes') return [`default=${pythonBytesLiteral(def)}`]
@@ -1173,7 +1173,42 @@ function stringDefaultArgs(model: DMMF.Model, field: DMMF.Field, def: string, na
     if (isEmptyObject(parsed)) return ['default=dict']
     return [`default=${helperNameOf(names, model, field)}`]
   }
-  return [`default=${toPythonString(def)}`]
+  return tableDefault(field, toPythonString(def))
+}
+
+// Native types whose column is not read as a plain value, scalar or list alike: a money is selected
+// as numeric, and what RETURNING hands back is money text in the server's lc_monetary, which
+// MoneyField.from_db_value can only parse in a dot-decimal locale; psycopg has no array loader for
+// citext, bit, varbit or xml. Bit also covers a MySQL `Boolean @db.Bit(1)`, which is declared as a
+// TextField and would get the text 'True' as its DEFAULT.
+const CUSTOM_READ_NATIVE_TYPES: ReadonlySet<string> = new Set([
+  'Citext',
+  'Bit',
+  'VarBit',
+  'Xml',
+  'Money',
+])
+
+// Whether a field's column may carry a db_default. Django adds every field with one to
+// INSERT ... RETURNING, which skips select_format, so the instance gets what the driver loads: the
+// text of an enum list (which select_format casts to text[]), or of a column of a
+// CUSTOM_READ_NATIVE_TYPES type. Those keep Python's `default=` only; plain columns (text, char,
+// integers, float, numeric, boolean, enum) and their lists take both.
+function takesDbDefault(field: DMMF.Field) {
+  if (field.isList && field.kind === 'enum') return false
+  const nativeName = field.nativeType?.[0]
+  return nativeName === undefined || !CUSTOM_READ_NATIVE_TYPES.has(nativeName)
+}
+
+// A string, number, boolean, enum or empty-list default, which Prisma Migrate writes as the column's
+// DEFAULT: `default=` fills the instance in Python, and `db_default=` (Django 5.0+) writes the DEFAULT
+// clause, which `default=` alone leaves out of the table `migrate` creates. A column takesDbDefault
+// refuses keeps `default=` only. DateTime, Bytes, Json and non-empty list literals are not routed
+// here (each needs its own DEFAULT spelling), and neither is now() (#417).
+function tableDefault(field: DMMF.Field, value: string, dbValue = value) {
+  return takesDbDefault(field)
+    ? [`default=${value}`, `db_default=${dbValue}`]
+    : [`default=${value}`]
 }
 
 function formatDefaultArgs(model: DMMF.Model, field: DMMF.Field, names: Names) {
@@ -1187,16 +1222,17 @@ function formatDefaultArgs(model: DMMF.Model, field: DMMF.Field, names: Names) {
   if (isFunctionDefault(def)) return []
 
   if (Array.isArray(def)) {
-    return def.length === 0 ? ['default=list'] : [`default=${helperNameOf(names, model, field)}`]
+    if (def.length > 0) return [`default=${helperNameOf(names, model, field)}`]
+    return tableDefault(field, 'list', '[]')
   }
   // An enum default arrives as the Prisma-level value name; the TextChoices
   // member carries the @map-ped database value.
   if (field.kind === 'enum' && typeof def === 'string') {
-    return [`default=${makePascalCase(field.type)}.${enumMemberName(def)}`]
+    return tableDefault(field, `${makePascalCase(field.type)}.${enumMemberName(def)}`)
   }
-  if (typeof def === 'boolean') return [def ? 'default=True' : 'default=False']
+  if (typeof def === 'boolean') return tableDefault(field, def ? 'True' : 'False')
   if (typeof def === 'number') {
-    return field.type === 'Decimal' ? [`default=Decimal("${def}")`] : [`default=${def}`]
+    return tableDefault(field, field.type === 'Decimal' ? `Decimal("${def}")` : `${def}`)
   }
   if (typeof def === 'string') return stringDefaultArgs(model, field, def, names)
   return []
