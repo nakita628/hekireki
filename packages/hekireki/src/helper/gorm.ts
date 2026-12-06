@@ -277,9 +277,11 @@ function enumMappedDefault(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum
 // on any other field it puts it into the DDL as it is. So only a literal GORM fills in as the
 // database would is written bare: a single-quoted string, a number, TRUE/FALSE, or NULL (which
 // GORM writes as SQL). Everything else is SQL and is written in parentheses unless it already is
-// in one pair, so GORM puts it into the DDL as it is; MySQL needs the parentheses around an
-// expression default (`DEFAULT uuid()` is a syntax error there). An empty expression writes no
-// default, as a bare dbgenerated() does. The result is escaped for the tag (escapeTagValue), so an
+// in one pair, so GORM puts it into the DDL as it is. One that holds both parentheses already is
+// SQL to GORM and is left as it is, except on MySQL, which needs the parentheses around any
+// expression default (`DEFAULT uuid()` is a syntax error there); elsewhere the database reports
+// such a default without them, and AutoMigrate would alter the column on every run to put them
+// back. An empty expression writes no default, as a bare dbgenerated() does. The result is escaped for the tag (escapeTagValue), so an
 // expression that spans lines stays readable.
 function dbGeneratedDefault(field: DMMF.Field, provider?: string) {
   const raw =
@@ -290,7 +292,7 @@ function dbGeneratedDefault(field: DMMF.Field, provider?: string) {
   const expression = raw.trim()
   if (expression === '') return null
   return escapeTagValue(
-    dbGeneratedLiteral(expression, field, provider) ?? parenthesized(expression),
+    dbGeneratedLiteral(expression, field, provider) ?? dbGeneratedSql(expression, provider),
   )
 }
 
@@ -342,19 +344,28 @@ function stringLiteral(expression: string, provider: string | undefined) {
 }
 
 /**
- * An SQL expression in parentheses, unless the whole of it already is in one pair. The `)` goes on
- * a line of its own after a `--` comment on the last line, which would otherwise take it in.
+ * A dbgenerated() expression that is SQL, in parentheses where GORM or MySQL needs them (see
+ * dbGeneratedDefault). One that ends in a comment is always put in them, with the `)` on a line of
+ * its own: GORM trims the line break, and the comment would take in the rest of the column's DDL.
  */
-function parenthesized(expression: string) {
-  if (isFullyParenthesized(expression)) return expression
+function dbGeneratedSql(expression: string, provider: string | undefined) {
+  const isMysql = provider === 'mysql'
   const lastLine = expression.slice(expression.lastIndexOf('\n') + 1)
-  return lastLine.includes('--') ? `(${expression}\n)` : `(${expression})`
+  if (hasComment(lastLine, isMysql)) return `(${expression}\n)`
+  const isSqlToGorm = expression.includes('(') && expression.includes(')')
+  if ((isSqlToGorm && !isMysql) || isFullyParenthesized(expression, isMysql)) return expression
+  return `(${expression})`
+}
+
+// `--` and `/* */` start a comment, and on MySQL a `#` too.
+function hasComment(sql: string, isMysql: boolean) {
+  return /--|\/\*/u.test(sql) || (isMysql && sql.includes('#'))
 }
 
 // Parentheses inside a quoted string or identifier ('…', "…", `…`) are not counted. An expression
 // with a comment, which may hold a quote or a parenthesis of its own, is taken as not in one pair.
-function isFullyParenthesized(expression: string) {
-  if (!expression.startsWith('(') || /--|\/\*/u.test(expression)) return false
+function isFullyParenthesized(expression: string, isMysql: boolean) {
+  if (!expression.startsWith('(') || hasComment(expression, isMysql)) return false
   let depth = 0
   let quote: string | null = null
   for (let i = 0; i < expression.length; i += 1) {
@@ -452,7 +463,7 @@ function keepsLiteralDefault(field: DMMF.Field, isPk: boolean, isCompositePk: bo
 // GORM parses a number default into a float64 and inserts it bare where the field is zero, past
 // Money's numeric cast; in parentheses it is not parsed, and the column is left to its DEFAULT.
 function moneyDefault(value: string) {
-  return /^-?[\d.]+$/u.test(value) ? `(${value})` : value
+  return NUMBER_LITERAL.test(value) ? `(${value})` : value
 }
 
 // GORM makes an integer key auto-increment unless its tag says autoIncrement either way: a key
