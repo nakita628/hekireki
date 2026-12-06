@@ -49,10 +49,31 @@ describe('eloquent', () => {
     expect(result.status).toBe(0)
   })
 
-  // enum_key.php runs the models of eloquent.prisma on SQLite: Eloquent casts a 'string' key with
-  // (string) in whereKey(), which a backed enum refuses, and eager loads an 'int' one through (int).
+  // The *_key.php scripts run the models of eloquent.prisma on SQLite. Eloquent eager loads an 'int'
+  // key through (int), and casts a 'string' one with (string) in whereKey(), which a backed enum
+  // refuses.
   it.skipIf(!canLoad)('finds and eager loads a model keyed by an enum', () => {
     const result = spawnSync('php', ['enum_key.php'], { cwd: harness, stdio: 'inherit' })
+    expect(result.status).toBe(0)
+  })
+
+  // A relation matches the key with the foreign key as Eloquent reads them: with no cast, a key is
+  // the text SQLite holds, and the foreign key a Carbon. (string) makes a Carbon `Y-m-d H:i:s` in
+  // its own time zone, which is not the text Prisma writes.
+  it.skipIf(!canLoad)('finds and eager loads a model keyed by a DateTime', () => {
+    const result = spawnSync('php', ['date_key.php'], { cwd: harness, stdio: 'inherit' })
+    expect(result.status).toBe(0)
+  })
+
+  // SQLite hands a Decimal key over as a float; its cast makes it the string AsDecimal reads, as the
+  // foreign key is.
+  it.skipIf(!canLoad)('finds and eager loads a model keyed by a Decimal', () => {
+    const result = spawnSync('php', ['decimal_key.php'], { cwd: harness, stdio: 'inherit' })
+    expect(result.status).toBe(0)
+  })
+
+  it.skipIf(!canLoad)('finds and eager loads a model keyed by a Float', () => {
+    const result = spawnSync('php', ['float_key.php'], { cwd: harness, stdio: 'inherit' })
     expect(result.status).toBe(0)
   })
 })

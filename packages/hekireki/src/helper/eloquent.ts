@@ -106,6 +106,24 @@ function modelKey(model: DMMF.Model) {
   }
 }
 
+// A key cast like any other column of its type, as the foreign keys that name it are: a relation
+// matches the key with each foreign key as Eloquent reads them, and with no cast the key is what
+// the driver hands over (a date's text, a decimal padded to its scale), which no cast value equals.
+// Bytes is left out: eager loading binds a key in the related model's query, as text, which SQLite
+// never finds equal to a BLOB and PostgreSQL reads as a bytea's text form.
+function isCastKey(field: DMMF.Field | undefined): field is DMMF.Field {
+  return (
+    field?.kind === 'scalar' &&
+    (field.type === 'DateTime' || field.type === 'Decimal' || field.type === 'Float')
+  )
+}
+
+// A key that Eloquent's `whereKey()` cannot cast with `(string)`: a case of an enum, which refuses,
+// and a date, which becomes other text than the column holds.
+function queriesThroughKeyBuilder(field: DMMF.Field | undefined) {
+  return field?.kind === 'enum' || (field?.kind === 'scalar' && field.type === 'DateTime')
+}
+
 // Eloquent has no composite-key relations: emitting one would silently
 // half-join on the first column, so composite FKs produce no relation
 // method (the scalar columns themselves are still generated).
@@ -482,24 +500,26 @@ class CompositeKeyBuilder extends Builder
 }
 
 /**
- * The query of a model keyed by an enum. Its `$keyType` is 'string', so that eager loading binds
- * each key as it is rather than through `(int)`, and with it Eloquent's `whereKey()` and
- * `whereKeyNot()` (behind find(), findMany() and restoring a queued model) cast a key with
- * `(string)`, and `findOrFail()` compares a list of keys as strings, which a backed enum refuses.
- * This one takes the value of a case first: one given alone, in a list, or as a model's key (a
- * model made with a case holds it, as the key column has no cast).
+ * The query of a model keyed by an enum or a DateTime. Its `$keyType` is 'string', so that eager
+ * loading binds each key as it is rather than through `(int)`, and with it Eloquent's `whereKey()`
+ * and `whereKeyNot()` (behind find(), findMany() and restoring a queued model) cast a key with
+ * `(string)`, and `findOrFail()` compares a list of keys as strings: a backed enum refuses, and a
+ * date becomes `Y-m-d H:i:s` in its own time zone, to the second, which is not the form Prisma
+ * keeps it in. This one binds a key first as the query binds any other value, through
+ * `castBinding()`: a case as its value, and a date as PrismaQueryBuilder writes it. A key is one
+ * given alone, in a list, or as a model's (a model made with a case holds it, as an enum key
+ * column has no cast).
  */
-export function eloquentEnumKeyBuilder(namespace: string) {
+export function eloquentKeyBuilder(namespace: string) {
   return `<?php
 
 namespace ${namespace};
 
-use BackedEnum;
 use Illuminate\\Contracts\\Support\\Arrayable;
 use Illuminate\\Database\\Eloquent\\Builder;
 use Illuminate\\Database\\Eloquent\\Model;
 
-class EnumKeyBuilder extends Builder
+class PrismaKeyBuilder extends Builder
 {
     public function findOrFail($id, $columns = ['*'])
     {
@@ -521,11 +541,7 @@ class EnumKeyBuilder extends Builder
         $id = $id instanceof Model ? $id->getKey() : $id;
         $id = $id instanceof Arrayable ? $id->toArray() : $id;
 
-        return match (true) {
-            $id instanceof BackedEnum => $id->value,
-            is_array($id) => array_map(fn ($key) => $key instanceof BackedEnum ? $key->value : $key, $id),
-            default => $id,
-        };
+        return is_array($id) ? array_map($this->query->castBinding(...), $id) : $this->query->castBinding($id);
     }
 }`
 }
@@ -1031,12 +1047,12 @@ function supportClasses(models: readonly DMMF.Model[], provider: string | undefi
           },
         ]
       : []),
-    ...(models.some((model) => modelKey(model).field?.kind === 'enum')
+    ...(models.some((model) => queriesThroughKeyBuilder(modelKey(model).field))
       ? [
           {
-            name: 'EnumKeyBuilder',
-            why: 'the query of a model keyed by an enum',
-            code: eloquentEnumKeyBuilder,
+            name: 'PrismaKeyBuilder',
+            why: 'the query of a model keyed by an enum or a DateTime',
+            code: eloquentKeyBuilder,
           },
         ]
       : []),
@@ -1255,12 +1271,23 @@ const COMPOSITE_KEY_METHODS: readonly (readonly string[])[] = [
   ],
 ]
 
-// A model keyed by an enum queries through EnumKeyBuilder, which takes a case's value before
-// Eloquent casts the key with `(string)`.
-const ENUM_KEY_METHOD: readonly string[] = [
+// A model keyed by an enum or a DateTime queries through PrismaKeyBuilder, which binds a key as
+// any other value before Eloquent casts it with `(string)`.
+const KEY_BUILDER_METHOD: readonly string[] = [
   '    public function newEloquentBuilder($query)',
   '    {',
-  '        return new EnumKeyBuilder($query);',
+  '        return new PrismaKeyBuilder($query);',
+  '    }',
+]
+
+// A DateTime key reads as a Carbon through its cast, so that its relations match. getKey() is the
+// date as the model writes it: Eloquent looks a model up in a collection by getKey() and compares
+// it in is(), and no two Carbons are `===`, `Collection::fresh()` cannot take one for an array key,
+// and its string drops the milliseconds.
+const DATE_KEY_METHOD: readonly string[] = [
+  '    public function getKey()',
+  '    {',
+  '        return $this->fromDateTime(parent::getKey());',
   '    }',
 ]
 
@@ -1457,9 +1484,9 @@ function keyPropertyBlocks(key: ModelKeyInfo) {
       ? [[`    protected $primaryKey = ${phpString(key.pkColumn)};`]]
       : []),
     ...(key.compositeColumns.length > 0 ? [['    protected $primaryKey = null;']] : []),
-    // An enum key is 'string' too: with 'int', eager loading binds each key through `(int)`,
-    // and `(int) 'ADMIN'` is 0. Its model's EnumKeyBuilder takes a case's value in whereKey().
-    ...(key.idField?.type === 'String' || key.idField?.kind === 'enum'
+    // An enum, DateTime, Decimal or Float key is 'string' too: with 'int', eager loading binds
+    // each key through `(int)`, and `(int) 'ADMIN'` is 0, `(int) 1.5` is 1.
+    ...(key.idField?.type === 'String' || key.idField?.kind === 'enum' || isCastKey(key.idField)
       ? [["    protected $keyType = 'string';"]]
       : []),
     ...(key.isAutoincrement || key.isReturned || key.isTextReturned
@@ -1510,6 +1537,7 @@ function propertyBlocks(
     return value === null ? [] : [`        ${phpString(f.dbName ?? f.name)} => ${value},`]
   })
   const timestampsDisabled = timestamps.createdColumn === null && timestamps.updatedColumn === null
+  const castFields = [...(isCastKey(key.idField) ? [key.idField] : []), ...attributeFields]
   return [
     ...(traits.length > 0 ? [traits] : []),
     ...(constLines.length > 0 ? [constLines] : []),
@@ -1523,7 +1551,7 @@ function propertyBlocks(
     ...listedBlock('    protected $attributes = [', defaultEntries),
     ...listedBlock(
       '    protected $casts = [',
-      attributeFields.flatMap((f) => castEntries(f, ctx.enumNames, ctx.provider)),
+      castFields.flatMap((f) => castEntries(f, ctx.enumNames, ctx.provider)),
     ),
   ]
 }
@@ -1742,7 +1770,8 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
     ...(pkUuidTrait === 'HasUlids' ? [ulidMethod(ref)] : []),
     ...(key.isTextReturned ? [insertAndSetIdMethod(ref)] : []),
     ...(key.compositeColumns.length > 0 ? COMPOSITE_KEY_METHODS : []),
-    ...(idField?.kind === 'enum' ? [ENUM_KEY_METHOD] : []),
+    ...(idField?.kind === 'scalar' && idField.type === 'DateTime' ? [DATE_KEY_METHOD] : []),
+    ...(queriesThroughKeyBuilder(idField) ? [KEY_BUILDER_METHOD] : []),
     ...relationMethods(associations, relationDoc, ref),
   ]
 

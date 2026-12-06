@@ -1,5 +1,5 @@
-// A model keyed by an enum. Only Hekireki-Eloquent reads it; the eloquent language check finds a
-// row by an enum case and eager loads the relations on it, on SQLite.
+// Models keyed by an enum, a DateTime, a Decimal and a Float. Only Hekireki-Eloquent reads it; the
+// eloquent language check finds a row by each key and eager loads the relations on it, on SQLite.
 
 datasource db {
   provider = "sqlite"
@@ -7,8 +7,8 @@ datasource db {
 
 generator Hekireki-Eloquent {
   provider  = "hekireki-eloquent"
-  output    = "../harness/eloquent/enum-key"
-  namespace = "App\\EnumKey"
+  output    = "../harness/eloquent/keys"
+  namespace = "App\\Keys"
 }
 
 enum RoleCode {
@@ -26,4 +26,40 @@ model User {
   id       Int      @id @default(autoincrement())
   roleCode RoleCode
   role     Role     @relation(fields: [roleCode], references: [code])
+}
+
+model Event {
+  at      DateTime @id
+  label   String
+  tickets Ticket[]
+}
+
+model Ticket {
+  id      Int      @id @default(autoincrement())
+  eventAt DateTime
+  event   Event    @relation(fields: [eventAt], references: [at])
+}
+
+model Price {
+  amount Decimal @id
+  label  String
+  items  Item[]
+}
+
+model Item {
+  id          Int     @id @default(autoincrement())
+  priceAmount Decimal
+  price       Price   @relation(fields: [priceAmount], references: [amount])
+}
+
+model Reading {
+  value Float  @id
+  label String
+  notes Note[]
+}
+
+model Note {
+  id           Int     @id @default(autoincrement())
+  readingValue Float
+  reading      Reading @relation(fields: [readingValue], references: [value])
 }

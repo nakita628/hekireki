@@ -9,7 +9,7 @@ import {
   eloquentDateListCast,
   eloquentDatesTrait,
   eloquentDecimalCast,
-  eloquentEnumKeyBuilder,
+  eloquentKeyBuilder,
   eloquentQueryBuilder,
   eloquentTimeCast,
   eloquentEnum,
@@ -1401,8 +1401,8 @@ class Counter extends Model
   // Eloquent eager loads with whereIntegerInRaw, casting each key with (int), unless the key type
   // is 'string': `(int) 'ADMIN'` is 0, so no users of a role keyed by an enum would load. With
   // 'string', whereKey() casts the key with (string), which a backed enum refuses, so the model
-  // queries through EnumKeyBuilder.
-  it('declares an enum key a string and queries it through EnumKeyBuilder', () => {
+  // queries through PrismaKeyBuilder.
+  it('declares an enum key a string and queries it through PrismaKeyBuilder', () => {
     const role = makeModel({
       name: 'Role',
       fields: [makeField({ name: 'code', type: 'RoleCode', kind: 'enum', isId: true })],
@@ -1432,22 +1432,21 @@ class Role extends Model
 
     public function newEloquentBuilder($query)
     {
-        return new EnumKeyBuilder($query);
+        return new PrismaKeyBuilder($query);
     }
 }`)
     expect(eloquentSupportFiles([role], 'App\\Models')).toStrictEqual([
-      { fileName: 'EnumKeyBuilder.php', code: eloquentEnumKeyBuilder('App\\Models') },
+      { fileName: 'PrismaKeyBuilder.php', code: eloquentKeyBuilder('App\\Models') },
     ])
-    expect(eloquentEnumKeyBuilder('App\\Models')).toBe(`<?php
+    expect(eloquentKeyBuilder('App\\Models')).toBe(`<?php
 
 namespace App\\Models;
 
-use BackedEnum;
 use Illuminate\\Contracts\\Support\\Arrayable;
 use Illuminate\\Database\\Eloquent\\Builder;
 use Illuminate\\Database\\Eloquent\\Model;
 
-class EnumKeyBuilder extends Builder
+class PrismaKeyBuilder extends Builder
 {
     public function findOrFail($id, $columns = ['*'])
     {
@@ -1469,25 +1468,138 @@ class EnumKeyBuilder extends Builder
         $id = $id instanceof Model ? $id->getKey() : $id;
         $id = $id instanceof Arrayable ? $id->toArray() : $id;
 
-        return match (true) {
-            $id instanceof BackedEnum => $id->value,
-            is_array($id) => array_map(fn ($key) => $key instanceof BackedEnum ? $key->value : $key, $id),
-            default => $id,
-        };
+        return is_array($id) ? array_map($this->query->castBinding(...), $id) : $this->query->castBinding($id);
     }
 }`)
   })
 
-  // A DateTime, Decimal, Bytes or Float key keeps Eloquent's 'int': whereKey() would cast it with
-  // (string) before PrismaQueryBuilder formats it, and its eager loading is a gap of its own.
+  // A DateTime key is 'string', so that eager loading binds it as it is rather than through (int),
+  // and cast as the foreign key that names it is, so that the two match: with no cast, the key is
+  // the text the driver hands over, and the foreign key a Carbon. getKey() is the date as the model
+  // writes it, and whereKey() binds a date as PrismaQueryBuilder does, through PrismaKeyBuilder,
+  // where Eloquent's would cast it with (string) to `Y-m-d H:i:s` in its own time zone.
+  it('declares a DateTime key a string, casts it, and queries it through PrismaKeyBuilder', () => {
+    const event = makeModel({
+      name: 'Event',
+      fields: [
+        makeField({ name: 'at', type: 'DateTime', isId: true }),
+        makeField({
+          name: 'tickets',
+          type: 'Ticket',
+          kind: 'object',
+          isList: true,
+          relationName: 'EventToTicket',
+        }),
+      ],
+    })
+    const ticket = makeModel({
+      name: 'Ticket',
+      fields: [
+        makeField({
+          name: 'id',
+          type: 'Int',
+          isId: true,
+          hasDefaultValue: true,
+          default: { name: 'autoincrement', args: [] },
+        }),
+        makeField({ name: 'eventAt', type: 'DateTime' }),
+        makeField({
+          name: 'event',
+          type: 'Event',
+          kind: 'object',
+          relationName: 'EventToTicket',
+          relationFromFields: ['eventAt'],
+          relationToFields: ['at'],
+        }),
+      ],
+    })
+    expect(eloquentModels([event, ticket], 'App\\Models')).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Database\\Eloquent\\Relations\\HasMany;
+
+class Event extends Model
+{
+    use PrismaDates;
+
+    protected $table = 'Event';
+
+    protected $primaryKey = 'at';
+
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'at',
+    ];
+
+    protected $casts = [
+        'at' => 'datetime',
+    ];
+
+    public function getKey()
+    {
+        return $this->fromDateTime(parent::getKey());
+    }
+
+    public function newEloquentBuilder($query)
+    {
+        return new PrismaKeyBuilder($query);
+    }
+
+    public function tickets(): HasMany
+    {
+        return $this->hasMany(Ticket::class, 'eventAt');
+    }
+}
+
+<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Database\\Eloquent\\Relations\\BelongsTo;
+
+class Ticket extends Model
+{
+    use PrismaDates;
+
+    protected $table = 'Ticket';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'eventAt',
+    ];
+
+    protected $casts = [
+        'eventAt' => 'datetime',
+    ];
+
+    public function event(): BelongsTo
+    {
+        return $this->belongsTo(Event::class, 'eventAt');
+    }
+}`)
+    expect(
+      eloquentSupportFiles([event, ticket], 'App\\Models').map((file) => file.fileName),
+    ).toStrictEqual(['PrismaDates.php', 'PrismaQueryBuilder.php', 'PrismaKeyBuilder.php'])
+  })
+
+  // A Decimal or Float key is 'string' and cast as the foreign key that names it is, as a DateTime
+  // key is: with no cast, SQLite hands a decimal over as a float, PostgreSQL and MySQL as text
+  // padded to its scale, and none of them is the string AsDecimal reads. Eloquent's whereKey()
+  // casts a decimal or a float with (string), the text PDO binds it as, so the model needs no
+  // builder of its own.
   it.each([
-    ['Int', '', []],
-    ['BigInt', '', []],
-    ['DateTime', '    use PrismaDates;\n\n', ['PrismaDates.php', 'PrismaQueryBuilder.php']],
-    ['Decimal', '', ['AsDecimal.php']],
-    ['Bytes', '', ['AsBytes.php']],
-    ['Float', '', []],
-  ])('leaves the key type of a %s key to Eloquent', (type, traits, support) => {
+    ['Decimal', 'AsDecimal::class', ['AsDecimal.php']],
+    ['Float', "'float'", []],
+  ])('declares a %s key a string and casts it', (type, cast, support) => {
     const model = makeModel({ name: 'K', fields: [makeField({ name: 'id', type, isId: true })] })
     expect(eloquentModels([model], 'App\\Models')).toBe(`<?php
 
@@ -1497,7 +1609,44 @@ use Illuminate\\Database\\Eloquent\\Model;
 
 class K extends Model
 {
-${traits}    protected $table = 'K';
+    protected $table = 'K';
+
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+    ];
+
+    protected $casts = [
+        'id' => ${cast},
+    ];
+}`)
+    expect(eloquentSupportFiles([model], 'App\\Models').map((file) => file.fileName)).toStrictEqual(
+      support,
+    )
+  })
+
+  // An Int or BigInt key keeps Eloquent's 'int'. A Bytes key does too: eager loading binds it in
+  // the related model's query, as text, which SQLite never finds equal to a BLOB.
+  it.each([
+    ['Int', []],
+    ['BigInt', []],
+    ['Bytes', ['AsBytes.php']],
+  ])('leaves the key type of a %s key to Eloquent', (type, support) => {
+    const model = makeModel({ name: 'K', fields: [makeField({ name: 'id', type, isId: true })] })
+    expect(eloquentModels([model], 'App\\Models')).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class K extends Model
+{
+    protected $table = 'K';
 
     public $incrementing = false;
 
@@ -1869,7 +2018,7 @@ enum Mood: string
       eloquentDecimalCast('App\\Models'),
       eloquentCompositeKeyBuilder('App\\Models'),
       eloquentCompositeKeyCollection('App\\Models'),
-      eloquentEnumKeyBuilder('App\\Models'),
+      eloquentKeyBuilder('App\\Models'),
       eloquentDatesTrait('App\\Models', 'postgresql'),
       eloquentQueryBuilder('App\\Models', 'postgresql'),
       eloquentDateCast('App\\Models'),
