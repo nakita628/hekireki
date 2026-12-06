@@ -630,7 +630,8 @@ function foreignKeyOf(model: DMMF.Model, field: DMMF.Field, allModels: readonly 
  * relation field anything but the `assoc_constraint` of the side with the key or the
  * `no_assoc_constraint` of the other, and a model named after a type a DateTime, a Json or an inet
  * address is kept in (`PrismaDateTime`, `PrismaDate`, `PrismaTime`, `PrismaJson` or its file
- * `prisma_json.ex`, `PrismaInet` or its file `prisma_inet.ex`) where the schema has one. Each names the model or field it is on.
+ * `prisma_json.ex`, `PrismaInet` or its file `prisma_inet.ex`) where the schema has one. Each names
+ * the model or field it is on.
  */
 // What is wrong with an @ecto. call on a relation field, given the side of the key it is on.
 function relationCallProblems(name: string, side: 'owner' | 'inverse' | undefined) {
@@ -1675,13 +1676,17 @@ export function ectoInetType(app: string) {
     '    with {:ok, inet} <- parse(value), do: load(inet)',
     '  end',
     '',
-    '  def cast(%{__struct__: Postgrex.INET} = inet), do: load(inet)',
+    '  def cast(%{__struct__: Postgrex.INET} = inet) do',
+    '    with {:ok, text} <- load(inet), do: cast(text)',
+    '  end',
     '  def cast(_), do: :error',
     '',
     '  @impl true',
     '  def load(%{__struct__: Postgrex.INET, address: address, netmask: netmask}) do',
-    '    text = address |> :inet.ntoa() |> to_string()',
-    '    {:ok, if(netmask in [nil, host_bits(address)], do: text, else: "#{text}/#{netmask}")}',
+    '    case :inet.ntoa(address) do',
+    '      {:error, _} -> :error',
+    '      chars -> {:ok, text(to_string(chars), address, netmask)}',
+    '    end',
     '  end',
     '',
     '  def load(_), do: :error',
@@ -1696,21 +1701,25 @@ export function ectoInetType(app: string) {
     '        address(address, nil)',
     '',
     '      [address, netmask] ->',
-    '        case Integer.parse(netmask) do',
-    '          {bits, ""} -> address(address, bits)',
-    '          _ -> :error',
-    '        end',
+    '        if netmask =~ ~r/\\A[0-9]+\\z/,',
+    '          do: address(address, String.to_integer(netmask)),',
+    '          else: :error',
     '    end',
     '  end',
     '',
     '  defp address(text, netmask) do',
-    '    with false <- String.contains?(text, "%"),',
+    '    with true <- String.valid?(text),',
+    '         false <- String.contains?(text, "%"),',
     '         {:ok, address} <- :inet.parse_strict_address(String.to_charlist(text)),',
     '         true <- netmask == nil or netmask in 0..host_bits(address) do',
     '      {:ok, %{__struct__: Postgrex.INET, address: address, netmask: netmask}}',
     '    else',
     '      _ -> :error',
     '    end',
+    '  end',
+    '',
+    '  defp text(text, address, netmask) do',
+    '    if netmask in [nil, host_bits(address)], do: text, else: "#{text}/#{netmask}"',
     '  end',
     '',
     '  defp host_bits(address) when tuple_size(address) == 4, do: 32',
