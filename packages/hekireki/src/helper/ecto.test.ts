@@ -4244,6 +4244,10 @@ end`)
 
   @impl true
   def dump(value) when is_binary(value), do: parse(value)
+
+  def dump(%{__struct__: Postgrex.INET} = inet) do
+    with {:ok, text} <- load(inet), do: parse(text)
+  end
   def dump(_), do: :error
 
   defp parse(value) do
@@ -4252,7 +4256,7 @@ end`)
         address(address, nil)
 
       [address, netmask] ->
-        if netmask =~ ~r/\\A[0-9]+\\z/,
+        if netmask =~ ~r/\\A(0|[1-9][0-9]*)\\z/,
           do: address(address, String.to_integer(netmask)),
           else: :error
     end
