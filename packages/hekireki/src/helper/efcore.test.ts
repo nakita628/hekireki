@@ -4422,3 +4422,90 @@ model P {
     )
   })
 })
+
+// EF Core refuses a foreign key whose CLR type is not its key's: the foreign key takes the key's
+// type and keeps the column Prisma makes for it.
+describe('a foreign key whose integer type differs from its key', () => {
+  it('types an Int foreign key to a PostgreSQL @db.SmallInt key as the key, on an integer column', () => {
+    const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model U {
+  id Int @id @db.SmallInt
+  ps P[]
+}
+
+model P {
+  id  Int @id
+  uId Int @default(1)
+  u   U   @relation(fields: [uId], references: [id])
+}
+`
+    const { datamodel, plan } = fixture(schema)
+    expect(entityFile(plan, model(datamodel, 'P')).code).toContain(
+      '    public int Id { get; set; }\n\n    public short UId { get; set; } = (short)1;\n',
+    )
+    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.UId)
+                .ValueGeneratedNever()
+                .HasDefaultValue((short)1)
+                .HasColumnType("integer")
+                .HasColumnName("uId");`)
+  })
+
+  it('types an Int foreign key to a MySQL @db.UnsignedInt key as the key, on an int column', () => {
+    const schema = `
+datasource db {
+  provider     = "mysql"
+  relationMode = "prisma"
+}
+
+model U {
+  id Int @id @db.UnsignedInt
+  ps P[]
+}
+
+model P {
+  id  Int @id
+  uId Int
+  u   U   @relation(fields: [uId], references: [id])
+
+  @@index([uId])
+}
+`
+    const { datamodel, plan } = fixture(schema, { ...DEFAULT_OPTIONS, provider: 'mysql' })
+    expect(entityFile(plan, model(datamodel, 'P')).code).toContain(
+      '    public int Id { get; set; }\n\n    public uint UId { get; set; }\n',
+    )
+    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.UId)
+                .HasColumnType("int")
+                .HasColumnName("uId");`)
+  })
+
+  it('leaves a foreign key of the type of its key as it is', () => {
+    const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model U {
+  id Int @id @db.SmallInt
+  ps P[]
+}
+
+model P {
+  id  Int @id
+  uId Int @db.SmallInt
+  u   U   @relation(fields: [uId], references: [id])
+}
+`
+    const { datamodel, plan } = fixture(schema)
+    expect(entityFile(plan, model(datamodel, 'P')).code).toContain(
+      '    public short UId { get; set; }\n',
+    )
+    expect(contextFile(plan).code).toContain(
+      '            entity.Property(e => e.UId).HasColumnName("uId");\n',
+    )
+  })
+})

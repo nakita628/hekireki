@@ -1183,8 +1183,71 @@ function summaryLines(text: string | undefined, indent: string) {
   return [`${indent}/// <summary>`, ...body, `${indent}/// </summary>`]
 }
 
+// The column each provider maps an integer CLR type to when no store type is given.
+const INTEGER_STORE_TYPES: { readonly [provider in Provider]: { readonly [clr: string]: string } } =
+  {
+    postgresql: { short: 'smallint', int: 'integer', long: 'bigint' },
+    mysql: {
+      sbyte: 'tinyint',
+      short: 'smallint',
+      int: 'int',
+      long: 'bigint',
+      byte: 'tinyint unsigned',
+      ushort: 'smallint unsigned',
+      uint: 'int unsigned',
+      ulong: 'bigint unsigned',
+    },
+    sqlite: { int: 'INTEGER', long: 'INTEGER' },
+  }
+
+// The field a scalar foreign key references, through the first relation it is a column of.
+function referencedField(plan: EfCorePlan, field: DMMF.Field) {
+  const fk = plan.foreignKeys.find(
+    (candidate) =>
+      candidate.dependent.fields.includes(field) &&
+      candidate.pairs.some((pair) => pair.from === field.name),
+  )
+  const to = fk?.pairs.find((pair) => pair.from === field.name)?.to
+  return fk?.principal.fields.find((f) => f.name === to)
+}
+
+// EF Core refuses a foreign key whose CLR type is not its key's (a short key from @db.SmallInt and
+// an int foreign key): an integer foreign key takes the type of the key it references, followed
+// through a key that is itself a foreign key, and keeps its own column as the store type.
+function keyTypedMapping(
+  plan: EfCorePlan,
+  field: DMMF.Field,
+  own: ClrMapping,
+  seen: ReadonlySet<DMMF.Field>,
+): ClrMapping {
+  const storeTypes = INTEGER_STORE_TYPES[plan.provider]
+  const storeType = storeTypes[own.clr]
+  const referenced = field.isList ? undefined : referencedField(plan, field)
+  if (storeType === undefined || referenced === undefined || seen.has(referenced)) return own
+  const target = keyTypedMapping(
+    plan,
+    referenced,
+    fieldMapping(referenced, plan.names, plan.provider),
+    new Set([...seen, field]),
+  )
+  if (target.clr === own.clr || storeTypes[target.clr] === undefined) return own
+  const hasStoreType = own.facets.some((f) => f.startsWith('.HasColumnType'))
+  return mapping(
+    target.clr,
+    true,
+    hasStoreType ? own.facets : [...own.facets, columnType(storeType)],
+    own.elementStoreType,
+    own.temporal,
+  )
+}
+
 function fieldPlan(plan: EfCorePlan, field: DMMF.Field) {
-  const clr = fieldMapping(field, plan.names, plan.provider)
+  const clr = keyTypedMapping(
+    plan,
+    field,
+    fieldMapping(field, plan.names, plan.provider),
+    new Set([field]),
+  )
   return { clr, def: defaultPlan(field, clr, plan.names, plan.enums, plan.provider) }
 }
 
