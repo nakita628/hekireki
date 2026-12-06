@@ -135,7 +135,7 @@ class User(models.Model):
     """Display name"""
     role = models.TextField(choices=Role.choices, default=Role.VIEWER, db_default=Role.VIEWER)
     interests = ArrayField(models.TextField(), default=list, db_default=[])
-    created_at = UtcDateTimeField(db_column_type="timestamp(3)", default=now_milliseconds)
+    created_at = UtcDateTimeField(db_column_type="timestamp(3)", default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP", []))
     updated_at = UtcAutoNowDateTimeField(db_column_type="timestamp(3)", auto_now=True)
     objects = AutoNowQuerySet.as_manager()
 
@@ -179,7 +179,7 @@ class Post(models.Model):
     view_count = models.IntegerField(default=0, db_default=0)
     author = models.ForeignKey("User", on_delete=models.CASCADE, related_name="posts", db_index=False)
     tags: "models.ManyToManyField[Tag, PostToTag]" = models.ManyToManyField("Tag", through="PostToTag", related_name="posts")
-    created_at = UtcDateTimeField(db_column_type="timestamp(3)", default=now_milliseconds)
+    created_at = UtcDateTimeField(db_column_type="timestamp(3)", default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP", []))
 
     class Meta:
         db_table = "posts"
@@ -207,7 +207,7 @@ class Comment(models.Model):
     body = models.TextField()
     post = models.ForeignKey("Post", on_delete=models.CASCADE, related_name="comments", db_index=False)
     author = models.ForeignKey("User", on_delete=models.SET_NULL, related_name="comments", null=True, db_index=False)
-    created_at = UtcDateTimeField(db_column_type="timestamp(3)", default=now_milliseconds)
+    created_at = UtcDateTimeField(db_column_type="timestamp(3)", default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP", []))
 
     class Meta:
         db_table = "comments"
@@ -222,7 +222,7 @@ class Follow(models.Model):
     pk = models.CompositePrimaryKey("follower_id", "following_id")
     follower = models.ForeignKey("User", on_delete=models.CASCADE, related_name="following", db_index=False)
     following = models.ForeignKey("User", on_delete=models.CASCADE, related_name="followers", db_index=False)
-    since = UtcDateTimeField(db_column_type="timestamp(3)", default=now_milliseconds)
+    since = UtcDateTimeField(db_column_type="timestamp(3)", default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP", []))
 
     class Meta:
         db_table = "follows"
@@ -248,7 +248,7 @@ class Order(models.Model):
     id = models.BigAutoField(primary_key=True)
     user = models.ForeignKey("User", on_delete=models.RESTRICT, related_name="orders", db_index=False)
     total = models.DecimalField(max_digits=12, decimal_places=2)
-    placed_at = UtcDateTimeField(db_column_type="timestamp(3)", default=now_milliseconds)
+    placed_at = UtcDateTimeField(db_column_type="timestamp(3)", default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP", []))
 
     class Meta:
         db_table = "orders"

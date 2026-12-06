@@ -104,6 +104,12 @@ def _runtime_smoke() -> None:
     profile_sql = next(sql for sql in editor.collected_sql if 'CREATE TABLE "Profile"' in sql)
     assert "\"verified\" boolean DEFAULT false NOT NULL" in profile_sql, profile_sql
     assert "DEFAULT 'anonymous'" in profile_sql, profile_sql
+    # @default(now()) is CURRENT_TIMESTAMP, the DEFAULT Prisma Migrate writes (Django wraps an
+    # expression default in parentheses); Python's default still fills the instance.
+    account_sql = next(sql for sql in editor.collected_sql if 'CREATE TABLE "accounts"' in sql)
+    assert '"created_at" timestamp(3) DEFAULT ((CURRENT_TIMESTAMP)) NOT NULL' in account_sql, account_sql
+    ticket_sql = next(sql for sql in editor.collected_sql if 'CREATE TABLE "Ticket"' in sql)
+    assert '"createdAt" timestamp(3) DEFAULT ((CURRENT_TIMESTAMP)) NOT NULL' in ticket_sql, ticket_sql
 
     # Instantiation applies every client-side default.
     for model in apps.get_app_config("app").get_models():
@@ -114,6 +120,19 @@ def _runtime_smoke() -> None:
 
     counter = Counter()
     assert isinstance(Counter._meta.get_field("serial").pre_save(counter, True), DatabaseDefault)
+
+    # With a db_default the column is read back through RETURNING on PostgreSQL, which skips
+    # select_format: UtcDateTimeField takes the zoneless value psycopg loads as UTC.
+    from datetime import datetime, timezone as dt_timezone
+
+    from app.models import UtcDateTimeField
+
+    created_at = Account._meta.get_field("created_at")
+    assert isinstance(created_at, UtcDateTimeField)
+    assert created_at in Account._meta.db_returning_fields
+    loaded = created_at.from_db_value(datetime(2024, 1, 15, 9, 30, 0, 123000), None, connection)
+    assert loaded == datetime(2024, 1, 15, 9, 30, 0, 123000, tzinfo=dt_timezone.utc)
+    assert isinstance(Account().created_at, datetime)
 
     uuid.UUID(Account().id)
     assert uuid.UUID(Event().id).version == 7
