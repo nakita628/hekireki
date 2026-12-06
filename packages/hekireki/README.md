@@ -145,10 +145,10 @@ unconstrained `decimal`, as Prisma does. On CockroachDB, where Django's `integer
 `Int` (with or without `@db.Int4`) is an `int4`, and a foreign key to one is too; `@db.Int2` is a
 `SmallIntegerField` (`INT2`), `@db.String(n)` a `CharField(max_length=n)` and
 `@db.CatalogSingleChar` a `"char"`. A table an earlier `models.py` migrated on CockroachDB holds its
-`Int` columns as `INT8`, so `makemigrations` writes an `AlterField` for each, which takes them to
-`INT4`. The column type is used on the schema's own database only: a test database on SQLite gets
-Django's. A `@db.Oid` is held in a `bigint` field that validates the
-range of an `oid`, and a `@db.Money` is a `MoneyField`, which reads the column as `numeric` and
+`Int` columns as `INT8`, so `makemigrations` writes an `AlterField` for each, which narrows them to
+`INT4`; CockroachDB refuses it for a column holding a value out of `INT4`'s range. The column type
+is used on the schema's own database only: a test database on SQLite gets Django's. A `@db.Oid` is
+held in a `bigint` field that validates the range of an `oid`, and a `@db.Money` is a `MoneyField`, which reads the column as `numeric` and
 binds a value as its text, so it reads back as a `Decimal` and compares with one (a `Decimal[]
 @db.Money` stays a list of `DecimalField`). Migrations import these classes from the models module,
 and the module declares only the ones its schema uses: when a schema stops using one that an old
