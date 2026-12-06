@@ -2349,6 +2349,35 @@ end`)
   end
 end`)
   })
+  it('keeps the column of a @map-ped ulid() key as its :source', () => {
+    const ticket = makeModel({
+      name: 'Ticket',
+      fields: [
+        makeField({
+          name: 'id',
+          dbName: 'ticket_id',
+          type: 'String',
+          isId: true,
+          hasDefaultValue: true,
+          default: { name: 'ulid', args: [] },
+        }),
+      ],
+    })
+
+    expect(ectoSchemas([ticket], 'App', [ticket])).toBe(`defmodule App.Ticket do
+  use Ecto.Schema
+
+  @primary_key {:id, :string, autogenerate: {Ecto.ULID, :generate, []}, source: :ticket_id}
+  @foreign_key_type :string
+
+  @type t :: %__MODULE__{
+          id: String.t()
+        }
+
+  schema "Ticket" do
+  end
+end`)
+  })
 })
 
 describe('@map-ped primary key', () => {
@@ -2536,7 +2565,6 @@ describe('ectoTypeToTypespec', () => {
     ['boolean', 'boolean()'],
     ['binary_id', 'Ecto.UUID.t()'],
     ['Ecto.UUID', 'Ecto.UUID.t()'],
-    ['Ecto.ULID', 'Ecto.ULID.t()'],
     ['naive_datetime', 'NaiveDateTime.t()'],
     ['utc_datetime', 'DateTime.t()'],
     ['decimal', 'Decimal.t()'],

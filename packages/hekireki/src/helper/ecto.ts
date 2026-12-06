@@ -69,7 +69,6 @@ const TYPESPECS = new Map([
   ['binary_id', 'Ecto.UUID.t()'],
   ['Ecto.UUID', 'Ecto.UUID.t()'],
   ['Tds.Ecto.UUID', 'Ecto.UUID.t()'],
-  ['Ecto.ULID', 'Ecto.ULID.t()'],
   ['naive_datetime', 'NaiveDateTime.t()'],
   ['utc_datetime', 'DateTime.t()'],
   ['decimal', 'Decimal.t()'],
@@ -105,7 +104,7 @@ function uniqueIdentifierType(field: DMMF.Field) {
     : 'binary_id'
 }
 
-// Ecto type references are atoms (:binary_id) or modules (Ecto.ULID).
+// Ecto type references are atoms (:binary_id) or modules (Ecto.UUID).
 function formatEctoType(type: string) {
   return /^[A-Z]/u.test(type) ? type : `:${type}`
 }
