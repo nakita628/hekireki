@@ -1584,6 +1584,29 @@ function viewCommentLines(structName: string) {
   ]
 }
 
+// MySQL has no RETURNING, and GORM reads LastInsertId back only into its prioritized key
+// (gormPrioritizedKey). GORM's driver uses RETURNING on MariaDB 10.5 and later, which Prisma's
+// mysql provider does not tell apart.
+function notReadBackLines(fieldName: string, zero: string) {
+  return [
+    `// MySQL fills ${fieldName} on Create, and GORM does not read it back (it does on MariaDB 10.5`,
+    `// and later): it stays ${zero} in the struct until the row is read again.`,
+  ]
+}
+
+// The key field GORM's create writes LastInsertId into (schema.Parse's PrioritizedPrimaryField):
+// the one gormPickedKey finds, and otherwise the auto-increment field of a composite key.
+function gormPrioritizedKey(
+  scalarFields: readonly DMMF.Field[],
+  keyNames: ReadonlySet<string>,
+  names: ReadonlyMap<string, string>,
+) {
+  return (
+    gormPickedKey(scalarFields, keyNames, names) ??
+    scalarFields.find((f) => keyNames.has(f.name) && isCountedByDatabase(f))?.name
+  )
+}
+
 /**
  * The scalar fields in the order the struct declares them. GORM gives a primary key no priority
  * and orders a composite one's columns by struct field order, so the key's fields are declared in
@@ -1632,22 +1655,27 @@ export function generateModelStruct(
   )
 
   const names = goFieldNames(model)
-  const pickedKey = gormPickedKey(
-    scalarFields,
-    new Set(idField ? [idField.name] : compositePkFieldNames),
-    names,
-  )
+  const keyNames = new Set(idField ? [idField.name] : compositePkFieldNames)
+  const pickedKey = gormPickedKey(scalarFields, keyNames, names)
+  const prioritizedKey = gormPrioritizedKey(scalarFields, keyNames, names)
   const fieldLines = scalarFields.flatMap((field) => {
     const isPk = field.isId || compositePkFieldNames.has(field.name)
     const fieldIndexTags = indexTags.tags.get(field.name) ?? []
+    const fieldName = names.get(field.name) ?? goFieldName(field.name)
     const rows = [
       ...goCommentLines(stripAnnotations(field.documentation)),
       ...(indexTags.notes.get(field.name) ?? []).map((note) => `// ${note}`),
+      ...(provider === 'mysql' &&
+      field.name !== prioritizedKey &&
+      !views.has(model.name) &&
+      isCountedByDatabase(field)
+        ? notReadBackLines(fieldName, field.isRequired ? '0' : 'nil')
+        : []),
     ].map((line) => [line])
     rows.push(
       generateStructField(
         field,
-        names.get(field.name) ?? goFieldName(field.name),
+        fieldName,
         isPk,
         isCompositePk,
         fieldIndexTags,
@@ -1960,7 +1988,8 @@ export function generateDateTypes(models: readonly DMMF.Model[], provider?: stri
  * GORM cannot write (nameFlaw), whether the schema gives it or Prisma's naming makes it; and two
  * fields under one json name (jsonTagName), a relation's Go name among them, of which encoding/json
  * keeps at most one; and a MySQL key on a column prefix that the table cannot take on its whole
- * columns (keyPrefixProblems).
+ * columns (keyPrefixProblems); and a MySQL key with a database default beside another
+ * autoincrement() column, whose LastInsertId GORM would write into the key (lastInsertIdProblems).
  */
 export function gormProblems(
   models: readonly DMMF.Model[],
@@ -2106,12 +2135,45 @@ export function gormProblems(
       ...joinTables,
       ...indexNames,
       ...jsonClashes,
-      // GORM never migrates a view, so no table is keyed from it.
+      // GORM never migrates a view, so no table is keyed from it, and none is written to.
       ...(views.has(model.name)
         ? []
-        : keyPrefixProblems(model, provider, indexesOf.get(model.name) ?? [])),
+        : [
+            ...keyPrefixProblems(model, provider, indexesOf.get(model.name) ?? []),
+            ...lastInsertIdProblems(model, provider),
+          ]),
     ]
   })
+}
+
+// On MySQL, which has no RETURNING, GORM's create writes LastInsertId() into its prioritized key
+// (gormPrioritizedKey) when that key has a database default: a `default:` tag, or the
+// auto-increment GORM gives an integer key whose tag says neither autoIncrement nor
+// autoIncrement:false (a bare dbgenerated()). It does so where the struct's key is still zero (a
+// nonzero literal default is filled in before the INSERT), and into a map whatever the map holds.
+// Beside another AUTO_INCREMENT column (one that is not the key, or another field of a composite
+// key) that id is the column's, so the row is given another row's key, and a later Save of the
+// struct writes that row. GORM's driver reads the key back with RETURNING on MariaDB 10.5 and
+// later, but Prisma's mysql provider covers MySQL as well, where the model would write that row.
+function lastInsertIdProblems(model: DMMF.Model, provider: string | undefined) {
+  if (provider !== 'mysql') return []
+  const idField = model.fields.find((f) => f.isId)
+  const keyNames = new Set(idField ? [idField.name] : primaryKeyFields(model))
+  const isCompositePk = !idField && keyNames.size > 0
+  const scalarFields = model.fields.filter((f) => f.kind !== 'object')
+  const keyName = gormPrioritizedKey(scalarFields, keyNames, goFieldNames(model))
+  const key = scalarFields.find((f) => f.name === keyName)
+  const counted = scalarFields.find((f) => f.name !== keyName && isCountedByDatabase(f))
+  if (counted === undefined || key === undefined || isCountedByDatabase(key)) return []
+  const isInteger = !key.isList && ['Int', 'BigInt'].includes(key.type)
+  const hasDatabaseDefault =
+    gormDefault(key, true, isCompositePk, undefined, provider) !== null ||
+    (isInteger && !isImplicitAutoIncrement(key, true))
+  return hasDatabaseDefault
+    ? [
+        `model ${model.name}: its key ${key.name} has a database default beside ${counted.name}, an autoincrement() column GORM does not read back; GORM on MySQL, which has no RETURNING (MariaDB has since 10.5), writes ${counted.name}'s LastInsertId into ${key.name} on Create (into a map whatever it holds, into a struct whose ${key.name} is still zero), so the row is given another row's key and a later Save of the struct writes that row. Drop the @default of ${key.name} and set it in the application, make ${counted.name} the key, or drop the autoincrement() of ${counted.name}`,
+      ]
+    : []
 }
 
 // What a Prisma type with no native type is on MySQL, in bytes: String is varchar(191), Float
