@@ -1732,6 +1732,94 @@ describe('dates', () => {
       "export const row = pgTable('Row', { id: integer('id').primaryKey(), at: timestamp('at', { precision: 3 }).array() })",
     )
   })
+
+  // drizzle's node-postgres and PGlite drivers leave a date[] as its literal, `{2030-01-02}`, unless
+  // the column's codec selects it as text[]; they split a time[] and a timetz[] themselves.
+  it('reads every PostgreSQL DateTime list as an array, a date[] through the date:string codec', () => {
+    const datamodel = makeDatamodel([
+      makeModel({
+        name: 'Row',
+        fields: [
+          makeField({ name: 'id', type: 'Int', isId: true }),
+          makeField({ name: 'moments', type: 'DateTime', isList: true }),
+          makeField({
+            name: 'stamps',
+            type: 'DateTime',
+            isList: true,
+            nativeType: ['Timestamp', ['6']],
+          }),
+          makeField({
+            name: 'zonedStamps',
+            type: 'DateTime',
+            isList: true,
+            nativeType: ['Timestamptz', ['3']],
+          }),
+          makeField({ name: 'days', type: 'DateTime', isList: true, nativeType: ['Date', []] }),
+          makeField({ name: 'times', type: 'DateTime', isList: true, nativeType: ['Time', ['3']] }),
+          makeField({
+            name: 'zonedTimes',
+            type: 'DateTime',
+            isList: true,
+            nativeType: ['Timetz', ['3']],
+          }),
+        ],
+      }),
+    ])
+    expect(drizzleSchema(datamodel, 'postgresql', []))
+      .toBe(`import { customType, integer, pgTable, timestamp } from 'drizzle-orm/pg-core'
+
+const utcDate = customType<{ data: Date; driverData: string }>({
+  dataType: () => 'date',
+  codec: 'date:string',
+  toDriver: (value) => value.toISOString().slice(0, 10),
+  fromDriver: (value) => new Date(value),
+})
+
+const utcTime = customType<{
+  data: Date
+  driverData: string
+  config: { precision?: number }
+}>({
+  dataType: (config) => \`time\${config?.precision === undefined ? '' : \`(\${config.precision})\`}\`,
+  toDriver: (value) => value.toISOString().slice(11, 23),
+  fromDriver: (value) => new Date(\`1970-01-01T\${value}Z\`),
+})
+
+const utcTimetz = customType<{
+  data: Date
+  driverData: string
+  config: { precision?: number }
+}>({
+  dataType: (config) =>
+    \`time\${config?.precision === undefined ? '' : \`(\${config.precision})\`} with time zone\`,
+  toDriver: (value) => \`\${value.toISOString().slice(11, 23)}+00\`,
+  fromDriver: (value) => new Date(\`1970-01-01T\${value.replace(/[+-]\\d\\d(:?\\d\\d)?$/u, '')}Z\`),
+})
+
+export const row = pgTable('Row', { id: integer('id').primaryKey(), moments: timestamp('moments', { precision: 3 }).array(), stamps: timestamp('stamps', { precision: 6 }).array(), zonedStamps: timestamp('zonedStamps', { withTimezone: true, precision: 3 }).array(), days: utcDate('days').array(), times: utcTime('times', { precision: 3 }).array(), zonedTimes: utcTimetz('zonedTimes', { precision: 3 }).array() })`)
+  })
+
+  it("declares MySQL's date without a codec, MySQL having no list", () => {
+    const datamodel = makeDatamodel([
+      makeModel({
+        name: 'Row',
+        fields: [
+          makeField({ name: 'id', type: 'Int', isId: true }),
+          makeField({ name: 'day', type: 'DateTime', nativeType: ['Date', []] }),
+        ],
+      }),
+    ])
+    expect(drizzleSchema(datamodel, 'mysql', []))
+      .toBe(`import { customType, int, mysqlTable } from 'drizzle-orm/mysql-core'
+
+const utcDate = customType<{ data: Date; driverData: string }>({
+  dataType: () => 'date',
+  toDriver: (value) => value.toISOString().slice(0, 10),
+  fromDriver: (value) => new Date(value),
+})
+
+export const row = mysqlTable('Row', { id: int('id').primaryKey(), day: utcDate('day').notNull() })`)
+  })
 })
 
 describe('keys, indexes and foreign keys as Prisma Migrate makes them', () => {

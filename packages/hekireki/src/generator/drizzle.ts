@@ -61,7 +61,7 @@ export function drizzleSchema(
     i < tableLines.length - 1 ? [line, ''] : [line],
   )
 
-  const columnHelpers = makeColumnHelpers(imports)
+  const columnHelpers = makeColumnHelpers(imports, db)
 
   return [
     generateImports(imports, db),
