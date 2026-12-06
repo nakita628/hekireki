@@ -20,6 +20,7 @@ const MODEL = 'Illuminate\\Database\\Eloquent\\Model'
 const RELATIONS = 'Illuminate\\Database\\Eloquent\\Relations\\'
 const CONCERNS = 'Illuminate\\Database\\Eloquent\\Concerns\\'
 const STR = 'Illuminate\\Support\\Str'
+const BUILDER = 'Illuminate\\Database\\Eloquent\\Builder'
 
 // A PHP single-quoted string: a backslash and a quote are the only characters it escapes.
 function phpString(value: string) {
@@ -1229,15 +1230,51 @@ function isAutoincrementKey(idField: DMMF.Field | undefined) {
 // the pgsql driver that insert is `insert ... returning "id"`; the other drivers ask for the
 // last insert id, which is not this key. What comes back is made an integer where it reads as
 // a number, so this is for a key that is one (Int, BigInt) or never reads as one (a uuid).
+// CockroachDB's sequence() is an identity column on an Int or BigInt, read back the same way.
 function isReturnedKey(idField: DMMF.Field | undefined, provider: string | undefined) {
+  if (idField === undefined) return false
+  const name = functionDefault(idField)?.name
+  const isInteger = idField.type === 'Int' || idField.type === 'BigInt'
+  if (name === 'sequence') return provider === 'cockroachdb' && isInteger
+  return (
+    (provider === 'postgresql' || provider === 'cockroachdb') &&
+    name === 'dbgenerated' &&
+    (isInteger || (idField.type === 'String' && idField.nativeType?.[0] === 'Uuid'))
+  )
+}
+
+// A text key the database makes (`dbgenerated("'w-' || gen_random_uuid()::text")`) is returned
+// by the pgsql insert as well, but the processor makes what comes back an integer where it reads
+// as one (`'00000042'` → `42`): the model reads it back itself, as insertGetId does without that
+// cast (insertAndSetIdMethod).
+function isTextReturnedKey(idField: DMMF.Field | undefined, provider: string | undefined) {
   return (
     idField !== undefined &&
     (provider === 'postgresql' || provider === 'cockroachdb') &&
     functionDefault(idField)?.name === 'dbgenerated' &&
-    (idField.type === 'Int' ||
-      idField.type === 'BigInt' ||
-      (idField.type === 'String' && idField.nativeType?.[0] === 'Uuid'))
+    idField.type === 'String' &&
+    idField.nativeType?.[0] !== 'Uuid'
   )
+}
+
+// Query\Builder::insertGetId without PostgresProcessor's integer cast of the key it returns.
+// A row comes back as an object or, under PDO::FETCH_ASSOC, an array, as the processor takes it.
+function insertAndSetIdMethod(ref: Ref) {
+  return [
+    `    protected function insertAndSetId(${ref(BUILDER)} $query, $attributes)`,
+    '    {',
+    '        $base = $query->getQuery();',
+    '        $base->applyBeforeQueryCallbacks();',
+    '        $connection = $base->getConnection();',
+    '        $connection->recordsHaveBeenModified();',
+    '        $keyName = $this->getKeyName();',
+    '        $row = $connection->selectFromWriteConnection(',
+    '            $base->getGrammar()->compileInsertGetId($base, $attributes, $keyName),',
+    '            $base->cleanBindings($attributes),',
+    '        )[0];',
+    '        $this->setAttribute($keyName, is_object($row) ? $row->{$keyName} : $row[$keyName]);',
+    '    }',
+  ]
 }
 
 // A timestamp's column constant: null where the model has only the other timestamp, the column
@@ -1343,12 +1380,9 @@ type ModelKeyInfo = {
   readonly pkUuidTrait: string | null
   readonly isAutoincrement: boolean
   readonly isReturned: boolean
+  readonly isTextReturned: boolean
   readonly compositeColumns: readonly string[]
 }
-
-// The key types Eloquent keeps as 'int'. Any other key is 'string': with 'int', eager loading
-// goes through whereIntegerInRaw, which casts each key with (int) (`(int) 'ADMIN'` is 0).
-const INTEGER_KEY_TYPES: ReadonlySet<string> = new Set(['Int', 'BigInt'])
 
 function keyPropertyBlocks(key: ModelKeyInfo) {
   return [
@@ -1356,10 +1390,10 @@ function keyPropertyBlocks(key: ModelKeyInfo) {
       ? [[`    protected $primaryKey = ${phpString(key.pkColumn)};`]]
       : []),
     ...(key.compositeColumns.length > 0 ? [['    protected $primaryKey = null;']] : []),
-    ...(key.idField !== undefined && !INTEGER_KEY_TYPES.has(key.idField.type)
-      ? [["    protected $keyType = 'string';"]]
-      : []),
-    ...(key.isAutoincrement || key.isReturned ? [] : [['    public $incrementing = false;']]),
+    ...(key.idField?.type === 'String' ? [["    protected $keyType = 'string';"]] : []),
+    ...(key.isAutoincrement || key.isReturned || key.isTextReturned
+      ? []
+      : [['    public $incrementing = false;']]),
   ]
 }
 
@@ -1546,9 +1580,11 @@ function classImports(
   associations: EloquentAssociations,
   pkUuidTrait: string | null,
   makesIds: boolean,
+  readsKey: boolean,
   ref: Ref,
 ) {
   return [
+    ...(readsKey ? [BUILDER] : []),
     ...(pkUuidTrait !== null ? [`${CONCERNS}${pkUuidTrait}`] : []),
     MODEL,
     ...(associations.belongsTo.length > 0 ? [`${RELATIONS}BelongsTo`] : []),
@@ -1603,6 +1639,7 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
     pkUuidTrait,
     isAutoincrement: isAutoincrementKey(idField),
     isReturned: isReturnedKey(idField, ctx.provider),
+    isTextReturned: isTextReturnedKey(idField, ctx.provider),
     compositeColumns: idField === undefined ? modelKeyOf.columns : [],
   }
 
@@ -1632,6 +1669,7 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
     ...(insertLines.length > 0 ? [saveMethod(insertLines)] : []),
     ...(extraUpdated.length > 0 ? [timestampsMethod(extraUpdated)] : []),
     ...(pkUuidTrait === 'HasUlids' ? [ulidMethod(ref)] : []),
+    ...(key.isTextReturned ? [insertAndSetIdMethod(ref)] : []),
     ...(key.compositeColumns.length > 0 ? COMPOSITE_KEY_METHODS : []),
     ...relationMethods(associations, relationDoc, ref),
   ]
@@ -1647,7 +1685,7 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
     '',
     `namespace ${ctx.namespace};`,
     '',
-    ...classImports(associations, pkUuidTrait, madeIds.length > 0, ref).map(
+    ...classImports(associations, pkUuidTrait, madeIds.length > 0, key.isTextReturned, ref).map(
       (fqcn) => `use ${fqcn};`,
     ),
     '',

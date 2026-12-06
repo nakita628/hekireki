@@ -1,6 +1,8 @@
 """Compiles the models test/lang/setup.ts writes for SQLite and MySQL into variants/: every table's
 DDL in its own dialect, and on SQLite the tables made for real in a database in memory. A column type
-the dialect cannot render, or a default or key it refuses, fails here.
+the dialect cannot render, or a default or key it refuses, fails here. The MySQL tables compile
+under both dialect names a URL gives (mysql:// and mariadb://), each with Prisma's charset and
+collation.
 
 Usage: python variants.py <sqlite|mysql>"""
 
@@ -10,6 +12,7 @@ from pathlib import Path
 
 from sqlalchemy import create_engine
 from sqlalchemy.dialects import mysql, sqlite
+from sqlalchemy.dialects.mysql.mariadb import MariaDBDialect
 from sqlalchemy.orm import configure_mappers
 from sqlalchemy.schema import CreateIndex, CreateTable
 
@@ -23,12 +26,17 @@ sys.modules[spec.name] = models
 spec.loader.exec_module(models)
 configure_mappers()
 
-dialect = sqlite.dialect() if provider == "sqlite" else mysql.dialect()
+dialects = [sqlite.dialect()] if provider == "sqlite" else [mysql.dialect(), MariaDBDialect()]
 tables = models.Base.metadata.sorted_tables
-for table in tables:
-    str(CreateTable(table).compile(dialect=dialect))
-    for index in table.indexes:
-        str(CreateIndex(index).compile(dialect=dialect))
+for dialect in dialects:
+    for table in tables:
+        ddl = str(CreateTable(table).compile(dialect=dialect))
+        if provider == "mysql":
+            assert ddl.rstrip().endswith("CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci"), (
+                f"{dialect.name}: {table.name} has no charset and collation"
+            )
+        for index in table.indexes:
+            str(CreateIndex(index).compile(dialect=dialect))
 
 if provider == "sqlite":
     engine = create_engine("sqlite://")

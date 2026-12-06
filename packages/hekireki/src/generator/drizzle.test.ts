@@ -1,6 +1,7 @@
 import { stripTypeScriptTypes } from 'node:module'
 
 import type { DMMF } from '@prisma/generator-helper'
+import { getDMMF } from '@prisma/get-dmmf'
 import { describe, expect, it } from 'vite-plus/test'
 
 import { prismaBlocks } from '../prisma/schema-text.js'
@@ -1284,6 +1285,7 @@ const PG_NATIVE_TYPES: readonly (readonly [
     'customType, integer, pgTable',
     "typedText('value', { type: 'xml' })",
   ],
+  ['Int', '@db.Oid', ['Oid', []], 'customType, integer, pgTable', "oidInteger('value')"],
 ]
 
 /** Prisma type, the attribute as it is written, its DMMF nativeType, the drizzle imports and column. */
@@ -1348,13 +1350,7 @@ const MYSQL_NATIVE_TYPES: readonly (readonly [
     'datetime, int, mysqlTable',
     "datetime('value', { fsp: 3 })",
   ],
-  [
-    'DateTime',
-    '@db.DateTime',
-    ['DateTime', []],
-    'datetime, int, mysqlTable',
-    "datetime('value', { fsp: 0 })",
-  ],
+  ['DateTime', '@db.DateTime', ['DateTime', []], 'datetime, int, mysqlTable', "datetime('value')"],
   [
     'DateTime',
     '@db.Timestamp(3)',
@@ -1367,7 +1363,7 @@ const MYSQL_NATIVE_TYPES: readonly (readonly [
     '@db.Timestamp',
     ['Timestamp', []],
     'int, mysqlTable, timestamp',
-    "timestamp('value', { fsp: 0 })",
+    "timestamp('value')",
   ],
   ['DateTime', '@db.Date', ['Date', []], 'customType, int, mysqlTable', "utcDate('value')"],
   [
@@ -1481,6 +1477,30 @@ const SQLITE_NATIVE_TYPES: readonly (readonly [
 ]
 
 describe('native database types', () => {
+  // PostgreSQL's JSON, which drizzle's relational queries read nested rows through, gives an oid as
+  // a string, so the helper reads it back as a number.
+  it('declares oidInteger for an oid column, with the oid codec and the value read back as a number', () => {
+    const datamodel = makeDatamodel([
+      makeModel({
+        name: 'Row',
+        fields: [
+          makeField({ name: 'id', type: 'Int', isId: true }),
+          makeField({ name: 'value', type: 'Int', nativeType: ['Oid', []] }),
+        ],
+      }),
+    ])
+    expect(drizzleSchema(datamodel, 'postgresql', []))
+      .toBe(`import { customType, integer, pgTable } from 'drizzle-orm/pg-core'
+
+const oidInteger = customType<{ data: number; driverData: number | string }>({
+  dataType: () => 'oid',
+  codec: 'oid',
+  fromDriver: (value) => Number(value),
+})
+
+export const row = pgTable('Row', { id: integer('id').primaryKey(), value: oidInteger('value').notNull() })`)
+  })
+
   it.each(PG_NATIVE_TYPES)(
     'maps %s `%s` on postgresql',
     (type, _attribute, nativeType, imports, column) => {
@@ -1652,7 +1672,7 @@ describe('dates', () => {
       }),
     ])
     expect(drizzleSchema(datamodel, 'mysql', []).split('\n').at(-1)).toBe(
-      "export const row = mysqlTable('Row', { id: int('id').primaryKey(), plain: datetime('plain', { fsp: 3 }).notNull().default(sql`CURRENT_TIMESTAMP(3)`).$defaultFn(utcNow), ts: timestamp('ts', { fsp: 0 }).notNull().default(sql`CURRENT_TIMESTAMP`).$defaultFn(utcNow), dt6: datetime('dt6', { fsp: 6 }).notNull().default(sql`CURRENT_TIMESTAMP(6)`).$defaultFn(utcNow) })",
+      "export const row = mysqlTable('Row', { id: int('id').primaryKey(), plain: datetime('plain', { fsp: 3 }).notNull().default(sql`CURRENT_TIMESTAMP(3)`).$defaultFn(utcNow), ts: timestamp('ts').notNull().default(sql`CURRENT_TIMESTAMP`).$defaultFn(utcNow), dt6: datetime('dt6', { fsp: 6 }).notNull().default(sql`CURRENT_TIMESTAMP(6)`).$defaultFn(utcNow) })",
     )
   })
 
@@ -1875,6 +1895,37 @@ describe('keys, indexes and foreign keys as Prisma Migrate makes them', () => {
     expect(join('sqlite')).toBe(
       `(table) => [uniqueIndex('_PostToTag_AB_unique').on(table.A, table.B), ${rest}`,
     )
+  })
+
+  // A long relation name gives a join-table foreign key name Prisma Migrate cuts to the
+  // identifier limit. (#316)
+  it('cuts the name of a join-table foreign key as Prisma Migrate does', () => {
+    const long = 'P'.repeat(70)
+    const side = (name: string, other: string) =>
+      makeModel({
+        name,
+        fields: [
+          makeField({ name: 'id', type: 'Int', isId: true }),
+          makeField({
+            name: 'others',
+            type: other,
+            kind: 'object',
+            isList: true,
+            relationName: long,
+            relationFromFields: [],
+            relationToFields: [],
+          }),
+        ],
+      })
+    const schema = drizzleSchema(
+      makeDatamodel([side('Post', 'Tag'), side('Tag', 'Post')]),
+      'postgresql',
+      [],
+    )
+    // Prisma Migrate cuts the table's name and keeps `_A_fkey` and `_B_fkey` whole, so the two
+    // names stay apart.
+    expect(schema).toContain(`foreignKey({ name: '_${'P'.repeat(55)}_A_fkey', columns: [table.A]`)
+    expect(schema).toContain(`foreignKey({ name: '_${'P'.repeat(55)}_B_fkey', columns: [table.B]`)
   })
 
   // DMMF drops `@relation(map:)`: the name is read off the schema's text, as Prisma Migrate takes
@@ -2473,5 +2524,260 @@ model Doc {
       "(table) => [index('doc_tags_gin').on(table.tags), index('doc_data_gin').on(table.data), index('doc_title_trgm').on(table.title), index('Doc_code_idx').on(sql`${table.code} DESC`).where(sql`(code <> '')`), index('doc_code_hash').on(table.code)])",
       "(table) => [index('doc_tags_gin').on(table.tags), index('doc_data_gin').on(table.data), index('doc_title_trgm').on(table.title), index('Doc_code_idx').on(sql`${table.code} DESC`), index('doc_code_hash').on(table.code)])",
     ])
+  })
+})
+
+describe('an export that would take a name the module uses', () => {
+  const schemaOf = (models: string, provider = 'postgresql') => {
+    const result = getDMMF({
+      datamodel: [['schema.prisma', `datasource db {\n  provider = "${provider}"\n}\n${models}`]],
+    })
+    if ('type' in result) throw new Error(result.error.message)
+    const { datamodel } = result
+    return drizzleSchema(datamodel, provider as 'postgresql', datamodel.indexes)
+  }
+
+  it('renames a table named after a column function or a helper, from a set fixed per provider', () => {
+    const code = schemaOf(`
+model Bit {
+  id   Int    @id
+  mask String @db.Bit(8)
+}
+model TypedText {
+  id  Int    @id
+  doc String @db.Xml
+}`)
+    expect(code).toContain("export const bitTable = pgTable('Bit', ")
+    expect(code).toContain("mask: bit('mask', { dimensions: 8 })")
+    expect(code).toContain("export const typedTextTable = pgTable('TypedText', ")
+    expect(code).toContain("doc: typedText('doc', { type: 'xml' })")
+    // The set is the provider's, not what this schema imports: MySQL's year() is reserved there
+    // whether or not a field calls it, and PostgreSQL has none.
+    const year = 'model Year {\n  id Int @id\n}'
+    expect(schemaOf(year, 'mysql')).toContain("export const yearTable = mysqlTable('Year', ")
+    expect(schemaOf(year)).toContain("export const year = pgTable('Year', ")
+  })
+
+  it('renames a reserved word and a global the module calls', () => {
+    const code = schemaOf(`
+model Delete {
+  id Int @id
+}
+model Crypto {
+  id String @id @default(uuid())
+}`)
+    expect(code).toContain("export const deleteTable = pgTable('Delete', ")
+    expect(code).toContain("export const cryptoTable = pgTable('Crypto', ")
+    expect(code).toContain('crypto.randomUUID()')
+  })
+
+  it('points a foreign key at a table named Table, not at the callback parameter', () => {
+    const code = schemaOf(`
+model Table {
+  id    Int    @id
+  posts Post[]
+}
+model Post {
+  id      Int   @id
+  tableId Int
+  table   Table @relation(fields: [tableId], references: [id])
+}`)
+    expect(code).toContain("export const tableTable = pgTable('Table', ")
+    expect(code).toContain('foreignColumns: [tableTable.id]')
+    expect(code).toContain('defineRelations({ tableTable, post }')
+    expect(code).toContain('table: r.one.tableTable({ from: r.post.tableId, to: r.tableTable.id')
+  })
+
+  it('makes an identifier of a table name that is not one', () => {
+    const code = schemaOf(`
+model OrderItem {
+  id Int @id
+  @@map("order-items")
+}
+model Code {
+  id Int @id
+  @@map("2fa_codes")
+}`)
+    expect(code).toContain("export const orderItems = pgTable('order-items', ")
+    expect(code).toContain("export const _2faCodes = pgTable('2fa_codes', ")
+  })
+
+  it("steps aside from an enum's export, an earlier table's and a join table's", () => {
+    const code = schemaOf(`
+enum Status {
+  ON
+}
+model StatusEnum {
+  id     Int    @id
+  status Status
+}
+model Line {
+  id Int @id
+  @@map("order_items")
+}
+model OtherLine {
+  id Int @id
+  @@map("orderItems")
+}
+model Article {
+  id   Int   @id
+  tags Tag[]
+}
+model Tag {
+  id       Int       @id
+  articles Article[]
+}
+model ArticleToTag {
+  id Int @id
+}`)
+    expect(code).toContain("export const statusEnum = pgEnum('Status', ['ON'])")
+    expect(code).toContain("export const statusEnumTable = pgTable('StatusEnum', ")
+    expect(code).toContain("export const orderItems = pgTable('order_items', ")
+    expect(code).toContain("export const orderItemsTable = pgTable('orderItems', ")
+    expect(code).toContain("export const articleToTag = pgTable('ArticleToTag', ")
+    expect(code).toContain("export const articleToTagTable = pgTable('_ArticleToTag', ")
+    expect(code).toContain('through(r.articleToTagTable.A)')
+  })
+
+  it("never takes a dialect's own function with the suffix, and keeps a non-ASCII name", () => {
+    const code = schemaOf(`
+enum Pg {
+  A
+}
+model Plain {
+  id   Int @id
+  kind Pg
+  @@map("Pg")
+}
+model Other {
+  id Int @id
+  @@map("pg")
+}
+model User {
+  id Int @id
+  @@map("用户")
+}
+model Cafe {
+  id Int @id
+  @@map("café")
+}`)
+    expect(code).toContain("export const pgEnum2 = pgEnum('Pg', ['A'])")
+    expect(code).toContain("kind: pgEnum2('kind')")
+    expect(code).toContain("export const pg = pgTable('Pg', ")
+    expect(code).toContain("export const pgTable2 = pgTable('pg', ")
+    expect(code).toContain("export const 用户 = pgTable('用户', ")
+    expect(code).toContain("export const café = pgTable('café', ")
+  })
+
+  it('steps aside from no enum where the module declares none', () => {
+    const models = `
+enum Status {
+  ON
+}
+model StatusEnum {
+  id     Int    @id
+  status Status
+}`
+    expect(schemaOf(models, 'mysql')).toContain(
+      "export const statusEnum = mysqlTable('StatusEnum', ",
+    )
+    // On PostgreSQL an enum keeps its export whether or not a field uses it, so the table's does
+    // not turn on one.
+    const unused = models.replace('  status Status\n', '')
+    expect(schemaOf(unused)).toContain("export const statusEnumTable = pgTable('StatusEnum', ")
+  })
+})
+
+describe('a table name with a quote in it', () => {
+  const datamodel = (() => {
+    const result = getDMMF({
+      datamodel: [
+        [
+          'schema.prisma',
+          `datasource db {\n  provider = "postgresql"\n}\nmodel Name {\n  id Int @id\n  @@map("it's")\n}`,
+        ],
+      ],
+    })
+    if ('type' in result) throw new Error(result.error.message)
+    return result.datamodel
+  })()
+
+  it('is written as a string literal', () => {
+    expect(drizzleSchema(datamodel, 'postgresql', datamodel.indexes)).toContain(
+      "export const itS = pgTable('it\\'s', ",
+    )
+  })
+})
+
+describe('columns drizzle has none of its own for', () => {
+  const schemaOf = (models: string, provider: 'postgresql' | 'mysql') => {
+    const result = getDMMF({
+      datamodel: [['schema.prisma', `datasource db {\n  provider = "${provider}"\n}\n${models}`]],
+    })
+    if ('type' in result) throw new Error(result.error.message)
+    return drizzleSchema(result.datamodel, provider, result.datamodel.indexes)
+  }
+
+  it('reads a PostgreSQL @db.Money as numeric text, and refuses a form it cannot read', () => {
+    const code = schemaOf(
+      'model Purse {\n  id      Int       @id\n  cash    Decimal   @db.Money\n  history Decimal[] @db.Money\n  fee     Decimal   @default(1.5) @db.Money\n}',
+      'postgresql',
+    )
+    expect(code)
+      .toContain(`const moneyDecimal = customType<{ data: string; driverData: string | number }>({
+  dataType: () => 'money',
+  codec: 'money',
+  forJsonSelect: (identifier, sql, arrayDimensions) =>
+    arrayDimensions
+      ? sql\`\${identifier}::numeric[]::text[]\`
+      : sql\`\${identifier}::numeric::text\`,`)
+    expect(code).toContain('const money = /^(-?)\\$(\\d{1,3}(?:,\\d{3})*\\.\\d{2})$/u.exec(value)')
+    expect(code).toContain("cash: moneyDecimal('cash').notNull()")
+    expect(code).toContain("history: moneyDecimal('history').array()")
+    expect(code).toContain("fee: moneyDecimal('fee').notNull().default('1.5')")
+  })
+
+  it('makes a MySQL Boolean @db.Bit(1) a bitBoolean and a Bytes @db.Bit(n) bytes of bit(n)', () => {
+    const code = schemaOf(
+      'model Switch {\n  id   Int     @id\n  on   Boolean @default(true) @db.Bit(1)\n  off  Boolean @default(false) @db.Bit(1)\n  mask Bytes   @db.Bit(8)\n}',
+      'mysql',
+    )
+    expect(code).toContain("dataType: () => 'bit(1)',")
+    expect(code).toContain(
+      'forJsonSelect: (identifier, sql) => sql`cast(${identifier} as unsigned)`,',
+    )
+    expect(code).toContain("on: bitBoolean('on')")
+    expect(code).toContain(".default(sql`b'1'`)")
+    expect(code).toContain(".default(sql`b'0'`)")
+    expect(code).toContain("mask: bytes('mask', { type: 'bit(8)' }).notNull()")
+    // bytes reads a relational query's nested rows from the base64 MySQL writes there.
+    expect(code).toContain('forJsonSelect: (identifier, sql) => sql`to_base64(${identifier})`,')
+    expect(code).toContain(
+      'fromJson: (value) => Uint8Array.from(atob(value), (char) => char.charCodeAt(0)),',
+    )
+  })
+
+  it('writes a MySQL date-time of precision 0 without one, as MySQL reads it back', () => {
+    const code = schemaOf(
+      'model Moment {\n  id    Int      @id\n  whole DateTime @db.DateTime(0)\n  stamp DateTime @db.Timestamp(0)\n}',
+      'mysql',
+    )
+    expect(code).toContain("whole: datetime('whole').notNull()")
+    expect(code).toContain("stamp: timestamp('stamp').notNull()")
+  })
+
+  it('keeps a MySQL Bytes @db.Bit(n) default as Prisma writes it, and a time of precision 0 as MySQL reads it back', () => {
+    const code = schemaOf(
+      'model Switch {\n  id   Int      @id\n  mask Bytes    @default("pQ==") @db.Bit(8)\n  low  Bytes    @default("AQ==") @db.Bit(4)\n  at   DateTime @db.Time(0)\n  on   Boolean  @db.Bit(1)\n}',
+      'mysql',
+    )
+    // Prisma writes a Bytes default as the expression (0xa5), which MySQL keeps as given.
+    expect(code).toContain('.default(sql`0xa5`)')
+    expect(code).toContain('.default(sql`0x01`)')
+    expect(code).toContain("at: utcTime('at').notNull()")
+    // A driver that gives BIT as a string or a bigint reads it as well as mysql2's bytes.
+    expect(code).toContain(
+      "if (typeof value === 'number' || typeof value === 'bigint') return value !== 0 && value !== 0n",
+    )
   })
 })

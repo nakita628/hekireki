@@ -571,6 +571,22 @@ function columnTypePart(columnType: string) {
   return `column_type = "${columnType.replaceAll('"', '\\"')}"`
 }
 
+// The serial type of an autoincrement column sea-orm does not make auto_increment itself: one off
+// the key (a `@unique` one) or in a composite key. sea-orm's `auto_increment` is one flag of the
+// entity's primary key, which `create_table_from_entity` gives only a single key column, so
+// PostgreSQL's column is a custom `serial` (`bigserial` for a BigInt, `smallserial` for a
+// `@db.SmallInt`), as Prisma Migrate creates it. A MySQL or CockroachDB column keeps its type.
+function serialColumnType(
+  field: DMMF.Field,
+  isPk: boolean,
+  isCompositePk: boolean,
+  provider: string | undefined,
+) {
+  if (provider !== 'postgresql' || (isPk && !isCompositePk) || !isAutoincrement(field)) return null
+  if (field.type === 'BigInt') return 'custom("bigserial")'
+  return field.nativeType?.[0] === 'SmallInt' ? 'custom("smallserial")' : 'custom("serial")'
+}
+
 function columnAttributeParts(
   field: DMMF.Field,
   isPk: boolean,
@@ -589,7 +605,9 @@ function columnAttributeParts(
     columnParts.push(`column_name = "${columnName}"`)
   }
 
-  const colType = resolveSeaOrmColumnType(field, provider)
+  const colType =
+    serialColumnType(field, isPk, isCompositePk, provider) ??
+    resolveSeaOrmColumnType(field, provider)
   if (colType !== null) {
     columnParts.push(columnTypePart(colType))
   }
@@ -606,7 +624,8 @@ function columnAttributeParts(
       columnParts.push(`default_value = ${defaultVal}`)
     }
   }
-  const defaultExpr = databaseDefaultExpr(field, provider)
+  const defaultExpr =
+    databaseDefaultExpr(field, provider) ?? rowidDefaultExpr(field, isPk, isCompositePk, provider)
   if (defaultExpr !== null) {
     columnParts.push(`default_expr = ${rustString(defaultExpr)}`)
   }
@@ -636,6 +655,19 @@ function databaseDefaultExpr(field: DMMF.Field, provider: string | undefined) {
   const [sql] = field.default.args
   if (field.default.name !== 'dbgenerated' || typeof sql !== 'string' || sql === '') return null
   return `Expr::cust(${rustString(sql)})`
+}
+
+// CockroachDB's DEFAULT for an autoincrement column off the single key (a `@unique` one, or one of a
+// composite key), as Prisma Migrate creates it: sea-orm's `auto_increment` makes only a single key
+// column the database's to fill, and `create_table_from_entity` would leave this one with none.
+function rowidDefaultExpr(
+  field: DMMF.Field,
+  isPk: boolean,
+  isCompositePk: boolean,
+  provider: string | undefined,
+) {
+  if (provider !== 'cockroachdb' || (isPk && !isCompositePk) || !isAutoincrement(field)) return null
+  return 'Expr::cust("unique_rowid()")'
 }
 
 // The DEFAULT Prisma Migrate writes for now(). MySQL takes CURRENT_TIMESTAMP as the default of a
@@ -1394,11 +1426,10 @@ function joinColumn(
   provider: string | undefined,
 ) {
   const pkField = models.find((m) => m.name === modelName)?.fields.find((f) => f.isId)
-  const native = pkField ? rustTypeForNative(pkField) : null
-  const rustType =
-    native !== null && !isDateTimeForm(native)
-      ? native
-      : prismaTypeToRustType(pkField?.type ?? 'String', true)
+  // The key's own Rust type, as its entity declares it: a date-time key keeps its form
+  // (DateTimeWithTimeZone, Date, DateTimeUtc on a MySQL TIMESTAMP, PrismaDateTime on SQLite).
+  const native = pkField ? rustTypeForNative(pkField, provider) : null
+  const rustType = native ?? prismaTypeToRustType(pkField?.type ?? 'String', true)
   const columnType = pkField
     ? resolveSeaOrmColumnType({ ...pkField, isList: false }, provider)
     : null
@@ -1412,6 +1443,18 @@ function joinColumn(
     ...(casts === null ? [] : [`select_as = "${casts.selectAs}"`, `save_as = "${casts.saveAs}"`]),
   ])
   return { rustType, attribute }
+}
+
+// The `use` lines of a join entity: PrismaDateTime, a SQLite date-time key's type, is imported
+// from its module beside the entities. rustfmt puts `super` first.
+function joinEntityUses(rustTypes: readonly string[]) {
+  return [
+    ...(rustTypes.includes('PrismaDateTime')
+      ? ['use super::prisma_date_time::PrismaDateTime;']
+      : []),
+    'use sea_orm::entity::prelude::*;',
+    'use serde::{Deserialize, Serialize};',
+  ]
 }
 
 export function generateM2MEntity(
@@ -1450,7 +1493,7 @@ export function generateM2MEntity(
   // Prisma names the join table's foreign keys `_<relation>_A_fkey` and `_<relation>_B_fkey`.
   const fkName = (column: string) => constraintName(tableName, [column], 'fkey', provider ?? '')
 
-  const useLines = ['use sea_orm::entity::prelude::*;', 'use serde::{Deserialize, Serialize};']
+  const useLines = joinEntityUses([left.rustType, right.rustType])
 
   const deriveModel =
     '#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]'
