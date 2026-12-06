@@ -240,21 +240,49 @@ describe('buildSeaOrmAttributes', () => {
     ])
   })
 
-  it.each(['mysql', 'sqlite'])(
-    'leaves a non-key autoincrement column as it was on %s',
-    (provider) => {
-      expect(
-        buildSeaOrmAttributes(
-          autoincrementField('Int', null),
-          false,
-          false,
-          undefined,
-          [],
-          provider,
-        ),
-      ).toStrictEqual(['    #[sea_orm(unique)]'])
+  // Prisma Migrate's `INT NOT NULL AUTO_INCREMENT`: create_table_from_entity writes the custom
+  // type, and an insert leaving the field NotSet takes the next value.
+  it.each([
+    ['Int', null, 'int'],
+    ['BigInt', null, 'bigint'],
+    ['Int', ['Int', []], 'int'],
+    ['Int', ['UnsignedInt', []], 'int unsigned'],
+    ['Int', ['SmallInt', []], 'smallint'],
+    ['Int', ['UnsignedMediumInt', []], 'mediumint unsigned'],
+    ['Int', ['TinyInt', []], 'tinyint'],
+    ['BigInt', ['UnsignedBigInt', []], 'bigint unsigned'],
+  ] as const)(
+    'makes a non-key autoincrement %s (%j) a MySQL %s AUTO_INCREMENT',
+    (type, nativeType, sqlType) => {
+      const field = autoincrementField(type, nativeType)
+      expect(buildSeaOrmAttributes(field, false, false, undefined, [], 'mysql')).toStrictEqual([
+        '    #[sea_orm(unique)]',
+        `    #[sea_orm(column_type = "custom(\\"${sqlType} AUTO_INCREMENT\\")")]`,
+      ])
     },
   )
+
+  it('makes an autoincrement member of a composite key a MySQL AUTO_INCREMENT', () => {
+    const field = { ...autoincrementField('Int', null), name: 'seq', dbName: null, isUnique: false }
+    expect(buildSeaOrmAttributes(field, true, true, undefined, [], 'mysql')).toStrictEqual([
+      '    #[sea_orm(primary_key)]',
+      '    #[sea_orm(column_type = "custom(\\"int AUTO_INCREMENT\\")")]',
+    ])
+  })
+
+  it('keeps a single autoincrement key to sea-orm auto_increment on MySQL', () => {
+    const field = { ...autoincrementField('Int', null), name: 'id', dbName: null, isId: true }
+    expect(buildSeaOrmAttributes(field, true, false, undefined, [], 'mysql')).toStrictEqual([
+      '    #[sea_orm(primary_key)]',
+      '    #[sea_orm(unique)]',
+    ])
+  })
+
+  it('leaves a non-key autoincrement column as it was on sqlite', () => {
+    expect(
+      buildSeaOrmAttributes(autoincrementField('Int', null), false, false, undefined, [], 'sqlite'),
+    ).toStrictEqual(['    #[sea_orm(unique)]'])
+  })
 })
 
 describe('buildSeaOrmAttributes: a default the database fills (#276)', () => {

@@ -186,6 +186,18 @@ MariaDB, and a plain key elsewhere. Alembic's autogenerate renders it as a plain
 `PrefixedPrimaryKey(..., mysql_length={...})` imported from the models module, as `mysql_length` is
 accepted on that class only.
 
+On MySQL, a `@default(autoincrement())` column that is not the model's single `@id` (a `@unique`
+one) is `AUTO_INCREMENT` in the table the ORM makes, as Prisma Migrate makes it
+(`INT NOT NULL AUTO_INCREMENT`): `hekireki-sea-orm` gives it
+`column_type = "custom(\"int AUTO_INCREMENT\")"`, with the native type where there is one
+(`int unsigned AUTO_INCREMENT`), and
+`hekireki-sqlalchemy` marks it `info={"auto_increment": True}`, which a `CreateColumn` compiler in
+the models module writes for MySQL and MariaDB. MySQL wants such a column to be a key when the table
+is made: `hekireki-sqlalchemy` writes a unique key led by it as a `UniqueConstraint`, inside
+`CREATE TABLE`, and SeaORM writes a `@unique` one there. A column covered by nothing more than an
+`@@index` (or, in SeaORM, a `@@unique`) is keyed only after the table, which MySQL refuses: make it
+`@unique` for these ORMs to create its table.
+
 On PostgreSQL, hand the `MapEnums` of the `DbContext` `hekireki-efcore` writes to Npgsql:
 `UseNpgsql(connectionString, AppDbContext.MapEnums)`, or `AppDbContext.MapEnums(builder)` on your
 own `NpgsqlDataSourceBuilder` as well when you pass `UseNpgsql` the data source it builds. It maps
