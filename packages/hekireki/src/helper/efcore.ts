@@ -1670,6 +1670,7 @@ function valueGenerationCalls(
 // is also a foreign key (a one-to-one that shares the key), which its ValueGenerationConvention
 // leaves out.
 function isGeneratedByConvention(
+  plan: EfCorePlan,
   model: DMMF.Model,
   field: DMMF.Field,
   clr: ClrMapping,
@@ -1679,7 +1680,9 @@ function isGeneratedByConvention(
     key.length === 1 &&
     key[0] === field.name &&
     !field.isList &&
-    !model.fields.some((f) => (f.relationFromFields ?? []).includes(field.name)) &&
+    !plan.foreignKeys.some(
+      (fk) => fk.dependent === model && fk.pairs.some((pair) => pair.from === field.name),
+    ) &&
     // A byte key is not: EF Core makes no byte column AUTO_INCREMENT.
     ['int', 'long', 'short', 'uint', 'sbyte', 'ushort', 'ulong', typeRef(CS.Guid)].includes(clr.clr)
   )
@@ -1739,7 +1742,7 @@ function propertyConfig(
   const valueGeneration = valueGenerationCalls(
     plan,
     def,
-    isGeneratedByConvention(model, field, clr, key),
+    isGeneratedByConvention(plan, model, field, clr, key),
   )
   const facets = columnFacets(field, clr)
   const column = columnName(field)

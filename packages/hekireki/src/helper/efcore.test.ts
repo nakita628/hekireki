@@ -4653,4 +4653,53 @@ model Profile {
                 .ValueGeneratedOnAdd()
                 .HasColumnName("id");`)
   })
+
+  it('is generated on add with a serial column on PostgreSQL', () => {
+    const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model Account {
+  id      Int      @id
+  profile Profile?
+}
+
+model Profile {
+  id      Int     @id @default(autoincrement())
+  account Account @relation(fields: [id], references: [id])
+}
+`
+    const { plan } = fixture(schema)
+    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.Id)
+                .ValueGeneratedOnAdd()
+                .UseSerialColumn()
+                .HasColumnName("id");`)
+  })
+
+  it('leaves a shared key with no default to EF Core, which does not generate it', () => {
+    const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model Account {
+  id      Int      @id
+  profile Profile?
+}
+
+model Profile {
+  id      Int     @id
+  account Account @relation(fields: [id], references: [id])
+}
+`
+    const { plan } = fixture(schema)
+    expect(contextFile(plan).code).toContain(`        modelBuilder.Entity<Profile>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Profile_pkey");
+
+            entity.ToTable("Profile");
+
+            entity.Property(e => e.Id).HasColumnName("id");`)
+  })
 })
