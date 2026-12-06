@@ -2177,9 +2177,10 @@ describe('SQL Server uniqueidentifier columns', () => {
       'App',
     )
 
-  // Tds returns a uniqueidentifier as 16 bytes in SQL Server's order, and loads and dumps
-  // :binary_id through Tds.Ecto.UUID: a :string field would hold the raw bytes.
-  it('makes a field Ecto does not fill :binary_id, and one it fills Tds.Ecto.UUID', () => {
+  // Tds returns a uniqueidentifier as 16 bytes in SQL Server's order, which Tds.Ecto.UUID loads
+  // and dumps: a :string field would hold the raw bytes. :binary_id dumps them too, but casts any
+  // binary, so a malformed GUID would pass the changeset and raise at insert.
+  it('makes a field that is not a key Tds.Ecto.UUID', () => {
     expect(
       schemasOf(`
 model Share {
@@ -2207,10 +2208,10 @@ model Share {
         }
 
   schema "Share" do
-    field(:token, :binary_id)
-    field(:spare, :binary_id)
-    field(:fixed, :binary_id, default: "8f1d3b4a-2c6e-4f7a-9b0c-1d2e3f4a5b6c")
-    field(:made, :binary_id, read_after_writes: true)
+    field(:token, Tds.Ecto.UUID)
+    field(:spare, Tds.Ecto.UUID)
+    field(:fixed, Tds.Ecto.UUID, default: "8f1d3b4a-2c6e-4f7a-9b0c-1d2e3f4a5b6c")
+    field(:made, Tds.Ecto.UUID, read_after_writes: true)
     field(:random, Tds.Ecto.UUID, autogenerate: {Ecto.UUID, :generate, []})
     field(:timed, Tds.Ecto.UUID, autogenerate: {Ecto.UUID, :generate, [[version: 7]]})
   end
@@ -2267,6 +2268,65 @@ model Plug {
     expect(code).toContain('field(:serial, :binary_id)')
     expect(code).toContain('field(:device_id, :binary_id, primary_key: true, source: :deviceId)')
     expect(code).toContain('foreign_key: :serial, type: :binary_id, references: :serial')
+  })
+
+  it('keeps the fields of a compound foreign key and the fields it references :binary_id', () => {
+    expect(
+      schemasOf(`
+model Rack {
+  id    Int    @id @default(autoincrement())
+  site  String @db.UniqueIdentifier
+  slot  String @db.UniqueIdentifier
+  label String @db.UniqueIdentifier
+  cards Card[]
+
+  @@unique([site, slot])
+}
+
+model Card {
+  id     Int    @id @default(autoincrement())
+  site   String @db.UniqueIdentifier
+  slot   String @db.UniqueIdentifier
+  serial String @db.UniqueIdentifier
+  rack   Rack   @relation(fields: [site, slot], references: [site, slot])
+}`),
+    ).toBe(`defmodule App.Rack do
+  use Ecto.Schema
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          site: Ecto.UUID.t(),
+          slot: Ecto.UUID.t(),
+          label: Ecto.UUID.t()
+        }
+
+  schema "Rack" do
+    field(:site, :binary_id)
+    field(:slot, :binary_id)
+    field(:label, Tds.Ecto.UUID)
+  end
+end
+
+defmodule App.Card do
+  use Ecto.Schema
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          site: Ecto.UUID.t(),
+          slot: Ecto.UUID.t(),
+          serial: Ecto.UUID.t()
+        }
+
+  schema "Card" do
+    field(:site, :binary_id)
+    field(:slot, :binary_id)
+    field(:serial, Tds.Ecto.UUID)
+  end
+end`)
   })
 })
 
