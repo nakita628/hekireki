@@ -744,7 +744,38 @@ export function buildSeaOrmAttributes(
   return attrs
 }
 
-function getAssociations(model: DMMF.Model, allModels: readonly DMMF.Model[]) {
+/**
+ * The referential actions of the foreign key `field` holds, as `ForeignKeyAction` variants (Prisma
+ * names them alike): the ones its `@relation` states, else Prisma's defaults — `Cascade` on update,
+ * and on delete `SetNull` when every column of the key is nullable, else `Restrict`. Prisma reads
+ * the columns, not the relation field: an optional relation over a required column is `Restrict`.
+ * SQL Server has no RESTRICT: Prisma Migrate makes such a key `NoAction` there, and so is the one
+ * SeaORM 1.1 creates for every `belongs_to` under `relationMode = "prisma"`, where Prisma makes none
+ * and Prisma Client emulates `Restrict`.
+ *
+ * @example
+ * ```rust
+ * #[sea_orm(
+ *     belongs_to = "super::role::Entity",
+ *     from = "Column::RoleId",
+ *     to = "super::role::Column::Id",
+ *     on_update = "Cascade",
+ *     on_delete = "SetNull",
+ *     fk_name = "Optional_roleId_fkey"
+ * )]
+ * ```
+ */
+function foreignKeyActions(model: DMMF.Model, field: DMMF.Field, provider: string | undefined) {
+  const keyFields = new Set(field.relationFromFields)
+  const nullable = model.fields.every((f) => !keyFields.has(f.name) || !f.isRequired)
+  const required = provider === 'sqlserver' ? 'NoAction' : 'Restrict'
+  return {
+    onDelete: field.relationOnDelete ?? (nullable ? 'SetNull' : required),
+    onUpdate: field.relationOnUpdate ?? 'Cascade',
+  }
+}
+
+function getAssociations(model: DMMF.Model, allModels: readonly DMMF.Model[], provider?: string) {
   const belongsTo: {
     name: string
     targetModel: string
@@ -752,8 +783,8 @@ function getAssociations(model: DMMF.Model, allModels: readonly DMMF.Model[]) {
     references: string
     foreignKeys: readonly string[]
     referencesList: readonly string[]
-    onDelete?: string | undefined
-    onUpdate?: string | undefined
+    onDelete: string
+    onUpdate: string
   }[] = []
   const hasMany: {
     name: string
@@ -787,8 +818,7 @@ function getAssociations(model: DMMF.Model, allModels: readonly DMMF.Model[]) {
         references: field.relationToFields?.[0] ?? 'id',
         foreignKeys,
         referencesList: field.relationToFields ?? ['id'],
-        onDelete: field.relationOnDelete,
-        onUpdate: field.relationOnUpdate,
+        ...foreignKeyActions(model, field, provider),
       })
       continue
     }
@@ -879,10 +909,6 @@ export function generateEnum(e: DMMF.DatamodelEnum, serde: { readonly renameAll?
   ].join('\n')
 }
 
-function referentialAction(option: string, action: string | undefined) {
-  return action === undefined || action === '' ? null : `${option} = "${action}"`
-}
-
 /**
  * The name of the foreign key `model` holds in `fieldNames`: the `@relation(map: "...")` one, or
  * the `<table>_<columns>_fkey` Prisma Migrate gives it. Without `fk_name`, SeaORM's
@@ -894,6 +920,8 @@ function referentialAction(option: string, action: string | undefined) {
  *     belongs_to = "super::user::Entity",
  *     from = "Column::AuthorId",
  *     to = "super::user::Column::Id",
+ *     on_update = "Cascade",
+ *     on_delete = "Cascade",
  *     fk_name = "posts_author_id_fkey"
  * )]
  * ```
@@ -962,16 +990,12 @@ function generateRelationEnum(
       assoc.referencesList.length > 1
         ? `(${assoc.referencesList.map(target).join(', ')})`
         : target(assoc.references)
-    // Prisma action names match sea-orm's ForeignKeyAction variants verbatim.
-    const actions = [
-      referentialAction('on_update', assoc.onUpdate),
-      referentialAction('on_delete', assoc.onDelete),
-    ].filter((l) => l !== null)
     const attribute = seaOrmAttribute('    ', [
       `belongs_to = "super::${targetModule}::Entity"`,
       `from = "${fromCol}"`,
       `to = "${toCol}"`,
-      ...actions,
+      `on_update = "${assoc.onUpdate}"`,
+      `on_delete = "${assoc.onDelete}"`,
       `fk_name = ${rustString(foreignKeyName(model, assoc.name, assoc.foreignKeys, relationMaps, provider))}`,
     ])
     variants.push(`${attribute}\n    ${variantName},`)
@@ -1339,7 +1363,7 @@ export function generateEntityFile(
   if (primaryKey.size === 0) return ''
 
   const tableName = model.dbName ?? model.name
-  const associations = getAssociations(model, allModels)
+  const associations = getAssociations(model, allModels, provider)
   const enumNames = new Set(enums.map((e) => e.name))
   const fieldNames = seaOrmFieldNames(model)
   const identOf = (field: DMMF.Field) =>

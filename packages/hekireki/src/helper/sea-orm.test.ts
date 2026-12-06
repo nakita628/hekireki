@@ -1808,6 +1808,8 @@ pub enum Relation {
         belongs_to = "super::owner::Entity",
         from = "Column::OwnerId",
         to = "super::owner::Column::Id",
+        on_update = "Cascade",
+        on_delete = "Restrict",
         fk_name = "Item_ownerId_fkey"
     )]
     Owner,
@@ -2332,6 +2334,8 @@ model auth_membership {
         belongs_to = "super::auth_group::Entity",
         from = "Column::GroupId",
         to = "super::auth_group::Column::Id",
+        on_update = "Cascade",
+        on_delete = "Restrict",
         fk_name = "auth_group_permissions_group_id_b120cbf9_fk_auth_group_id"
     )]
     Group,`)
@@ -2342,6 +2346,8 @@ model auth_membership {
         belongs_to = "super::auth_group::Entity",
         from = "Column::GroupId",
         to = "super::auth_group::Column::Id",
+        on_update = "Cascade",
+        on_delete = "Restrict",
         fk_name = "auth_memberships_group_id_fkey"
     )]
     Group,`)
@@ -2375,5 +2381,293 @@ model b {
       )
       .join('')
     expect(code).toContain(`fk_name = "fk_\\"q\\\\b'"`)
+  })
+})
+
+// `Schema::create_table_from_entity` gives a foreign key the actions its belongs_to names, and NO
+// ACTION without them: each relation names the ones the table Prisma Migrate makes holds.
+describe('referential actions', () => {
+  const entity = (source: string, name: string, provider: string) => {
+    const datamodel = datamodelOf(source)
+    return datamodel.models
+      .filter((model) => model.name === name)
+      .map((model) => generateEntityFile(model, datamodel.models, [], {}, provider))
+      .join('')
+  }
+
+  it("writes Prisma's actions for a relation that states none: Restrict or SetNull on delete, Cascade on update", () => {
+    const source = `datasource db {
+  provider = "postgresql"
+}
+
+model Role {
+  id       String     @id
+  required Required[]
+  optional Optional[]
+  explicit Explicit[]
+}
+
+model Required {
+  id     String @id
+  roleId String
+  role   Role   @relation(fields: [roleId], references: [id])
+}
+
+model Optional {
+  id     String  @id
+  roleId String?
+  role   Role?   @relation(fields: [roleId], references: [id])
+}
+
+model Explicit {
+  id     String @id
+  roleId String
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+`
+    expect(entity(source, 'Required', 'postgresql')).toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "Required")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(column_type = "Text")]
+    pub id: String,
+    #[sea_orm(column_name = "roleId", column_type = "Text")]
+    pub role_id: String,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::role::Entity",
+        from = "Column::RoleId",
+        to = "super::role::Column::Id",
+        on_update = "Cascade",
+        on_delete = "Restrict",
+        fk_name = "Required_roleId_fkey"
+    )]
+    Role,
+}
+
+impl Related<super::role::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Role.def()
+    }
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
+    expect(entity(source, 'Optional', 'postgresql')).toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "Optional")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(column_type = "Text")]
+    pub id: String,
+    #[sea_orm(column_name = "roleId", column_type = "Text")]
+    pub role_id: Option<String>,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::role::Entity",
+        from = "Column::RoleId",
+        to = "super::role::Column::Id",
+        on_update = "Cascade",
+        on_delete = "SetNull",
+        fk_name = "Optional_roleId_fkey"
+    )]
+    Role,
+}
+
+impl Related<super::role::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Role.def()
+    }
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
+    expect(entity(source, 'Explicit', 'postgresql')).toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "Explicit")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(column_type = "Text")]
+    pub id: String,
+    #[sea_orm(column_name = "roleId", column_type = "Text")]
+    pub role_id: String,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::role::Entity",
+        from = "Column::RoleId",
+        to = "super::role::Column::Id",
+        on_update = "NoAction",
+        on_delete = "Cascade",
+        fk_name = "Explicit_roleId_fkey"
+    )]
+    Role,
+}
+
+impl Related<super::role::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Role.def()
+    }
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
+  })
+
+  // Prisma reads the columns of the key: SetNull only when every one of them is nullable.
+  it('writes Restrict for an optional relation over a required column, as Prisma Migrate does', () => {
+    const source = `datasource db {
+  provider = "postgresql"
+}
+
+model Role {
+  id     String  @id
+  a      String
+  b      String
+  grants Grant[]
+  pairs  Grant[] @relation("pair")
+  opens  Grant[] @relation("open")
+
+  @@unique([a, b])
+}
+
+model Grant {
+  id     String  @id
+  roleId String
+  role   Role?   @relation(fields: [roleId], references: [id])
+  ra     String
+  rb     String?
+  pair   Role?   @relation("pair", fields: [ra, rb], references: [a, b])
+  oa     String?
+  ob     String?
+  open   Role?   @relation("open", fields: [oa, ob], references: [a, b])
+}
+`
+    expect(entity(source, 'Grant', 'postgresql')).toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "Grant")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(column_type = "Text")]
+    pub id: String,
+    #[sea_orm(column_name = "roleId", column_type = "Text")]
+    pub role_id: String,
+    #[sea_orm(column_type = "Text")]
+    pub ra: String,
+    #[sea_orm(column_type = "Text")]
+    pub rb: Option<String>,
+    #[sea_orm(column_type = "Text")]
+    pub oa: Option<String>,
+    #[sea_orm(column_type = "Text")]
+    pub ob: Option<String>,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::role::Entity",
+        from = "Column::RoleId",
+        to = "super::role::Column::Id",
+        on_update = "Cascade",
+        on_delete = "Restrict",
+        fk_name = "Grant_roleId_fkey"
+    )]
+    Role,
+    #[sea_orm(
+        belongs_to = "super::role::Entity",
+        from = "(Column::Ra, Column::Rb)",
+        to = "(super::role::Column::A, super::role::Column::B)",
+        on_update = "Cascade",
+        on_delete = "Restrict",
+        fk_name = "Grant_ra_rb_fkey"
+    )]
+    Pair,
+    #[sea_orm(
+        belongs_to = "super::role::Entity",
+        from = "(Column::Oa, Column::Ob)",
+        to = "(super::role::Column::A, super::role::Column::B)",
+        on_update = "Cascade",
+        on_delete = "SetNull",
+        fk_name = "Grant_oa_ob_fkey"
+    )]
+    Open,
+}
+
+impl Related<super::role::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Role.def()
+    }
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
+  })
+
+  it('writes NoAction for a required relation on SQL Server, which has no RESTRICT', () => {
+    const source = `datasource db {
+  provider = "sqlserver"
+}
+
+model Role {
+  id       String     @id
+  required Required[]
+}
+
+model Required {
+  id     String @id
+  roleId String
+  role   Role   @relation(fields: [roleId], references: [id])
+}
+`
+    expect(entity(source, 'Required', 'sqlserver')).toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "Required")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: String,
+    #[sea_orm(column_name = "roleId")]
+    pub role_id: String,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::role::Entity",
+        from = "Column::RoleId",
+        to = "super::role::Column::Id",
+        on_update = "Cascade",
+        on_delete = "NoAction",
+        fk_name = "Required_roleId_fkey"
+    )]
+    Role,
+}
+
+impl Related<super::role::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Role.def()
+    }
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
   })
 })

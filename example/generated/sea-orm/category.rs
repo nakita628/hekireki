@@ -19,6 +19,8 @@ pub enum Relation {
         belongs_to = "super::category::Entity",
         from = "Column::ParentId",
         to = "super::category::Column::Id",
+        on_update = "Cascade",
+        on_delete = "SetNull",
         fk_name = "Category_parent_id_fkey"
     )]
     Parent,
