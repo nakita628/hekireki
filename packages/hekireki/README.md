@@ -190,6 +190,21 @@ them through the lookup (`values("created_at__date")`) under a time zone other t
 `migrations.RunSQL('ALTER TABLE "T" ALTER COLUMN "c" TYPE xml USING "c"::xml',
 state_operations=[...the AlterField...])`.
 
+On MySQL the same classes, with `NativeSmallIntegerField`, `NativePositiveSmallIntegerField`,
+`NativePositiveIntegerField` and `NativeBinaryField`, make Prisma's column where Django's differs:
+`datetime(3)` for a `DateTime`, the precision of `@db.DateTime(p)`, `@db.Timestamp(p)` and
+`@db.Time(p)` (none for a bare one), `timestamp`, `tinyint`, `mediumint` and their unsigned
+forms, `year`, `float`, `char(n)`, `tinytext`, `text`, `mediumtext`, `varbinary(n)`, `binary(n)`,
+`bit(n)` for a `Bytes`, `tinyblob`, `blob` and `mediumblob`; a `tinyint`, `mediumint` or `year`
+validates its range (a `year` from 1901 to 2155). A `Boolean @db.TinyInt` is a `BooleanField`, and
+a `Boolean @db.Bit(1)` a `BitBooleanField`, which makes a `bit(1)` and reads it back as a `bool`.
+An unsigned `@id @default(autoincrement())` (`@db.UnsignedInt`, `@db.UnsignedSmallInt`,
+`@db.UnsignedBigInt`) is a `PositiveAutoField`, `PositiveSmallAutoField` or `PositiveBigAutoField`:
+Django's auto field, read back after an insert, made `int unsigned AUTO_INCREMENT` with no `CHECK`,
+followed by a foreign key's `int unsigned`, and holding the whole unsigned range. On a database
+Django already migrated, `makemigrations` writes an `AlterField` for each such column, every
+`DateTime` included (`datetime(6)` becomes `datetime(3)`, which MySQL rounds to milliseconds).
+
 `hekireki-django` declares a `@default(autoincrement())` column that is not the model's single
 `@id` with an auto field of its own (`AutoIncrementField`, `BigAutoIncrementField`,
 `SmallAutoIncrementField`): an unset value is inserted as `DEFAULT` and read back with `RETURNING`,
