@@ -4092,6 +4092,7 @@ model Note {
 from typing import Any
 
 from django.contrib.postgres.fields import ArrayField
+from django.core.exceptions import FieldError
 from django.db import models
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models import functions as db_functions
@@ -4115,22 +4116,97 @@ class PlainJSONField(models.JSONField):
 
     def get_lookup(self, lookup_name: str) -> Any:
         lookup = super().get_lookup(lookup_name)
-        return None if lookup is None else lambda lhs, rhs: lookup(db_functions.Cast(lhs, models.JSONField()), rhs)
+        if lookup is None:
+            return None
+        if lookup_name == "in":
+            return lambda lhs, rhs: lookup(db_functions.Cast(lhs, models.JSONField()), self.as_jsonb_list(rhs))
+        return lambda lhs, rhs: lookup(db_functions.Cast(lhs, models.JSONField()), PlainJSONField.as_jsonb(rhs))
 
     def get_transform(self, lookup_name: str) -> Any:
         transform = super().get_transform(lookup_name)
         return None if transform is None else lambda lhs: transform(db_functions.Cast(lhs, models.JSONField()))
+
+    @staticmethod
+    def output_field_of(value: Any) -> Any:
+        if not isinstance(value, (models.Expression, models.Subquery)):
+            return None
+        try:
+            return value.output_field
+        except FieldError:
+            return None
+
+    @staticmethod
+    def as_jsonb(value: Any) -> Any:
+        if isinstance(PlainJSONField.output_field_of(value), PlainJSONField):
+            return db_functions.Cast(value, models.JSONField())
+        return value
+
+    def as_jsonb_list(self, value: Any) -> Any:
+        if not isinstance(value, (list, tuple)) or not any(hasattr(v, "resolve_expression") for v in value):
+            return value
+        return [
+            PlainJSONField.as_jsonb(v)
+            if hasattr(v, "resolve_expression")
+            else db_functions.Cast(models.Value(v, output_field=self), models.JSONField())
+            for v in value
+        ]
+
+
+class PlainJSONArrayField(ArrayField):  # type: ignore[type-arg]
+    def get_lookup(self, lookup_name: str) -> Any:
+        lookup = super().get_lookup(lookup_name)
+        if lookup is None:
+            return None
+        if lookup_name == "in":
+            return lambda lhs, rhs: lookup(
+                self.as_jsonb(lhs),
+                [self.as_jsonb(v) for v in rhs] if isinstance(rhs, (list, tuple)) else rhs,
+            )
+        return lambda lhs, rhs: lookup(self.as_jsonb(lhs), self.as_jsonb(rhs))
+
+    def as_jsonb(self, value: Any) -> Any:
+        if isinstance(value, (list, tuple)):
+            if not any(hasattr(v, "resolve_expression") for v in value):
+                return db_functions.Cast(models.Value(list(value), output_field=self), ArrayField(models.JSONField()))
+            return models.Func(
+                *(
+                    PlainJSONField.as_jsonb(v)
+                    if hasattr(v, "resolve_expression")
+                    else db_functions.Cast(models.Value(v, output_field=self.base_field), models.JSONField())
+                    for v in value
+                ),
+                function="ARRAY",
+                template="%(function)s[%(expressions)s]",
+                output_field=ArrayField(models.JSONField()),
+            )
+        if isinstance(PlainJSONField.output_field_of(value), PlainJSONArrayField):
+            return db_functions.Cast(value, ArrayField(models.JSONField()))
+        return value
 
 
 class Note(models.Model):
     id = models.AutoField(primary_key=True)
     metadata = PlainJSONField(null=True)
     data = models.JSONField()
-    tags = ArrayField(PlainJSONField())
+    tags = PlainJSONArrayField(PlainJSONField())
 
     class Meta:
         db_table = "Note"
 `)
+  })
+
+  it('declares no PlainJSONArrayField for a schema with no Json[] @db.Json list', () => {
+    const code = djangoFor(`
+model Note {
+  id       Int  @id @default(autoincrement())
+  metadata Json @db.Json
+  tags     Json[]
+}
+`)
+
+    expect(code).toContain('    metadata = PlainJSONField()')
+    expect(code).toContain('    tags = ArrayField(models.JSONField())')
+    expect(code).not.toContain('PlainJSONArrayField')
   })
 
   it('keeps a plain JSONField for @db.Json on MySQL, whose driver returns the text', () => {

@@ -183,6 +183,7 @@ def _query_smoke() -> None:
     wrong field, a through model whose columns do not match the join table, or a
     to_field aimed at the primary key instead of the referenced unique column
     all produce a wrong join here while passing everything above."""
+    from django.db.models import F
 
     # Forward and reverse traversal across a ForeignKey and a OneToOneField.
     assert '"Post"."authorId" = "accounts"."id"' in str(
@@ -216,6 +217,10 @@ def _query_smoke() -> None:
     # key transform compares it as jsonb, as Prisma Client does.
     assert '("NativeGrid"."plain")::jsonb' in str(NativeGrid.objects.filter(plain__a=1).query)
     assert '("NativeGrid"."plain")::jsonb' in str(NativeGrid.objects.filter(plain={"a": 1}).query)
+    # So is another @db.Json column on the right-hand side: PostgreSQL has no jsonb = json.
+    assert '("NativeGrid"."plain")::jsonb = ("NativeGrid"."plain")::jsonb' in str(
+        NativeGrid.objects.filter(plain=F("plain")).query
+    )
 
 
 def _json_text_smoke() -> None:
