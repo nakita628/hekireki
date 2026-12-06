@@ -1702,15 +1702,101 @@ model TableNameThatIsQuiteLongForTheSequenceToFit1234 {
     const code = generateFor(
       'mysql',
       `model Counter {
-  id       Int @id
-  metricId Int @unique @default(autoincrement()) @map("metric_id")
+  id       Int    @id
+  metricId Int    @unique @default(autoincrement()) @map("metric_id")
+}
+model Pair {
+  id    Int    @id
+  seq   BigInt @default(autoincrement()) @db.UnsignedBigInt
+  label String
+
+  @@unique([seq, label])
+}
+model Indexed {
+  id    Int    @id
+  seq   Int    @default(autoincrement())
+  label String
+
+  @@index([seq])
+  @@unique([label, seq])
 }`,
     )
 
-    expect(code).toContain('from sqlalchemy import FetchedValue, Index\n')
-    expect(code).toContain(
-      '    metric_id: Mapped[int] = mapped_column(server_default=FetchedValue())\n',
+    // MySQL takes an AUTO_INCREMENT column only on a key of CREATE TABLE: the unique keys led by
+    // one are UniqueConstraints, written in it. One keyed only after the table, by an Index, is
+    // left as it was, which MySQL would refuse with AUTO_INCREMENT.
+    expect(code).toBe(
+      `from sqlalchemy import FetchedValue, Index, String, UniqueConstraint
+from sqlalchemy.dialects.mysql import BIGINT
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.schema import CreateColumn
+from typing import Any
+
+
+@compiles(CreateColumn, "mysql", "mariadb")
+def _auto_increment_column(create: CreateColumn, compiler: Any, **kw: Any) -> str:
+    ddl: str = compiler.visit_create_column(create, **kw)
+    return f"{ddl} AUTO_INCREMENT" if create.element.info.get("auto_increment") else ddl
+
+
+class Base(DeclarativeBase):
+    type_annotation_map = {str: String(191)}
+
+
+class Counter(Base):
+    __tablename__ = "Counter"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    metric_id: Mapped[int] = mapped_column(server_default=FetchedValue(), info={"auto_increment": True})
+
+    __table_args__ = (
+        UniqueConstraint("metric_id", name="Counter_metric_id_key"),
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
     )
+
+class Pair(Base):
+    __tablename__ = "Pair"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    seq: Mapped[int] = mapped_column(BIGINT(unsigned=True), server_default=FetchedValue(), info={"auto_increment": True})
+    label: Mapped[str]
+
+    __table_args__ = (
+        UniqueConstraint("seq", "label", name="Pair_seq_label_key"),
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
+    )
+
+class Indexed(Base):
+    __tablename__ = "Indexed"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    seq: Mapped[int] = mapped_column(server_default=FetchedValue())
+    label: Mapped[str]
+
+    __table_args__ = (
+        Index("Indexed_seq_idx", "seq"),
+        Index("Indexed_label_seq_key", "label", "seq", unique=True),
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
+    )
+`,
+    )
+  })
+
+  it('writes no CreateColumn compiler where no MySQL column is AUTO_INCREMENT', () => {
+    const code = generateFor(
+      'mysql',
+      `model Indexed {
+  id  Int @id
+  seq Int @default(autoincrement())
+
+  @@index([seq])
+}`,
+    )
+
+    expect(code).toContain('    seq: Mapped[int] = mapped_column(server_default=FetchedValue())\n')
+    expect(code).not.toContain('CreateColumn')
+    expect(code).not.toContain('compiles')
   })
 
   it("is SQL Server's IDENTITY, which the model leaves to the database", () => {
