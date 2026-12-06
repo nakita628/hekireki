@@ -484,8 +484,10 @@ class CompositeKeyBuilder extends Builder
 /**
  * The query of a model keyed by an enum. Its `$keyType` is 'string', so that eager loading binds
  * each key as it is rather than through `(int)`, and with it Eloquent's `whereKey()` and
- * `whereKeyNot()` (behind find(), findOrFail() and restoring a queued model) cast a key with
- * `(string)`, which a backed enum refuses. This one takes the case's value first.
+ * `whereKeyNot()` (behind find(), findMany() and restoring a queued model) cast a key with
+ * `(string)`, and `findOrFail()` compares a list of keys as strings, which a backed enum refuses.
+ * This one takes the value of a case first: one given alone, in a list, or as a model's key (a
+ * model made with a case holds it, as the key column has no cast).
  */
 export function eloquentEnumKeyBuilder(namespace: string) {
   return `<?php
@@ -493,10 +495,17 @@ export function eloquentEnumKeyBuilder(namespace: string) {
 namespace ${namespace};
 
 use BackedEnum;
+use Illuminate\\Contracts\\Support\\Arrayable;
 use Illuminate\\Database\\Eloquent\\Builder;
+use Illuminate\\Database\\Eloquent\\Model;
 
 class EnumKeyBuilder extends Builder
 {
+    public function findOrFail($id, $columns = ['*'])
+    {
+        return parent::findOrFail($this->keyValue($id), $columns);
+    }
+
     public function whereKey($id)
     {
         return parent::whereKey($this->keyValue($id));
@@ -509,7 +518,14 @@ class EnumKeyBuilder extends Builder
 
     protected function keyValue(mixed $id): mixed
     {
-        return $id instanceof BackedEnum ? $id->value : $id;
+        $id = $id instanceof Model ? $id->getKey() : $id;
+        $id = $id instanceof Arrayable ? $id->toArray() : $id;
+
+        return match (true) {
+            $id instanceof BackedEnum => $id->value,
+            is_array($id) => array_map(fn ($key) => $key instanceof BackedEnum ? $key->value : $key, $id),
+            default => $id,
+        };
     }
 }`
 }
@@ -1239,8 +1255,8 @@ const COMPOSITE_KEY_METHODS: readonly (readonly string[])[] = [
   ],
 ]
 
-// A model keyed by an enum queries through EnumKeyBuilder, which takes a case's value in
-// whereKey() and whereKeyNot() before Eloquent casts the key with `(string)`.
+// A model keyed by an enum queries through EnumKeyBuilder, which takes a case's value before
+// Eloquent casts the key with `(string)`.
 const ENUM_KEY_METHOD: readonly string[] = [
   '    public function newEloquentBuilder($query)',
   '    {',

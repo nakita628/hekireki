@@ -1443,10 +1443,17 @@ class Role extends Model
 namespace App\\Models;
 
 use BackedEnum;
+use Illuminate\\Contracts\\Support\\Arrayable;
 use Illuminate\\Database\\Eloquent\\Builder;
+use Illuminate\\Database\\Eloquent\\Model;
 
 class EnumKeyBuilder extends Builder
 {
+    public function findOrFail($id, $columns = ['*'])
+    {
+        return parent::findOrFail($this->keyValue($id), $columns);
+    }
+
     public function whereKey($id)
     {
         return parent::whereKey($this->keyValue($id));
@@ -1459,7 +1466,14 @@ class EnumKeyBuilder extends Builder
 
     protected function keyValue(mixed $id): mixed
     {
-        return $id instanceof BackedEnum ? $id->value : $id;
+        $id = $id instanceof Model ? $id->getKey() : $id;
+        $id = $id instanceof Arrayable ? $id->toArray() : $id;
+
+        return match (true) {
+            $id instanceof BackedEnum => $id->value,
+            is_array($id) => array_map(fn ($key) => $key instanceof BackedEnum ? $key->value : $key, $id),
+            default => $id,
+        };
     }
 }`)
   })

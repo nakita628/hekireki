@@ -48,6 +48,17 @@ check(
     Role::findMany([RoleCode::ADMIN, RoleCode::MEMBER])->count() === 2,
     'Role::findMany() of two cases did not find both rows',
 );
+check(
+    Role::findOrFail([RoleCode::ADMIN, RoleCode::MEMBER])->count() === 2,
+    'Role::findOrFail() of two cases did not find both rows',
+);
+// A model made with a case holds the case as its key: the key column has no cast.
+$admin = new Role(['code' => RoleCode::ADMIN]);
+check(Role::query()->whereKey($admin)->first()?->label === 'Admin', 'whereKey() of a model made with a case did not find the row');
+check(
+    Role::query()->whereKeyNot($admin)->pluck('code')->all() === ['MEMBER'],
+    'whereKeyNot() of a model made with a case did not leave out the row',
+);
 
 $counts = Role::with('users')->orderBy('code')->get()->map(fn (Role $role) => $role->users->count())->all();
 check($counts === [1, 2], 'Role::with(\'users\') loaded ' . json_encode($counts) . ', not [1,2]');
