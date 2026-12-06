@@ -135,14 +135,19 @@ cast, so these still fail: comparing two `@db.Json` columns with `F()`, filterin
 `json` has no equality or ordering.
 
 On PostgreSQL and CockroachDB, `hekireki-django` declares a column Django has no field for with a
-field that makes Prisma's: `NativeCharField`, `NativeTextField`, `NativeFloatField`,
-`NativeBigIntegerField`, `NativeDecimalField`, `NativeTimeField` and `NativeDateTimeField`, each
-Django's own field with an optional `db_column_type` (`NativeCharField(max_length=2,
-db_column_type="char(2)")`), and `UtcDateTimeField` takes it too. So `migrate` makes `timestamp(3)`
-for a `DateTime`, the precision of `@db.Timestamp(p)`, `@db.Time(p)`, `@db.Timetz(p)` and
+field that makes Prisma's: `NativeCharField`, `NativeTextField`, `NativeIntegerField`,
+`NativeFloatField`, `NativeBigIntegerField`, `NativeDecimalField`, `NativeTimeField` and
+`NativeDateTimeField`, each Django's own field with an optional `db_column_type`
+(`NativeCharField(max_length=2, db_column_type="char(2)")`), and `UtcDateTimeField` takes it too.
+So `migrate` makes `timestamp(3)` for a `DateTime`, the precision of `@db.Timestamp(p)`, `@db.Time(p)`, `@db.Timetz(p)` and
 `@db.Timestamptz(p)`, `char(n)`, `bit(n)`, `varbit`, `xml`, `citext`, `real`, `oid` and an
-unconstrained `decimal`, as Prisma does. The column type is used on the schema's own database only:
-a test database on SQLite gets Django's. A `@db.Oid` is held in a `bigint` field that validates the
+unconstrained `decimal`, as Prisma does. On CockroachDB, where Django's `integer` is an `INT8`, an
+`Int` (with or without `@db.Int4`) is an `int4`, and a foreign key to one is too; `@db.Int2` is a
+`SmallIntegerField` (`INT2`), `@db.String(n)` a `CharField(max_length=n)` and
+`@db.CatalogSingleChar` a `"char"`. A table an earlier `models.py` migrated on CockroachDB holds its
+`Int` columns as `INT8`, so `makemigrations` writes an `AlterField` for each, which takes them to
+`INT4`. The column type is used on the schema's own database only: a test database on SQLite gets
+Django's. A `@db.Oid` is held in a `bigint` field that validates the
 range of an `oid`, and a `@db.Money` is a `MoneyField`, which reads the column as `numeric` and
 binds a value as its text, so it reads back as a `Decimal` and compares with one (a `Decimal[]
 @db.Money` stays a list of `DecimalField`). Migrations import these classes from the models module,
