@@ -4657,8 +4657,50 @@ model Conversation {
       '    public string IpAddress { get; set; } = null!;\n\n    public NpgsqlInet? LastIp { get; set; }\n',
     )
     expect(contextFile(plan).code).toContain(`            entity.Property(e => e.IpAddress)
-                .HasConversion(v => new NpgsqlInet(v), v => v.ToString())
+                .HasConversion(v => new NpgsqlInet(v), v => v.ToString(), new ValueComparer<string>((a, b) => a == null ? b == null : b != null && new NpgsqlInet(a).Equals(new NpgsqlInet(b)), v => v == null ? 0 : new NpgsqlInet(v).GetHashCode()))
                 .HasColumnName("ipAddress");`)
+  })
+
+  it('holds the foreign key of an inet key as the same text', () => {
+    const { datamodel, plan } = fixture(`
+datasource db {
+  provider = "postgresql"
+}
+
+model Device {
+  ip    String @id @db.Inet
+  pings Ping[]
+}
+
+model Ping {
+  id       Int    @id
+  deviceIp String @db.Inet
+  device   Device @relation(fields: [deviceIp], references: [ip])
+}
+`)
+    expect(entityFile(plan, model(datamodel, 'Ping')).code).toContain(
+      '    public string DeviceIp { get; set; } = null!;\n',
+    )
+  })
+
+  it('writes the default of a list held in an array as an array', () => {
+    const { datamodel, plan } = fixture(`
+datasource db {
+  provider = "postgresql"
+}
+
+model Board {
+  id    Int      @id
+  none  BigInt[] @default([])
+  some  BigInt[] @default([1, 2])
+
+  @@unique([none])
+  @@unique([some])
+}
+`)
+    expect(entityFile(plan, model(datamodel, 'Board')).code).toContain(
+      '    public long[]? None { get; set; } = new long[0];\n\n    public long[]? Some { get; set; } = new long[] { 1L, 2L };\n',
+    )
   })
 
   it('holds a list of the index in an array, and leaves another list a List', () => {

@@ -1242,7 +1242,11 @@ function keyTypedMapping(
 
 // Whether a field is in a key or a unique index, or is the foreign key of one, where EF Core
 // compares its values and refuses a CLR type that cannot be compared.
-function isComparedKeyPart(plan: EfCorePlan, field: DMMF.Field): boolean {
+function isComparedKeyPart(
+  plan: EfCorePlan,
+  field: DMMF.Field,
+  seen: ReadonlySet<DMMF.Field> = new Set(),
+): boolean {
   const model = plan.models.find((m) => m.fields.includes(field))
   const inKey =
     model !== undefined &&
@@ -1254,17 +1258,28 @@ function isComparedKeyPart(plan: EfCorePlan, field: DMMF.Field): boolean {
           fieldNames(index).includes(field.name),
       )
   const referenced = inKey || field.isList ? undefined : referencedField(plan, field)
-  return inKey || (referenced !== undefined && isComparedKeyPart(plan, referenced))
+  return (
+    inKey ||
+    (referenced !== undefined &&
+      !seen.has(referenced) &&
+      isComparedKeyPart(plan, referenced, new Set([...seen, field])))
+  )
 }
 
 // NpgsqlInet and a List<T> are not comparable: in a key or a unique index an inet is the text of
-// the address, converted to the NpgsqlInet the column takes, and a list is an array, which is.
+// the address, converted to the NpgsqlInet the column takes and compared as that address (so
+// `10.0.0.1` is `10.0.0.1/32`), and a list is an array, which is. A list of DateTime (held through
+// its list converters) or of inet is left as it is.
 function comparableMapping(plan: EfCorePlan, field: DMMF.Field, clr: ClrMapping): ClrMapping {
   if (plan.provider !== 'postgresql' || !isComparedKeyPart(plan, field)) return clr
-  if (field.isList) return clr.temporal === null ? { ...clr, isArray: true } : clr
-  if (clr.clr !== typeRef(CS.NpgsqlInet)) return clr
+  const inet = typeRef(CS.NpgsqlInet)
+  if (field.isList) {
+    return clr.temporal === null && clr.clr !== inet ? { ...clr, isArray: true } : clr
+  }
+  if (clr.clr !== inet) return clr
+  const comparer = `new ${typeRef(CS.ValueComparer)}<string>((a, b) => a == null ? b == null : b != null && new ${inet}(a).Equals(new ${inet}(b)), v => v == null ? 0 : new ${inet}(v).GetHashCode())`
   return mapping('string', false, [
-    `.HasConversion(v => new ${typeRef(CS.NpgsqlInet)}(v), v => v.ToString())`,
+    `.HasConversion(v => new ${inet}(v), v => v.ToString(), ${comparer})`,
     ...clr.facets,
   ])
 }
