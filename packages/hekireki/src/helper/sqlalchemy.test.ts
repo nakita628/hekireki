@@ -1685,7 +1685,7 @@ model TableNameThatIsQuiteLongForTheSequenceToFit1234 {
     )
   })
 
-  it('leaves a non-key sequence() on CockroachDB to the database, as unique_rowid()', () => {
+  it('makes a non-key sequence() on CockroachDB the identity column Prisma makes', () => {
     const code = generateFor(
       'cockroachdb',
       `model Counter {
@@ -1694,10 +1694,8 @@ model TableNameThatIsQuiteLongForTheSequenceToFit1234 {
 }`,
     )
 
-    expect(code).toContain('from sqlalchemy import BigInteger, Index, MetaData, text\n')
-    expect(code).toContain(
-      '    total: Mapped[int] = mapped_column(BigInteger, server_default=text("unique_rowid()"))\n',
-    )
+    expect(code).toContain('from sqlalchemy import BigInteger, Identity, Index, MetaData\n')
+    expect(code).toContain('    total: Mapped[int] = mapped_column(BigInteger, Identity())\n')
   })
 
   it("is MySQL's AUTO_INCREMENT, which the model leaves to the database", () => {
