@@ -14,6 +14,7 @@ import {
   cuidDefaultVersion,
   fieldColumn,
   isAutoincrement,
+  isSequenceDefault,
   isFunctionDefault,
   isNowDefault,
   isUlidDefault,
@@ -1035,6 +1036,10 @@ function keyArgs(field: DMMF.Field, isPk: boolean, provider: string) {
 // Prisma Migrate: the model only knows the database sets it. The sequence create_all() makes is
 // not OWNED BY the column, as SERIAL's is: drop_all() drops it, a DROP TABLE alone does not.
 function autoincrementArgs(field: DMMF.Field, provider: string, table: string, column: string) {
+  // CockroachDB's sequence() is filled by the database as well, and left to it the same way.
+  if (provider === 'cockroachdb' && isSequenceDefault(field)) {
+    return ['server_default=text("unique_rowid()")']
+  }
   if (!isAutoincrement(field) || provider === 'sqlite') return []
   // MySQL's AUTO_INCREMENT and SQL Server's IDENTITY are the column's own; SQLAlchemy writes neither
   // on a column that is not the key.
@@ -1047,7 +1052,9 @@ function autoincrementArgs(field: DMMF.Field, provider: string, table: string, c
 // What a model's non-key autoincrement() columns import, as autoincrementArgs writes them.
 function autoincrementSaImports(model: DMMF.Model, provider: string) {
   const keys = new Set(model.primaryKey?.fields)
-  const fields = model.fields.filter((f) => !f.isId && !keys.has(f.name) && isAutoincrement(f))
+  const fields = model.fields.filter(
+    (f) => !f.isId && !keys.has(f.name) && (isAutoincrement(f) || isSequenceDefault(f)),
+  )
   if (fields.length === 0 || provider === 'sqlite') return []
   if (provider === 'mysql' || provider === 'sqlserver') return ['FetchedValue']
   return provider === 'cockroachdb' ? ['text'] : ['Sequence']

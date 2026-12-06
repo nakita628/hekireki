@@ -3260,3 +3260,16 @@ model Money {
     ])
   })
 })
+
+// CockroachDB fills a sequence() column itself, as it does an autoincrement() one.
+describe('a non-key sequence() on CockroachDB', () => {
+  it('is marked autoIncrement, for GORM to leave out of the INSERT while zero', () => {
+    const code = gormFor(
+      'model Counter {\n  id    BigInt @id @default(sequence())\n  total BigInt @unique @default(sequence())\n}\n',
+      'cockroachdb',
+    )
+    expect(code.split('\n').filter((line) => line.startsWith('\tTotal '))).toStrictEqual([
+      '\tTotal int64 `gorm:"column:total;autoIncrement;uniqueIndex:Counter_total_key;not null" json:"total"`',
+    ])
+  })
+})

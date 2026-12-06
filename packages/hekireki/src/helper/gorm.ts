@@ -7,6 +7,7 @@ import { allocate } from '../naming/index.js'
 import {
   implicitJoinTables,
   isAutoincrement,
+  isSequenceDefault,
   isFunctionDefault,
   primaryKeyFields,
   relationEnds,
@@ -383,6 +384,11 @@ function isImplicitAutoIncrement(field: DMMF.Field, gormPicksKey: boolean) {
   return gormPicksKey && isInteger && !isDatabaseFilled
 }
 
+// A column the database counts up: autoincrement(), or CockroachDB's sequence().
+function isCountedByDatabase(field: DMMF.Field) {
+  return isAutoincrement(field) || isSequenceDefault(field)
+}
+
 function primaryKeyTags(
   field: DMMF.Field,
   isPk: boolean,
@@ -399,7 +405,7 @@ function primaryKeyTags(
   // RETURNING, the field stays 0 after a create, which a Save would otherwise write over the
   // database's value. Elsewhere it is read back on create and can be updated, as with Prisma.
   if (!isPk) {
-    if (!isAutoincrement(field)) return []
+    if (!isCountedByDatabase(field)) return []
     return provider === 'sqlserver' || provider === 'mysql'
       ? ['autoIncrement', '<-:create']
       : ['autoIncrement']

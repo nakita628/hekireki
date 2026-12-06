@@ -1685,6 +1685,21 @@ model TableNameThatIsQuiteLongForTheSequenceToFit1234 {
     )
   })
 
+  it('leaves a non-key sequence() on CockroachDB to the database, as unique_rowid()', () => {
+    const code = generateFor(
+      'cockroachdb',
+      `model Counter {
+  id    BigInt @id @default(sequence())
+  total BigInt @unique @default(sequence())
+}`,
+    )
+
+    expect(code).toContain('from sqlalchemy import BigInteger, Index, MetaData, text\n')
+    expect(code).toContain(
+      '    total: Mapped[int] = mapped_column(BigInteger, server_default=text("unique_rowid()"))\n',
+    )
+  })
+
   it("is MySQL's AUTO_INCREMENT, which the model leaves to the database", () => {
     const code = generateFor(
       'mysql',
