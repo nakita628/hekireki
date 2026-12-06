@@ -166,7 +166,10 @@ check(
     : `created ${written.createdAt.toISOString()}, updated ${written.updatedAt.toISOString()}`,
 )
 await new Promise((resolve) => setTimeout(resolve, 5))
-await db.update(moments).set({ dayOpt: null, days: [] }).where(eq(moments.name, 'drizzle'))
+await db
+  .update(moments)
+  .set({ dayOpt: null, moments: [], stamps: [], stampsTz: [], days: [], times: [] })
+  .where(eq(moments.name, 'drizzle'))
 const updated = await prisma.moment.findUniqueOrThrow({ where: { name: 'drizzle' } })
 check(
   'a drizzle update empties the date and moves @updatedAt',
@@ -174,15 +177,16 @@ check(
     ? undefined
     : `dayOpt ${updated.dayOpt?.toISOString()}, updated ${updated.updatedAt.toISOString()}`,
 )
-const [emptied] = await db
-  .select({ days: moments.days })
-  .from(moments)
-  .where(eq(moments.name, 'drizzle'))
+const lengths = (row: typeof moments.$inferSelect) =>
+  [row.moments, row.stamps, row.stampsTz, row.days, row.times]
+    .map((list) => (Array.isArray(list) ? list.length : String(list)))
+    .join(' ')
+const [emptied] = await db.select().from(moments).where(eq(moments.name, 'drizzle'))
 check(
-  'an empty list of dates reads as an empty array, from drizzle and from Prisma',
-  emptied?.days?.length === 0 && updated.days.length === 0
+  'an emptied list reads as an empty array, from drizzle and from Prisma',
+  emptied !== undefined && lengths(emptied) === '0 0 0 0 0' && lengths(updated) === '0 0 0 0 0'
     ? undefined
-    : `drizzle ${String(emptied?.days)}, Prisma ${String(updated.days)}`,
+    : `drizzle ${emptied === undefined ? 'no row' : lengths(emptied)}, Prisma ${lengths(updated)}`,
 )
 
 await prisma.$disconnect()
