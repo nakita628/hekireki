@@ -54,6 +54,7 @@ const STALE_OUTPUT = [
   'kysely/types.ts',
   'activerecord/models',
   'eloquent/models',
+  'eloquent/enum-key',
   'atlas/schema.hcl',
   'efcore/Models',
   'efcore/Edge',
@@ -154,6 +155,7 @@ export default function setup() {
     'exposed.prisma',
     'drizzle.prisma',
     'sqlalchemy.prisma',
+    'eloquent.prisma',
   ]) {
     execFileSync(
       join(root, 'packages/hekireki/node_modules/.bin/prisma'),

@@ -48,4 +48,11 @@ describe('eloquent', () => {
     const result = spawnSync('php', ['smoke.php'], { cwd: harness, stdio: 'inherit' })
     expect(result.status).toBe(0)
   })
+
+  // enum_key.php runs the models of eloquent.prisma on SQLite: Eloquent casts a 'string' key with
+  // (string) in whereKey(), which a backed enum refuses, and eager loads an 'int' one through (int).
+  it.skipIf(!canLoad)('finds and eager loads a model keyed by an enum', () => {
+    const result = spawnSync('php', ['enum_key.php'], { cwd: harness, stdio: 'inherit' })
+    expect(result.status).toBe(0)
+  })
 })
