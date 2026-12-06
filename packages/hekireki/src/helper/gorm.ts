@@ -271,27 +271,75 @@ function enumMappedDefault(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum
   return formatGoDefault(value?.dbName ?? field.default, field.type, field.kind)
 }
 
-// dbgenerated() is a raw DDL expression, valid on any column including the PK. It is kept as the
-// schema has it, escaped for the tag (escapeTagValue), so one that spans lines stays readable.
-// A single SQL string literal, `'abc'` or `'it''s'`.
-const QUOTED_LITERAL = /^'(?:[^']|'')*'$/u
-
-// GORM takes a string or enum column's default as SQL only when it holds both `(` and `)`;
-// otherwise it trims the quotes and fills the rest in as a literal value. An expression without
-// them is wrapped in parentheses, which MySQL needs around an expression default anyway. A plain
-// quoted literal stays a value: GORM fills it in on create, and MySQL before 8.0.13 refuses
-// `DEFAULT ('abc')`.
+// dbgenerated() is a raw DDL expression, valid on any column including the PK. GORM reads a
+// `default:` without both `(` and `)` as a value: on a string or enum field it trims the `'` and `"`
+// at either end and fills the rest in on create, and on a number or bool field it parses it with
+// strconv. So only a literal GORM can fill in is written bare: a single-quoted string, a number,
+// TRUE/FALSE, or NULL (which GORM writes as SQL). Everything else is SQL and is written in
+// parentheses unless it already is in them, so GORM puts it into the DDL as it is; MySQL needs the
+// parentheses around an expression default (`DEFAULT uuid()` is a syntax error there). An empty
+// expression writes no default, as a bare dbgenerated() does. The result is escaped for the tag
+// (escapeTagValue), so an expression that spans lines stays readable.
 function dbGeneratedDefault(field: DMMF.Field) {
-  const expression =
+  const raw =
     isFunctionDefault(field.default) && field.default.name === 'dbgenerated'
       ? field.default.args[0]
       : undefined
-  if (typeof expression !== 'string') return null
-  const isText = field.type === 'String' || field.kind === 'enum'
-  const isSql = expression.includes('(') && expression.includes(')')
-  return escapeTagValue(
-    isText && !isSql && !QUOTED_LITERAL.test(expression) ? `(${expression})` : expression,
-  )
+  if (typeof raw !== 'string') return null
+  const expression = raw.trim()
+  if (expression === '') return null
+  return escapeTagValue(dbGeneratedLiteral(expression, field) ?? parenthesized(expression))
+}
+
+const NUMBER_LITERAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u
+// The spellings strconv.ParseBool reads.
+const BOOLEAN_LITERAL = /^(?:true|TRUE|True|false|FALSE|False)$/u
+const QUOTED_LITERAL = /^'((?:[^']|'')*)'$/u
+
+/** A dbgenerated() expression that is a literal, as the tag writes it; null for one that is SQL. */
+function dbGeneratedLiteral(expression: string, field: DMMF.Field) {
+  if (
+    NUMBER_LITERAL.test(expression) ||
+    BOOLEAN_LITERAL.test(expression) ||
+    expression.toLowerCase() === 'null'
+  ) {
+    return expression
+  }
+  const quoted = QUOTED_LITERAL.exec(expression)?.[1]
+  if (quoted === undefined) return null
+  // Only a string or enum field's default is a value GORM unquotes; any other column's is SQL to it.
+  if (field.type !== 'String' && field.kind !== 'enum') return expression
+  const value = quoted.replaceAll("''", "'")
+  // GORM's trim would also take a `'` or `"` at the value's own ends, so that is left to the SQL.
+  if (/^['"]|['"]$/u.test(value)) return null
+  // With both parentheses GORM puts the default into the DDL as it is, where the SQL quote doubles.
+  return value.includes('(') && value.includes(')') ? expression : `'${value}'`
+}
+
+/** An SQL expression in parentheses, unless the whole of it already is in one pair. */
+function parenthesized(expression: string) {
+  return isFullyParenthesized(expression) ? expression : `(${expression})`
+}
+
+// Parentheses inside a quoted string or identifier ('…', "…", `…`) are not counted.
+function isFullyParenthesized(expression: string) {
+  if (!expression.startsWith('(')) return false
+  let depth = 0
+  let quote: string | null = null
+  for (let i = 0; i < expression.length; i += 1) {
+    const c = expression[i]
+    if (quote !== null) {
+      if (c === quote) quote = null
+    } else if (c === "'" || c === '"' || c === '`') {
+      quote = c
+    } else if (c === '(') {
+      depth += 1
+    } else if (c === ')') {
+      depth -= 1
+      if (depth === 0) return i === expression.length - 1
+    }
+  }
+  return false
 }
 
 // A DateTime literal is written as the model writes the value (BeforeCreate fills it, so this
@@ -627,9 +675,6 @@ export function buildGormTags(
 ) {
   const columnName = field.dbName ?? field.name
   const defaultVal = gormDefault(field, isPk, isCompositePk, enums, provider)
-  // GORM joins a setting that ends in `\` with the next one, so such a default (a dbgenerated()
-  // expression) is the last setting; GORM reads the settings in any order.
-  const defaultSetting = defaultParts(defaultVal)
 
   const parts = [
     `column:${escapeTagValue(columnName)}`,
@@ -649,25 +694,17 @@ export function buildGormTags(
     !isScalarList(field, provider)
       ? 'serializer:json'
       : null,
-    ...defaultSetting.before,
+    defaultVal === null ? null : `default:${defaultVal}`,
     ...trackedTimeTags(field, fieldName),
     // A scalar list is a nullable array column in the table Prisma makes.
     field.isRequired && !field.isList && (!isPk || keyNeedsNotNull(field, provider))
       ? 'not null'
       : null,
-    ...defaultSetting.last,
   ].filter((p) => p !== null)
 
   return goTagLiteral(
     `gorm:"${parts.join(';')}" json:"${escapeTagValue(jsonTagName(columnName, fieldName))}"`,
   )
-}
-
-// The default setting, in its place among the others or, where it ends in `\`, after them all.
-function defaultParts(defaultVal: string | null) {
-  if (defaultVal === null) return { before: [], last: [] }
-  const part = `default:${defaultVal}`
-  return defaultVal.endsWith('\\') ? { before: [], last: [part] } : { before: [part], last: [] }
 }
 
 // The json name of a column: a lone `-` means "leave the field out" to encoding/json, so it is
