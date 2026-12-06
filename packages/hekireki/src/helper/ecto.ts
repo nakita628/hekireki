@@ -161,12 +161,14 @@ function getPrimaryKeyConfig(field: DMMF.Field) {
     }
   }
 
+  // Prisma keeps a ulid() key in a text column as the 26 characters, but Ecto.ULID dumps 16 bytes:
+  // the key is a string that Ecto.ULID only generates.
   if (key === 'ulid') {
     return {
-      line: `@primary_key {:id, Ecto.ULID, autogenerate: true${sourceOpt}}`,
-      typeSpec: 'Ecto.ULID.t()',
+      line: `@primary_key {:id, :string, autogenerate: {Ecto.ULID, :generate, []}${sourceOpt}}`,
+      typeSpec: 'String.t()',
       omitIdFieldInSchema: true,
-      foreignKeyType: 'Ecto.ULID',
+      foreignKeyType: 'string',
     }
   }
 
