@@ -1150,11 +1150,13 @@ function generatedDefaultArgs(field: DMMF.Field, provider: string | undefined) {
   if (generated !== null) return [`db_default=RawSQL(${toPythonString(generated)}, [])`]
 
   // Prisma Client fills now() itself, in UTC, and so does `default=`: with both set, Django 5 fills
-  // the instance from `default=`, so the database's clock (in the session's zone) is never what an
-  // insert writes, and MySQL, which has no RETURNING, is never left with the expression on the
-  // instance. `db_default=` only writes the DEFAULT clause Prisma Migrate creates. On PostgreSQL,
-  // CockroachDB and SQLite the column is read back through RETURNING, which UtcDateTimeField's
-  // from_db_value takes as UTC.
+  // the instance from `default=`, so the database's clock (in the session's zone) is never what a
+  // save() writes, and MySQL, which has no RETURNING, is never left with the expression on the
+  // instance. `db_default=` writes the DEFAULT clause Prisma Migrate creates, which fills what the
+  // ORM does not: an insert from elsewhere, and the existing rows when a migration adds the column,
+  // as with Prisma Migrate. Where Django reads the column back through RETURNING (PostgreSQL,
+  // CockroachDB, SQLite, MariaDB 10.5+), the value goes through the field's from_db_value, which
+  // UtcDateTimeField's takes as UTC.
   if (isNowDefault(field)) {
     const dbDefault = nowDbDefault(field, provider)
     const args = [NOW_DEFAULTS[dateTimeKind(field)]]
