@@ -27,3 +27,18 @@ model Pair {
 model Whole {
   code String @id(length: 20) @db.VarChar(20)
 }
+
+// A column of two foreign keys on a model that points at itself, one of them composite: both are
+// ForeignKeyConstraints in __table_args__, so the column binds no name in the class body.
+model groups {
+  id             Int      @id @default(autoincrement())
+  is_root        Boolean?
+  parent_id      Int?
+  parent_is_root Boolean?
+  single_level   groups?  @relation("single_level", fields: [parent_id, parent_is_root], references: [id, is_root], map: "fk_groups_single_level_subgroup")
+  subgroups      groups[] @relation("single_level")
+  parent         groups?  @relation("parent", fields: [parent_id], references: [id], map: "fk_rails_parent")
+  children       groups[] @relation("parent")
+
+  @@unique([id, is_root])
+}

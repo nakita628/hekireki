@@ -1428,8 +1428,10 @@ function generateBelongsToRelationships(
       allModels,
       assoc.name,
     )
+    // As strings: a column that only a ForeignKeyConstraint names is a bare annotation, which binds
+    // no name in the class body.
     const fkClause = needsForeignKeysParam(model.name, assoc.targetModel, allModels)
-      ? `foreign_keys=[${assoc.foreignKeys.map((fk) => attributeName(model, fk)).join(', ')}], `
+      ? `foreign_keys=${inverseForeignKeys(model.name, assoc.foreignKeys, allModels)}, `
       : ''
     // A self-referential many-to-one needs remote_side (the PK side) so the ORM
     // can tell which end is "one"; without it mapper configuration fails.
