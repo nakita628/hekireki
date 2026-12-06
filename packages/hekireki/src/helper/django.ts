@@ -152,6 +152,7 @@ const NATIVE_DJANGO_FIELDS: { readonly [nativeType: string]: string } = {
   Bit: 'TextField',
   VarBit: 'TextField',
   SmallInt: 'SmallIntegerField',
+  Int2: 'SmallIntegerField',
   TinyInt: 'SmallIntegerField',
   MediumInt: 'IntegerField',
   Integer: 'IntegerField',
@@ -181,6 +182,18 @@ const NATIVE_DJANGO_FIELDS: { readonly [nativeType: string]: string } = {
   Boolean: 'BooleanField',
 }
 
+// The CharField of a character native type. An unbounded @db.VarChar (PostgreSQL) is one without
+// max_length, a varchar; a @db.Char without a length is Prisma's char(1), and CockroachDB's "char"
+// holds one character. CockroachDB's STRING(n) is a varchar(n), its alias there; a bare @db.String
+// is a text.
+function charFieldOf(nativeName: string, length: string | undefined) {
+  const sized = nativeName === 'String' && length !== undefined
+  if (!['VarChar', 'Char', 'CatalogSingleChar'].includes(nativeName) && !sized) return null
+  const max =
+    nativeName === 'CatalogSingleChar' ? '1' : (length ?? (nativeName === 'Char' ? '1' : undefined))
+  return { ctor: 'CharField', typeArgs: max === undefined ? [] : [`max_length=${max}`] }
+}
+
 function resolveDjangoField(field: DMMF.Field) {
   const base = prismaTypeToDjangoField(field.type)
   // Django's DecimalField requires both arguments; (65, 30) is the precision
@@ -194,12 +207,8 @@ function resolveDjangoField(field: DMMF.Field) {
   const [nativeName, nativeArgs] = field.nativeType
   const args = nativeArgs ?? []
 
-  // An unbounded @db.VarChar (PostgreSQL) is a CharField without max_length, a varchar; a @db.Char
-  // without a length is Prisma's char(1).
-  if (nativeName === 'VarChar' || nativeName === 'Char') {
-    const length = args[0] ?? (nativeName === 'Char' ? '1' : undefined)
-    return { ctor: 'CharField', typeArgs: length === undefined ? [] : [`max_length=${length}`] }
-  }
+  const char = charFieldOf(nativeName, args[0])
+  if (char !== null) return char
   if (nativeName === 'Decimal' || nativeName === 'Money') {
     return args.length >= 2
       ? { ctor: 'DecimalField', typeArgs: [`max_digits=${args[0]}`, `decimal_places=${args[1]}`] }
@@ -301,6 +310,8 @@ function nativeColumnType(field: DMMF.Field, provider: string) {
       return provider === 'cockroachdb' ? 'float4' : null
     case 'Oid':
       return 'oid'
+    case 'CatalogSingleChar':
+      return '"char"'
     // An unconstrained numeric, which `prisma db pull` writes for a bare @db.Decimal: Django's
     // DecimalField has to name a precision.
     case 'Decimal':
@@ -319,6 +330,9 @@ function columnTypeOf(field: DMMF.Field, provider: string) {
   // An autoincrement key is one of Django's auto fields, which make the column themselves, and a key
   // can be a @unique standing in for a missing @id.
   if (isAutoincrement(field)) return null
+  // CockroachDB's integer is an INT8, where Prisma's Int, with or without @db.Int4, is an INT4.
+  const integer = field.type === 'Int' && (field.nativeType?.[0] ?? 'Int4') === 'Int4'
+  if (provider === 'cockroachdb' && integer) return 'int4'
   return field.type === 'DateTime' ? dateTimeColumnType(field) : nativeColumnType(field, provider)
 }
 
@@ -438,7 +452,8 @@ function modelAttrNames(
       return field.isList && isDeclaringM2MSide(model, field, m2mTables) ? ['models'] : []
     }
     // `default=partial(nanoid_str, size=10)` reads both names.
-    const defaults = formatDefaultArgs(model, field, unresolved).flatMap((arg) => {
+    // Only the names matter here, and no provider changes them.
+    const defaults = formatDefaultArgs(model, field, unresolved, undefined).flatMap((arg) => {
       const match = /^\w+=(partial\()?([a-z_]\w*)/u.exec(arg)
       if (match === null) return []
       return match[1] === undefined ? [match[2]] : ['partial', match[2]]
@@ -698,6 +713,7 @@ function columnTypeMethods(provider: string) {
 const NATIVE_FIELD_BASES = [
   'CharField',
   'TextField',
+  'IntegerField',
   'FloatField',
   'BigIntegerField',
   'DecimalField',
@@ -1124,9 +1140,21 @@ function nanoidDefaultArg(length: number | null) {
   return length === null ? 'default=nanoid_str' : `default=partial(nanoid_str, size=${length})`
 }
 
+// The DEFAULT Prisma Migrate writes for now(): CURRENT_TIMESTAMP, or on MySQL CURRENT_TIMESTAMP(n)
+// at the column's precision and none on a DATE or a TIME, as sea-orm's nowSql (MySQL requires both
+// of the bare DEFAULT; Django writes it in parentheses, where keeping to them is still safe). The
+// column `migrate` creates on MySQL is Django's own, datetime(6) for a DateTimeField whatever the
+// native type, where Prisma's is datetime(3) for a DateTime without one, so n is 6. Null too for a
+// field that is not now() or whose column takes no db_default.
+function nowDbDefault(field: DMMF.Field, provider: string | undefined) {
+  if (!isNowDefault(field) || field.isUpdatedAt === true || !takesDbDefault(field)) return null
+  if (provider !== 'mysql') return 'CURRENT_TIMESTAMP'
+  return dateTimeKind(field) === 'datetime' ? 'CURRENT_TIMESTAMP(6)' : null
+}
+
 // The default of a field the server or a generator fills, or null for one
 // whose default is a literal or nothing.
-function generatedDefaultArgs(field: DMMF.Field) {
+function generatedDefaultArgs(field: DMMF.Field, provider: string | undefined) {
   // Prisma's @updatedAt also sets the value on create, as auto_now does on every
   // save(). A bulk UPDATE is the model's AutoNowQuerySet's to stamp: auto_now
   // alone never fires there. auto_now is mutually exclusive with
@@ -1137,10 +1165,21 @@ function generatedDefaultArgs(field: DMMF.Field) {
   // dbgenerated() is a raw DDL expression no client library can evaluate.
   if (generated !== null) return [`db_default=RawSQL(${toPythonString(generated)}, [])`]
 
-  // Prisma Client fills now() itself, in UTC. A db_default would be evaluated in
-  // the session's zone and, on MySQL, which has no RETURNING, would leave the
-  // expression on the instance for the next save() to write back.
-  if (isNowDefault(field)) return [NOW_DEFAULTS[dateTimeKind(field)]]
+  // Prisma Client fills now() itself, in UTC, and so does `default=`: with both set, Django 5 fills
+  // the instance from `default=`, so the database's clock (in the session's zone) is never what a
+  // save() writes, and MySQL, which has no RETURNING, is never left with the expression on the
+  // instance. `db_default=` writes the DEFAULT clause Prisma Migrate creates, which fills what the
+  // ORM does not: an insert from elsewhere, and the existing rows when a migration adds the column,
+  // as with Prisma Migrate. Where Django reads the column back through RETURNING (PostgreSQL,
+  // CockroachDB, SQLite, MariaDB 10.5+), the value goes through the field's from_db_value, which
+  // UtcDateTimeField's takes as UTC.
+  if (isNowDefault(field)) {
+    const dbDefault = nowDbDefault(field, provider)
+    const args = [NOW_DEFAULTS[dateTimeKind(field)]]
+    return dbDefault === null
+      ? args
+      : [...args, `db_default=RawSQL(${toPythonString(dbDefault)}, [])`]
+  }
 
   const uuidVersion = uuidDefaultVersion(field)
   if (uuidVersion !== null) {
@@ -1204,15 +1243,20 @@ function takesDbDefault(field: DMMF.Field) {
 // DEFAULT: `default=` fills the instance in Python, and `db_default=` (Django 5.0+) writes the DEFAULT
 // clause, which `default=` alone leaves out of the table `migrate` creates. A column takesDbDefault
 // refuses keeps `default=` only. DateTime, Bytes, Json and non-empty list literals are not routed
-// here (each needs its own DEFAULT spelling), and neither is now() (#417).
+// here (each needs its own DEFAULT spelling), and neither is now(), whose DEFAULT is raw SQL.
 function tableDefault(field: DMMF.Field, value: string, dbValue = value) {
   return takesDbDefault(field)
     ? [`default=${value}`, `db_default=${dbValue}`]
     : [`default=${value}`]
 }
 
-function formatDefaultArgs(model: DMMF.Model, field: DMMF.Field, names: Names) {
-  const generated = generatedDefaultArgs(field)
+function formatDefaultArgs(
+  model: DMMF.Model,
+  field: DMMF.Field,
+  names: Names,
+  provider: string | undefined,
+) {
+  const generated = generatedDefaultArgs(field, provider)
   if (generated !== null) return generated
 
   const def = field.default
@@ -1304,7 +1348,7 @@ function generateScalarField(
           typeArgs: [...resolved.typeArgs, ...columnTypeArgs(field, provider)],
         }
 
-  const defaultArgs = formatDefaultArgs(model, field, names)
+  const defaultArgs = formatDefaultArgs(model, field, names, provider)
 
   // Django fills an unset value of a string-backed field with "" rather than
   // None, and an empty-string primary key still counts as set: save() would
@@ -1381,6 +1425,7 @@ function generateForeignKeyField(
   names: Names,
   isPk: boolean,
   views: ReadonlySet<string>,
+  provider: string,
 ) {
   const attrName = attrNameOf(names, model, relationField)
   const columnName = fieldColumnName(scalarField)
@@ -1414,7 +1459,7 @@ function generateForeignKeyField(
     ctor === 'ForeignKey' ? 'db_index=False' : null,
     // Prisma Migrate makes no foreign key to or from a view, and the database could not hold one.
     views.has(relationField.type) || views.has(model.name) ? 'db_constraint=False' : null,
-    ...formatDefaultArgs(model, scalarField, names),
+    ...formatDefaultArgs(model, scalarField, names, provider),
   ].filter((a) => a !== null)
 
   return `    ${attrName} = models.${ctor}(${args.join(', ')})`
@@ -2049,7 +2094,7 @@ export function generateModelBody(
     const owner = fkByScalarName.get(field.name)
     if (owner) {
       return [
-        generateForeignKeyField(model, owner, field, allModels, names, isPk, views),
+        generateForeignKeyField(model, owner, field, allModels, names, isPk, views, provider),
         ...pythonDocstringLines(
           stripAnnotations(field.documentation) ?? stripAnnotations(owner.documentation),
           '    ',
@@ -2250,7 +2295,9 @@ export function collectGlobalImports(
     nanoid: scalarFields.some((f) => nanoidDefault(f) !== null),
     partial: scalarFields.some((f) => (nanoidDefault(f)?.length ?? null) !== null),
     array: scalarFields.some((f) => f.isList),
-    rawSql: scalarFields.some((f) => dbGeneratedExpr(f) !== null),
+    rawSql: scalarFields.some(
+      (f) => dbGeneratedExpr(f) !== null || nowDbDefault(f, provider) !== null,
+    ),
     utcField: needsUtcField,
     enumArray: scalarFields.some((f) => isEnumArray(f, provider)),
     plainJson: scalarFields.some((f) => isPlainJson(f, provider)),

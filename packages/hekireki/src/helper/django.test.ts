@@ -1026,6 +1026,76 @@ class Metric(models.Model):
 `)
   })
 
+  it("makes CockroachDB's integer and string columns as Prisma does, foreign keys included", () => {
+    const source = `datasource db {
+  provider = "cockroachdb"
+}
+model Shelf {
+  id     Int    @id @default(sequence())
+  slot   Int    @unique @db.Int2 @default(sequence())
+  plain  Int
+  sized  Int    @db.Int4
+  small  Int    @db.Int2
+  counts Int[]
+  label  String @db.String(10)
+  note   String @db.String
+  kind   String @db.CatalogSingleChar
+  ratio  Float  @db.Float8
+  books  Book[]
+}
+model Book {
+  id      BigInt @id @default(autoincrement())
+  shelfId Int
+  shelf   Shelf  @relation(fields: [shelfId], references: [id])
+}`
+    const { models } = datamodelOf(getDMMF({ datamodel: [['schema.prisma', source]] }))
+    const cockroach = djangoCode(models, [], [], 'cockroachdb', source)
+    expect(cockroach)
+      .toContain(`class NativeIntegerField(models.IntegerField):  # type: ignore[type-arg]
+    def __init__(self, *args: Any, db_column_type: str | None = None, **kwargs: Any) -> None:
+        self.db_column_type = db_column_type
+        super().__init__(*args, **kwargs)
+
+    def deconstruct(self) -> Any:
+        name, path, args, kwargs = super().deconstruct()
+        if self.db_column_type is not None:
+            kwargs["db_column_type"] = self.db_column_type
+        return name, path, args, kwargs
+
+    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        if self.db_column_type is not None and connection.vendor == "cockroachdb":
+            return self.db_column_type
+        return super().db_type(connection)
+`)
+    // The foreign key takes its column type from the key it points at (Django's rel_db_type), so
+    // shelfId is an int4 too.
+    expect(cockroach).toContain(`class Shelf(models.Model):
+    id = NativeIntegerField(db_column_type="int4", primary_key=True)
+    slot = models.SmallIntegerField(unique=True)
+    plain = NativeIntegerField(db_column_type="int4")
+    sized = NativeIntegerField(db_column_type="int4")
+    small = models.SmallIntegerField()
+    counts = ArrayField(NativeIntegerField(db_column_type="int4"))
+    label = models.CharField(max_length=10)
+    note = models.TextField()
+    kind = NativeCharField(max_length=1, db_column_type="\\"char\\"")
+    ratio = models.FloatField()
+
+    class Meta:
+        db_table = "Shelf"
+
+
+class Book(models.Model):
+    id = models.BigAutoField(primary_key=True)
+    shelf = models.ForeignKey("Shelf", on_delete=models.RESTRICT, related_name="books", db_column="shelfId", db_index=False)
+`)
+    // PostgreSQL's integer is Prisma's Int already.
+    const plain = makeModel('Shelf', [makeField({ name: 'id', type: 'Int', isId: true })])
+    expect(djangoCode([plain], [], [], 'postgresql')).toContain(`class Shelf(models.Model):
+    id = models.IntegerField(primary_key=True)
+`)
+  })
+
   it("makes MySQL's unsigned integers Django's positive fields", () => {
     const models = [
       makeModel('Counter', [
@@ -1109,6 +1179,7 @@ from typing import Any, TypeVar
 from django.conf import settings
 from django.db import models
 from django.db.backends.base.base import BaseDatabaseWrapper
+from django.db.models.expressions import RawSQL
 from django.utils import timezone
 
 
@@ -1137,7 +1208,7 @@ def now_milliseconds() -> datetime:
 
 class Stamped(models.Model):
     id = models.AutoField(primary_key=True)
-    created_at = UtcDateTimeField(db_column_type="timestamp(3)", default=now_milliseconds)
+    created_at = UtcDateTimeField(db_column_type="timestamp(3)", default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP", []))
     updated_at = UtcAutoNowDateTimeField(db_column_type="timestamp(3)", auto_now=True)
     objects = AutoNowQuerySet.as_manager()
 
@@ -1186,6 +1257,90 @@ class Computed(models.Model):
 
     class Meta:
         db_table = "Computed"
+`,
+    )
+  })
+
+  it("writes now()'s DEFAULT at the precision of MySQL's column, and none on a date or a time", () => {
+    const now = { name: 'now', args: [] }
+    const models = [
+      makeModel('Clock', [
+        makeField({
+          name: 'id',
+          type: 'Int',
+          isId: true,
+          default: { name: 'autoincrement', args: [] },
+        }),
+        makeField({ name: 'at', type: 'DateTime', default: now }),
+        makeField({
+          name: 'stamp',
+          type: 'DateTime',
+          nativeType: ['Timestamp', ['0']],
+          default: now,
+        }),
+        makeField({ name: 'day', type: 'DateTime', nativeType: ['Date', []], default: now }),
+        makeField({ name: 'opens', type: 'DateTime', nativeType: ['Time', ['3']], default: now }),
+      ]),
+    ]
+
+    // Django declares a DateTimeField datetime(6) on MySQL, whatever the native type, and MySQL
+    // takes CURRENT_TIMESTAMP only at the column's own precision.
+    expect(djangoCode(models, [], [], 'mysql')).toBe(
+      `from datetime import date, datetime, time
+from datetime import timezone as dt_timezone
+from typing import Any
+
+from django.conf import settings
+from django.db import models
+from django.db.backends.base.base import BaseDatabaseWrapper
+from django.db.models.expressions import RawSQL
+from django.utils import timezone
+
+
+class UtcDateTimeField(models.DateTimeField):  # type: ignore[type-arg]
+    def get_db_prep_value(self, value: Any, connection: BaseDatabaseWrapper, prepared: bool = False) -> Any:
+        if not prepared:
+            value = self.get_prep_value(value)
+        if not isinstance(value, datetime):
+            return super().get_db_prep_value(value, connection, prepared=True)
+        if timezone.is_naive(value):
+            value = timezone.make_aware(value, timezone.get_default_timezone())
+        value = value.astimezone(dt_timezone.utc)
+        if connection.vendor == "sqlite":
+            return value.isoformat(timespec="milliseconds")
+        return connection.ops.adapt_datetimefield_value(value.replace(tzinfo=None))
+
+    def from_db_value(self, value: datetime | None, expression: Any, connection: BaseDatabaseWrapper) -> datetime | None:
+        if value is None:
+            return None
+        if timezone.is_naive(value):
+            value = value.replace(tzinfo=dt_timezone.utc)
+        return value if settings.USE_TZ else timezone.make_naive(value, timezone.get_default_timezone())
+
+
+def now_milliseconds() -> datetime:
+    now = timezone.now()
+    return now.replace(microsecond=now.microsecond // 1000 * 1000)
+
+
+def utc_today() -> date:
+    return datetime.now(dt_timezone.utc).date()
+
+
+def utc_time() -> time:
+    now = datetime.now(dt_timezone.utc)
+    return now.replace(microsecond=now.microsecond // 1000 * 1000).time()
+
+
+class Clock(models.Model):
+    id = models.AutoField(primary_key=True)
+    at = UtcDateTimeField(default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP(6)", []))
+    stamp = UtcDateTimeField(default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP(6)", []))
+    day = models.DateField(default=utc_today)
+    opens = models.TimeField(default=utc_time)
+
+    class Meta:
+        db_table = "Clock"
 `,
     )
   })
@@ -1241,6 +1396,7 @@ from typing import Any
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django.db.backends.base.base import BaseDatabaseWrapper
+from django.db.models.expressions import RawSQL
 
 
 ${nativeField('TimeField')}
@@ -1261,8 +1417,8 @@ def opening_holidays_default() -> list[date]:
 
 class Opening(models.Model):
     id = models.AutoField(primary_key=True)
-    day = models.DateField(default=utc_today)
-    opens = NativeTimeField(db_column_type="time(3)", default=utc_time)
+    day = models.DateField(default=utc_today, db_default=RawSQL("CURRENT_TIMESTAMP", []))
+    opens = NativeTimeField(db_column_type="time(3)", default=utc_time, db_default=RawSQL("CURRENT_TIMESTAMP", []))
     since = models.DateField(default=date(2024, 1, 15))
     closes = NativeTimeField(db_column_type="time(3)", default=time(18, 30, 0, 250000))
     holidays = ArrayField(models.DateField(), default=opening_holidays_default)
@@ -1403,6 +1559,7 @@ from typing import Any
 from django.conf import settings
 from django.db import models
 from django.db.backends.base.base import BaseDatabaseWrapper
+from django.db.models.expressions import RawSQL
 from django.utils import timezone
 
 
@@ -1420,7 +1577,7 @@ def now_milliseconds() -> datetime:
 class Clock(models.Model):
     id = models.AutoField(primary_key=True)
     plain = UtcDateTimeField(db_column_type="timestamp(3)")
-    zoned = NativeDateTimeField(db_column_type="timestamptz(3)", default=now_milliseconds)
+    zoned = NativeDateTimeField(db_column_type="timestamptz(3)", default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP", []))
 
     class Meta:
         db_table = "Clock"
@@ -2909,6 +3066,7 @@ from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django.db.backends.base.base import BaseDatabaseWrapper
+from django.db.models.expressions import RawSQL
 from django.utils import timezone
 
 
@@ -2932,7 +3090,7 @@ class Organization(models.Model):
     list_field = ArrayField(models.TextField(), db_column="list", default=list, db_default=[])
     tags = ArrayField(models.TextField(), default=list, db_default=[])
     external_id = models.UUIDField(db_column="externalId", default=uuid.uuid4)
-    created_at = UtcDateTimeField(db_column_type="timestamp(3)", db_column="createdAt", default=now_milliseconds)
+    created_at = UtcDateTimeField(db_column_type="timestamp(3)", db_column="createdAt", default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP", []))
     date = models.TextField()
 
     class Meta:
