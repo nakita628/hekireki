@@ -288,3 +288,19 @@ model Article {
 
   @@schema("public")
 }
+
+// A foreign key of another integer type than its key, which EF Core takes only in the key's type.
+model Grade {
+  id       Int       @id @db.SmallInt
+  students Student[]
+
+  @@schema("public")
+}
+
+model Student {
+  id      Int   @id
+  gradeId Int
+  grade   Grade @relation(fields: [gradeId], references: [id])
+
+  @@schema("public")
+}

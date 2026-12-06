@@ -1183,9 +1183,66 @@ function summaryLines(text: string | undefined, indent: string) {
   return [`${indent}/// <summary>`, ...body, `${indent}/// </summary>`]
 }
 
+const INTEGER_CLR_TYPES = new Set([
+  'sbyte',
+  'byte',
+  'short',
+  'ushort',
+  'int',
+  'uint',
+  'long',
+  'ulong',
+])
+
+// The field a scalar foreign key references, through the first relation it is a column of.
+function referencedField(plan: EfCorePlan, field: DMMF.Field) {
+  const fk = plan.foreignKeys.find(
+    (candidate) =>
+      candidate.dependent.fields.includes(field) &&
+      candidate.pairs.some((pair) => pair.from === field.name),
+  )
+  const to = fk?.pairs.find((pair) => pair.from === field.name)?.to
+  return fk?.principal.fields.find((f) => f.name === to)
+}
+
+// EF Core refuses a foreign key whose CLR type is not its key's (a short key from @db.SmallInt and
+// an int foreign key): an integer foreign key takes the type of the key it references, followed
+// through a key that is itself a foreign key, and converts to the type of its own column both ways
+// checked, so a value the other type cannot hold throws where an unchecked cast would wrap it.
+function keyTypedMapping(
+  plan: EfCorePlan,
+  field: DMMF.Field,
+  own: ClrMapping,
+  seen: ReadonlySet<DMMF.Field>,
+): ClrMapping {
+  const referenced = field.isList ? undefined : referencedField(plan, field)
+  if (!INTEGER_CLR_TYPES.has(own.clr) || referenced === undefined || seen.has(referenced)) {
+    return own
+  }
+  const target = keyTypedMapping(
+    plan,
+    referenced,
+    fieldMapping(referenced, plan.names, plan.provider),
+    new Set([...seen, field]),
+  )
+  if (target.clr === own.clr || !INTEGER_CLR_TYPES.has(target.clr)) return own
+  return mapping(
+    target.clr,
+    true,
+    [
+      `.HasConversion<${own.clr}>(v => checked((${own.clr})v), v => checked((${target.clr})v))`,
+      ...own.facets,
+    ],
+    own.elementStoreType,
+    own.temporal,
+  )
+}
+
+// `column` is the mapping of the field's own column, which a foreign key converts its key's type to.
 function fieldPlan(plan: EfCorePlan, field: DMMF.Field) {
-  const clr = fieldMapping(field, plan.names, plan.provider)
-  return { clr, def: defaultPlan(field, clr, plan.names, plan.enums, plan.provider) }
+  const column = fieldMapping(field, plan.names, plan.provider)
+  const clr = keyTypedMapping(plan, field, column, new Set([field]))
+  return { clr, column, def: defaultPlan(field, clr, plan.names, plan.enums, plan.provider) }
 }
 
 function valueGenerators(plan: EfCorePlan) {
@@ -1669,7 +1726,7 @@ function propertyConfig(
   field: DMMF.Field,
   key: readonly string[],
 ) {
-  const { clr, def } = fieldPlan(plan, field)
+  const { clr, column: columnClr, def } = fieldPlan(plan, field)
   const name = propertyName(plan.names, model, field.name)
   const valueGeneration = valueGenerationCalls(plan, def, isGeneratedByConvention(field, clr, key))
   const facets = columnFacets(field, clr)
@@ -1681,7 +1738,8 @@ function propertyConfig(
     ...conversionCalls(plan, field, clr),
     ...facets.filter((f) => f.startsWith('.HasColumnType')),
     ...(column === name ? [] : [`.HasColumnName(${csharpString(column)})`]),
-    ...(isTriggerFilledInteger(plan, field, clr, def)
+    // Npgsql decides on an identity column by the type the property is stored as.
+    ...(isTriggerFilledInteger(plan, field, columnClr, def)
       ? [`.Metadata.SetValueGenerationStrategy(${exprRef(CS.NpgsqlValueGenerationStrategy)}.None)`]
       : []),
   ]
