@@ -571,18 +571,41 @@ function columnTypePart(columnType: string) {
   return `column_type = "${columnType.replaceAll('"', '\\"')}"`
 }
 
+// The integer native types MySQL takes AUTO_INCREMENT on, `UnsignedInt` as `int unsigned`.
+const MYSQL_INTEGER_NATIVE_TYPE = /^(Unsigned)?(TinyInt|SmallInt|MediumInt|Int|BigInt)$/u
+
+// The MySQL type of an autoincrement column, as `create_table_from_entity` writes it for the Rust
+// type: `int` for an Int and `bigint` for a BigInt, or the native type (`int unsigned`).
+function mysqlIntegerType(field: DMMF.Field) {
+  const nativeName = field.nativeType?.[0]
+  if (nativeName === undefined) return field.type === 'BigInt' ? 'bigint' : 'int'
+  const match = MYSQL_INTEGER_NATIVE_TYPE.exec(nativeName)
+  if (match === null) return null
+  const [, unsigned, name] = match
+  return `${name?.toLowerCase()}${unsigned === undefined ? '' : ' unsigned'}`
+}
+
 // The serial type of an autoincrement column sea-orm does not make auto_increment itself: one off
 // the key (a `@unique` one) or in a composite key. sea-orm's `auto_increment` is one flag of the
 // entity's primary key, which `create_table_from_entity` gives only a single key column, so
 // PostgreSQL's column is a custom `serial` (`bigserial` for a BigInt, `smallserial` for a
-// `@db.SmallInt`), as Prisma Migrate creates it. A MySQL or CockroachDB column keeps its type.
+// `@db.SmallInt`) and MySQL's a custom `<type> AUTO_INCREMENT` (`int unsigned AUTO_INCREMENT`),
+// as Prisma Migrate creates them. MySQL takes AUTO_INCREMENT only on a column keyed in CREATE
+// TABLE itself, which sea-orm writes for a `#[sea_orm(unique)]` one alone (an index comes after
+// the table), so a MySQL column without `@unique` keeps its type, as does a CockroachDB one.
 function serialColumnType(
   field: DMMF.Field,
   isPk: boolean,
   isCompositePk: boolean,
   provider: string | undefined,
 ) {
-  if (provider !== 'postgresql' || (isPk && !isCompositePk) || !isAutoincrement(field)) return null
+  if ((isPk && !isCompositePk) || !isAutoincrement(field)) return null
+  if (provider === 'mysql') {
+    if (!field.isUnique) return null
+    const type = mysqlIntegerType(field)
+    return type === null ? null : `custom("${type} AUTO_INCREMENT")`
+  }
+  if (provider !== 'postgresql') return null
   if (field.type === 'BigInt') return 'custom("bigserial")'
   return field.nativeType?.[0] === 'SmallInt' ? 'custom("smallserial")' : 'custom("serial")'
 }

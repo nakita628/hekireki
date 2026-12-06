@@ -2,7 +2,7 @@
 DDL in its own dialect, and on SQLite the tables made for real in a database in memory. A column type
 the dialect cannot render, or a default or key it refuses, fails here. The MySQL tables compile
 under both dialect names a URL gives (mysql:// and mariadb://), each with Prisma's charset and
-collation.
+collation, and a non-key autoincrement() column with its AUTO_INCREMENT.
 
 Usage: python variants.py <sqlite|mysql>"""
 
@@ -37,6 +37,12 @@ for dialect in dialects:
             )
         for index in table.indexes:
             str(CreateIndex(index).compile(dialect=dialect))
+    if provider == "mysql":
+        # Counter.serial, a non-key autoincrement(): AUTO_INCREMENT, as Prisma Migrate makes it, on
+        # the unique key CREATE TABLE writes (MySQL refuses one whose key comes after the table).
+        counter = str(CreateTable(models.Base.metadata.tables["Counter"]).compile(dialect=dialect))
+        assert "\tserial INTEGER NOT NULL AUTO_INCREMENT, " in counter, f"{dialect.name}: {counter}"
+        assert "CONSTRAINT `Counter_serial_key` UNIQUE (serial)" in counter, f"{dialect.name}: {counter}"
 
 if provider == "sqlite":
     engine = create_engine("sqlite://")
