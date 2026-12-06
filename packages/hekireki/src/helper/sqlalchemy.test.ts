@@ -1392,8 +1392,8 @@ class Follow(Base):
     follower_id: Mapped[str] = mapped_column("followerId", ForeignKey("User.id", ondelete="RESTRICT", onupdate="CASCADE", name="Follow_followerId_fkey"))
     following_id: Mapped[str] = mapped_column("followingId", ForeignKey("User.id", ondelete="RESTRICT", onupdate="CASCADE", name="Follow_followingId_fkey"))
 
-    follower: Mapped["User"] = relationship(foreign_keys=[follower_id], back_populates="following")
-    following: Mapped["User"] = relationship(foreign_keys=[following_id], back_populates="followers")
+    follower: Mapped["User"] = relationship(foreign_keys="Follow.follower_id", back_populates="following")
+    following: Mapped["User"] = relationship(foreign_keys="Follow.following_id", back_populates="followers")
 `,
     )
   })
@@ -2468,8 +2468,8 @@ class Transfer(Base):
     from_id: Mapped[int] = mapped_column("fromId", ForeignKey("accounts.id", ondelete="NO ACTION", onupdate="CASCADE", name="Transfer_fromId_fkey"))
     to_id: Mapped[int] = mapped_column("toId", ForeignKey("accounts.id", ondelete="CASCADE", onupdate="CASCADE", name="Transfer_toId_fkey"))
 
-    from_: Mapped["Account"] = relationship(foreign_keys=[from_id], back_populates="sent")
-    to: Mapped["Account"] = relationship(foreign_keys=[to_id], back_populates="received")
+    from_: Mapped["Account"] = relationship(foreign_keys="Transfer.from_id", back_populates="sent")
+    to: Mapped["Account"] = relationship(foreign_keys="Transfer.to_id", back_populates="received")
 `)
   })
 
@@ -3109,7 +3109,7 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     moved_to_profile_id: Mapped[Optional[int]] = mapped_column("movedToProfileId", ForeignKey("Profile.id", ondelete="SET NULL", onupdate="CASCADE", name="users_movedToProfileId_fkey"))
 
-    moved_to_profile: Mapped[Optional["Profile"]] = relationship(foreign_keys=[moved_to_profile_id], back_populates="moved_from_user")
+    moved_to_profile: Mapped[Optional["Profile"]] = relationship(foreign_keys="User.moved_to_profile_id", back_populates="moved_from_user")
     profiles: Mapped[list["Profile"]] = relationship(foreign_keys="Profile.user_id", cascade="all, delete", passive_deletes=True, back_populates="user")
 
 class Profile(Base):
@@ -3118,7 +3118,7 @@ class Profile(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     user_id: Mapped[int] = mapped_column("userId", ForeignKey("users.id", ondelete="CASCADE", onupdate="CASCADE", name="Profile_userId_fkey"))
 
-    user: Mapped["User"] = relationship(foreign_keys=[user_id], back_populates="profiles")
+    user: Mapped["User"] = relationship(foreign_keys="Profile.user_id", back_populates="profiles")
     moved_from_user: Mapped[Optional["User"]] = relationship(foreign_keys="User.moved_to_profile_id", back_populates="moved_to_profile")
 `)
   })
@@ -4170,5 +4170,33 @@ def _prefixed_primary_key(constraint: PrefixedPrimaryKey, compiler: Any, **kw: A
     )
     expect(code).toContain('class PrefixedPrimaryKey_(Base):')
     expect(code).toContain('        PrefixedPrimaryKey("id", mysql_length={"id": 50}),\n')
+  })
+})
+
+// A column that only a ForeignKeyConstraint in __table_args__ names keeps a bare annotation, which
+// binds no name in the class body: the many-to-one side names its columns as strings.
+describe('foreign_keys of a many-to-one', () => {
+  it('names columns as strings, where a column of two foreign keys binds no name', () => {
+    const code = generateFor(
+      'postgresql',
+      `model groups {
+  id             Int      @id @default(autoincrement())
+  is_root        Boolean?
+  parent_id      Int?
+  parent_is_root Boolean?
+  single_level   groups?  @relation("single_level", fields: [parent_id, parent_is_root], references: [id, is_root], map: "fk_groups_single_level_subgroup")
+  subgroups      groups[] @relation("single_level")
+  parent         groups?  @relation("parent", fields: [parent_id], references: [id], map: "fk_rails_parent")
+  children       groups[] @relation("parent")
+
+  @@unique([id, is_root])
+}`,
+    )
+    expect(code.split('\n').filter((line) => line.includes('relationship('))).toStrictEqual([
+      '    single_level: Mapped[Optional["Groups"]] = relationship(remote_side="[Groups.id, Groups.is_root]", foreign_keys="[Groups.parent_id, Groups.parent_is_root]", overlaps="children,parent", back_populates="subgroups")',
+      '    parent: Mapped[Optional["Groups"]] = relationship(remote_side=[id], foreign_keys="Groups.parent_id", overlaps="single_level,subgroups", back_populates="children")',
+      '    subgroups: Mapped[list["Groups"]] = relationship(foreign_keys="[Groups.parent_id, Groups.parent_is_root]", overlaps="children,parent", back_populates="single_level")',
+      '    children: Mapped[list["Groups"]] = relationship(foreign_keys="Groups.parent_id", overlaps="single_level,subgroups", back_populates="parent")',
+    ])
   })
 })

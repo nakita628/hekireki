@@ -1428,16 +1428,24 @@ function generateBelongsToRelationships(
       allModels,
       assoc.name,
     )
+    // As strings: a column that only a ForeignKeyConstraint names is a bare annotation, which binds
+    // no name in the class body.
     const fkClause = needsForeignKeysParam(model.name, assoc.targetModel, allModels)
-      ? `foreign_keys=[${assoc.foreignKeys.map((fk) => attributeName(model, fk)).join(', ')}], `
+      ? `foreign_keys=${inverseForeignKeys(model.name, assoc.foreignKeys, allModels)}, `
       : ''
-    // A self-referential many-to-one needs remote_side (the PK side) so the ORM
-    // can tell which end is "one"; without it mapper configuration fails.
+    // A self-referential many-to-one needs remote_side, the columns it references, so the ORM can
+    // tell which end is "one"; without it mapper configuration fails. The key is named as it is
+    // bound in the class body; other columns (a composite unique, a non-key @unique) as strings,
+    // since such a column may be a bare annotation.
     const identity = primaryKeyFields(model)
+    const referenced = assoc.referencesList
+    const isKey =
+      referenced.length === identity.length && referenced.every((name, i) => name === identity[i])
+    const remoteSide = isKey
+      ? `[${identity.map((name) => attributeName(model, name)).join(', ')}]`
+      : inverseForeignKeys(model.name, referenced, allModels)
     const remoteClause =
-      assoc.targetModel === model.name && identity.length > 0
-        ? `remote_side=[${identity.map((name) => attributeName(model, name)).join(', ')}], `
-        : ''
+      assoc.targetModel === model.name && identity.length > 0 ? `remote_side=${remoteSide}, ` : ''
     const target = className(assoc.targetModel)
     const mappedType = assoc.optional ? `Optional["${target}"]` : `"${target}"`
     if (views.has(model.name) || views.has(assoc.targetModel)) {
@@ -1456,8 +1464,9 @@ function generateBelongsToRelationships(
   })
 }
 
-// The foreign key a has-many or has-one joins on, as the string SQLAlchemy evaluates once every
-// class is defined: one column, or the list of a composite key.
+// Columns of a model as the string SQLAlchemy evaluates once every class is defined: one column,
+// or the list of a composite key. The foreign keys of every side of a relation, and the remote side
+// of one on its own model that does not reference the key.
 function inverseForeignKeys(
   targetModelName: string,
   foreignKeys: readonly string[],

@@ -244,5 +244,5 @@ class Transfer(Base):
         {"sqlite_autoincrement": True},
     )
 
-    from_: Mapped["Account"] = relationship(foreign_keys=[from_id], back_populates="sent")
-    to: Mapped["Account"] = relationship(foreign_keys=[to_id], back_populates="received")
+    from_: Mapped["Account"] = relationship(foreign_keys="Transfer.from_id", back_populates="sent")
+    to: Mapped["Account"] = relationship(foreign_keys="Transfer.to_id", back_populates="received")
