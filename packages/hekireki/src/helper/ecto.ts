@@ -37,6 +37,7 @@ const WRITTEN_TYPESPECS: ReadonlyMap<string, string> = new Map([
   ['PrismaDate', 'Date.t()'],
   ['PrismaTime', 'Time.t()'],
   ['PrismaJson', 'map() | list() | String.t() | number() | boolean()'],
+  ['PrismaInet', 'String.t()'],
 ])
 
 /**
@@ -53,6 +54,16 @@ export function dateTimeModule(field: DMMF.Field) {
 /** Whether a model has a Json column, which is kept in the type `ectoJsonType` writes. */
 export function hasJsonField(model: DMMF.Model) {
   return model.fields.some((f) => f.kind === 'scalar' && f.type === 'Json')
+}
+
+// A String PostgreSQL holds in an inet column, which Postgrex sends only from a %Postgrex.INET{}.
+function isInetColumn(field: DMMF.Field) {
+  return field.type === 'String' && field.nativeType?.[0] === 'Inet'
+}
+
+/** Whether a model has a `@db.Inet` column, which is kept in the type `ectoInetType` writes. */
+export function hasInetField(model: DMMF.Model) {
+  return model.fields.some((f) => f.kind === 'scalar' && isInetColumn(f))
 }
 
 /** The DateTime columns of a model, which are kept in the types `ectoDateTypes` writes. */
@@ -677,7 +688,16 @@ export function ectoProblems(models: readonly DMMF.Model[]) {
     models.flatMap((model) => dateTimeFields(model).map(dateTimeModule)),
   )
   const jsonType = models.some(hasJsonField)
+  const inetType = models.some(hasInetField)
   return models.flatMap((model) => {
+    if (
+      inetType &&
+      (makePascalCase(model.name) === 'PrismaInet' || makeSnakeCase(model.name) === 'prisma_inet')
+    ) {
+      return [
+        `model ${model.name}: its module is the one the generator writes to keep an inet address in; rename the model, or @@map it to its table under another name`,
+      ]
+    }
     if (dateTypes.has(makePascalCase(model.name))) {
       return [
         `model ${model.name}: its module is the one the generator writes to keep a DateTime in; rename the model, or @@map it to its table under another name`,
@@ -1022,6 +1042,7 @@ const NO_PRIMARY_KEY: EctoPrimaryKey = {
 function scalarEctoType(f: DMMF.Field, modulePrefix: string) {
   if (f.type === 'DateTime') return `${modulePrefix}${dateTimeModule(f)}`
   if (f.type === 'Json') return `${modulePrefix}PrismaJson`
+  if (isInetColumn(f)) return `${modulePrefix}PrismaInet`
   if (isUniqueIdentifierColumn(f)) return uniqueIdentifierType(f)
   return isUuidColumn(f) ? 'Ecto.UUID' : prismaTypeToEctoType(f.type)
 }
@@ -1617,6 +1638,81 @@ function mysqlJsonLoad(json: string, flavor: 'mysql' | 'mariadb' | undefined) {
     '  def load(value) when is_json(value), do: {:ok, value}',
     '  def load(_), do: :error',
   ]
+}
+
+/**
+ * The type a `String @db.Inet` field is kept in: the address as the text Prisma Client reads and
+ * writes (`10.0.0.1`, `10.0.0.0/8`), sent to Postgrex as the `%Postgrex.INET{}` it takes for an inet
+ * column, and read back as that text, with no netmask for a single host as PostgreSQL prints it.
+ * The struct is written as a map, so the module compiles without Postgrex.
+ *
+ * @param app - The module the schemas are under.
+ * @returns The Elixir source of the type.
+ * @example
+ * ```elixir
+ * defmodule App.PrismaInet do
+ *   use Ecto.Type
+ *
+ *   @impl true
+ *   def type, do: :inet
+ * end
+ * ```
+ */
+export function ectoInetType(app: string) {
+  return [
+    `defmodule ${app}.PrismaInet do`,
+    '  use Ecto.Type',
+    '',
+    '  @impl true',
+    '  def type, do: :inet',
+    '',
+    '  @impl true',
+    '  def cast(value) when is_binary(value) do',
+    '    case parse(value) do',
+    '      {:ok, _} -> {:ok, value}',
+    '      :error -> :error',
+    '    end',
+    '  end',
+    '',
+    '  def cast(%{__struct__: Postgrex.INET} = inet), do: load(inet)',
+    '  def cast(_), do: :error',
+    '',
+    '  @impl true',
+    '  def load(%{__struct__: Postgrex.INET, address: address, netmask: netmask}) do',
+    '    text = address |> :inet.ntoa() |> to_string()',
+    '    {:ok, if(netmask in [nil, host_bits(address)], do: text, else: "#{text}/#{netmask}")}',
+    '  end',
+    '',
+    '  def load(_), do: :error',
+    '',
+    '  @impl true',
+    '  def dump(value) when is_binary(value), do: parse(value)',
+    '  def dump(_), do: :error',
+    '',
+    '  defp parse(value) do',
+    '    case String.split(value, "/", parts: 2) do',
+    '      [address] ->',
+    '        address(address, nil)',
+    '',
+    '      [address, netmask] ->',
+    '        case Integer.parse(netmask) do',
+    '          {bits, ""} -> address(address, bits)',
+    '          _ -> :error',
+    '        end',
+    '    end',
+    '  end',
+    '',
+    '  defp address(text, netmask) do',
+    '    case :inet.parse_strict_address(String.to_charlist(text)) do',
+    '      {:ok, address} -> {:ok, %{__struct__: Postgrex.INET, address: address, netmask: netmask}}',
+    '      {:error, _} -> :error',
+    '    end',
+    '  end',
+    '',
+    '  defp host_bits(address) when tuple_size(address) == 4, do: 32',
+    '  defp host_bits(_), do: 128',
+    'end',
+  ].join('\n')
 }
 
 // What every PrismaJson starts with: the module, its primitive type and a cast of any JSON value.

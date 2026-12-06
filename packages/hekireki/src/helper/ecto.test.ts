@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vite-plus/test'
 import { prismaBlocks, relationMaps } from '../prisma/schema-text.js'
 import {
   ectoDateTypes,
+  ectoInetType,
   ectoJsonType,
   ectoProblems,
   ectoSchemas,
@@ -4182,5 +4183,104 @@ model TeamEmail {
     belongs_to(:team, App.Team, foreign_key: :team_id, define_field: false)
   end
 end`)
+  })
+})
+
+// Postgrex sends an inet column only from a %Postgrex.INET{}, where Prisma Client reads and writes
+// the address as text.
+describe('a String @db.Inet field', () => {
+  const login = makeModel({
+    name: 'Login',
+    fields: [
+      makeField({ name: 'id', type: 'Int', isId: true }),
+      makeField({ name: 'ip', type: 'String', isRequired: false, nativeType: ['Inet', []] }),
+    ],
+  })
+
+  it('is kept in PrismaInet, typed as the text of the address', () => {
+    expect(ectoSchemas([login], 'App', [login])).toBe(`defmodule App.Login do
+  use Ecto.Schema
+
+  @primary_key false
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          ip: String.t() | nil
+        }
+
+  schema "Login" do
+    field(:id, :integer, primary_key: true)
+    field(:ip, App.PrismaInet)
+  end
+end`)
+  })
+
+  it('writes PrismaInet, which dumps the text as a Postgrex.INET and loads it back as text', () => {
+    expect(ectoInetType('App')).toBe(`defmodule App.PrismaInet do
+  use Ecto.Type
+
+  @impl true
+  def type, do: :inet
+
+  @impl true
+  def cast(value) when is_binary(value) do
+    case parse(value) do
+      {:ok, _} -> {:ok, value}
+      :error -> :error
+    end
+  end
+
+  def cast(%{__struct__: Postgrex.INET} = inet), do: load(inet)
+  def cast(_), do: :error
+
+  @impl true
+  def load(%{__struct__: Postgrex.INET, address: address, netmask: netmask}) do
+    text = address |> :inet.ntoa() |> to_string()
+    {:ok, if(netmask in [nil, host_bits(address)], do: text, else: "#{text}/#{netmask}")}
+  end
+
+  def load(_), do: :error
+
+  @impl true
+  def dump(value) when is_binary(value), do: parse(value)
+  def dump(_), do: :error
+
+  defp parse(value) do
+    case String.split(value, "/", parts: 2) do
+      [address] ->
+        address(address, nil)
+
+      [address, netmask] ->
+        case Integer.parse(netmask) do
+          {bits, ""} -> address(address, bits)
+          _ -> :error
+        end
+    end
+  end
+
+  defp address(text, netmask) do
+    case :inet.parse_strict_address(String.to_charlist(text)) do
+      {:ok, address} -> {:ok, %{__struct__: Postgrex.INET, address: address, netmask: netmask}}
+      {:error, _} -> :error
+    end
+  end
+
+  defp host_bits(address) when tuple_size(address) == 4, do: 32
+  defp host_bits(_), do: 128
+end`)
+  })
+
+  it('names a model whose module is PrismaInet where the schema has an inet field', () => {
+    const named = makeModel({ ...login, name: 'PrismaInet' })
+    const plain = makeModel({
+      name: 'PrismaInet',
+      fields: [makeField({ name: 'id', type: 'Int', isId: true })],
+    })
+    expect([ectoProblems([named]), ectoProblems([plain])]).toStrictEqual([
+      [
+        'model PrismaInet: its module is the one the generator writes to keep an inet address in; rename the model, or @@map it to its table under another name',
+      ],
+      [],
+    ])
   })
 })

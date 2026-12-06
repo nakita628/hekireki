@@ -587,6 +587,11 @@ On MySQL, the type cannot tell a JSON string MyXQL decoded from the JSON text Ma
 `"12345"`, `"true"` or `"null"` then loads as a number, a boolean or `nil`. `mysqlFlavor = "mysql"`
 keeps every MySQL string as it is, and `mysqlFlavor = "mariadb"` decodes every MariaDB value.
 
+A `String @db.Inet` is kept in `PrismaInet`, written alongside them as well: Postgrex sends an
+`inet` column only from a `%Postgrex.INET{}`, so a `:string` field could not insert an address. The
+field holds the address as the text Prisma Client reads and writes (`10.0.0.1`, `10.0.0.0/8`),
+and an address that is not one is refused by the changeset's cast.
+
 A `uuid()` or `uuid(7)` key without `@db.Uuid` or `@db.UniqueIdentifier` is a text column, so it
 is a `:string` key that `Repo.insert/2` fills with `Ecto.UUID.generate()` (`generate(version: 7)`
 for `uuid(7)`, Ecto 3.14 or later). A `ulid()` key is a text column too, a `:string` key filled
