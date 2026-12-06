@@ -681,7 +681,12 @@ export function generateAssociationTable(
     // The index Prisma adds for reading the relation from its B side.
     `    Index("${name('B', 'index')}", "B"),`,
     ...(provider === 'mysql'
-      ? ['    mysql_charset="utf8mb4",', '    mysql_collate="utf8mb4_unicode_ci",']
+      ? [
+          '    mysql_charset="utf8mb4",',
+          '    mysql_collate="utf8mb4_unicode_ci",',
+          '    mariadb_charset="utf8mb4",',
+          '    mariadb_collate="utf8mb4_unicode_ci",',
+        ]
       : []),
     ')',
   ].join('\n')
@@ -1192,9 +1197,11 @@ function generateColumn(
   return `    ${attrName}: Mapped[${typeHint}] = mapped_column(${colArgs.join(', ')})`
 }
 
+// A mariadb:// URL names the dialect mariadb, whose DDL compiler reads only the mariadb_ table
+// options: the charset and collation go under both names.
 function tableOptions(model: DMMF.Model, provider: string) {
   if (provider === 'mysql') {
-    return '{"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci"}'
+    return '{"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"}'
   }
   return provider === 'sqlite' && model.fields.some((f) => f.isId && f.type === 'Int')
     ? '{"sqlite_autoincrement": True}'
