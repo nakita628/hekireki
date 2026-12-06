@@ -976,7 +976,8 @@ const ENUM_ARRAY_FIELD = `class EnumArrayField(ArrayField):  # type: ignore[type
 // As Prisma Client does, a value is bound as compact JSON text, which json keeps as it is (JSONField
 // binds psycopg's Jsonb, which PostgreSQL normalises before the cast to json, losing key order),
 // and the column is compared as jsonb, since json has none of the operators JSONField's lookups
-// and transforms use.
+// and transforms use: so is the right-hand side of a lookup when it is another @db.Json column
+// (filter(metadata=F("other"))), as PostgreSQL has no jsonb = json.
 const PLAIN_JSON_FIELD = `class PlainJSONField(models.JSONField):
     def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
         return "json" if connection.vendor == "postgresql" else super().db_type(connection)
@@ -995,11 +996,40 @@ const PLAIN_JSON_FIELD = `class PlainJSONField(models.JSONField):
 
     def get_lookup(self, lookup_name: str) -> Any:
         lookup = super().get_lookup(lookup_name)
-        return None if lookup is None else lambda lhs, rhs: lookup(db_functions.Cast(lhs, models.JSONField()), rhs)
+        if lookup is None:
+            return None
+        return lambda lhs, rhs: lookup(db_functions.Cast(lhs, models.JSONField()), PlainJSONField.as_jsonb(rhs))
 
     def get_transform(self, lookup_name: str) -> Any:
         transform = super().get_transform(lookup_name)
-        return None if transform is None else lambda lhs: transform(db_functions.Cast(lhs, models.JSONField()))`
+        return None if transform is None else lambda lhs: transform(db_functions.Cast(lhs, models.JSONField()))
+
+    @staticmethod
+    def as_jsonb(value: Any) -> Any:
+        if isinstance(getattr(value, "_output_field_or_none", None), PlainJSONField):
+            return db_functions.Cast(value, models.JSONField())
+        return value`
+
+// A Json[] @db.Json list is json[]. ArrayField's lookups bind each element of a list on the
+// right-hand side with get_prep_value, which hands psycopg a dict it cannot adapt, and json has no
+// equality for the array's: so each element is bound as PlainJSONField binds a value, as JSON text,
+// and both sides are compared as jsonb[].
+const PLAIN_JSON_ARRAY_FIELD = `class PlainJSONArrayField(ArrayField):  # type: ignore[type-arg]
+    def get_lookup(self, lookup_name: str) -> Any:
+        lookup = super().get_lookup(lookup_name)
+        if lookup is None:
+            return None
+        return lambda lhs, rhs: lookup(self.as_jsonb(lhs), self.as_jsonb(rhs))
+
+    def as_jsonb(self, value: Any) -> Any:
+        if isinstance(value, (list, tuple)):
+            return [
+                v if hasattr(v, "resolve_expression") else models.Value(v, output_field=self.base_field)
+                for v in value
+            ]
+        if isinstance(getattr(value, "_output_field_or_none", None), PlainJSONArrayField):
+            return db_functions.Cast(value, ArrayField(models.JSONField()))
+        return value`
 
 /** A `@db.Json` column on PostgreSQL: the field PlainJSONField declares. */
 function isPlainJson(field: DMMF.Field, provider: string) {
@@ -1112,6 +1142,7 @@ export function collectFieldClasses(models: readonly DMMF.Model[], provider: str
       .map(([base, auto]) => autoIncrementField(base, auto, provider)),
     scalarFields.some((f) => isEnumArray(f, provider)) ? ENUM_ARRAY_FIELD : null,
     scalarFields.some((f) => isPlainJson(f, provider)) ? PLAIN_JSON_FIELD : null,
+    scalarFields.some((f) => isPlainJson(f, provider) && f.isList) ? PLAIN_JSON_ARRAY_FIELD : null,
     scalarFields.some((f) => f.isUpdatedAt === true) ? AUTO_NOW_QUERY_SET : null,
   ].filter((c) => c !== null)
 }
@@ -1298,6 +1329,23 @@ function columnDjangoField(field: DMMF.Field, provider: string) {
     : resolveDjangoField(field)
 }
 
+// The declaration of a scalar list: the array field its element type takes, around `inner`.
+function arrayFieldOf(
+  field: DMMF.Field,
+  provider: string,
+  enumTypes: ReadonlyMap<string, string>,
+  inner: string,
+  outerArgs: readonly string[],
+) {
+  if (isEnumArray(field, provider)) {
+    const sqlType = enumTypes.get(field.type) ?? quotedIdentifier(field.type)
+    const dbEnum = `db_enum=${toPythonString(sqlType)}`
+    return `EnumArrayField(${[inner, dbEnum, ...outerArgs].join(', ')})`
+  }
+  const arrayClass = isPlainJson(field, provider) ? 'PlainJSONArrayField' : 'ArrayField'
+  return `${arrayClass}(${[inner, ...outerArgs].join(', ')})`
+}
+
 function generateScalarField(
   model: DMMF.Model,
   field: DMMF.Field,
@@ -1346,12 +1394,7 @@ function generateScalarField(
   const fieldClass = columnFieldClass(field, isPk, provider, ctorResolved.ctor)
   if (field.isList) {
     const inner = `${fieldClass}(${ctorResolved.typeArgs.join(', ')})`
-    if (isEnumArray(field, provider)) {
-      const sqlType = enumTypes.get(field.type) ?? quotedIdentifier(field.type)
-      const dbEnum = `db_enum=${toPythonString(sqlType)}`
-      return `    ${attrName} = EnumArrayField(${[inner, dbEnum, ...outerArgs].join(', ')})`
-    }
-    return `    ${attrName} = ArrayField(${[inner, ...outerArgs].join(', ')})`
+    return `    ${attrName} = ${arrayFieldOf(field, provider, enumTypes, inner, outerArgs)}`
   }
   return `    ${attrName} = ${fieldClass}(${[...ctorResolved.typeArgs, ...outerArgs].join(', ')})`
 }

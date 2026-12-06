@@ -140,10 +140,11 @@ key, `save()` on a new instance given an existing key inserts, as with `uuid()`:
 
 On PostgreSQL, `hekireki-django` writes a `Json @db.Json` field as Prisma Client does: the value
 goes in as compact JSON text, which a `json` column keeps as given, key order included. Lookups and
-key lookups on the column compare it as `jsonb`. The value on the other side of a comparison is not
-cast, so these still fail: comparing two `@db.Json` columns with `F()`, filtering a whole
-`Json[] @db.Json` list, and `distinct()`, `order_by()` or grouping on the whole column, since
-`json` has no equality or ordering.
+key lookups on the column compare it as `jsonb`, and so is another `@db.Json` column on the other
+side (`filter(metadata=F("other"))`). A `Json[] @db.Json` list is declared with
+`PlainJSONArrayField`, which binds each element as JSON text and compares the list as `jsonb[]`,
+so `tags=[...]`, `tags__contains` and `tags__overlap` work. `distinct()`, `order_by()` or grouping
+on the whole column still fail, since `json` has no equality or ordering.
 
 On PostgreSQL and CockroachDB, `hekireki-django` declares a column Django has no field for with a
 field that makes Prisma's: `NativeCharField`, `NativeTextField`, `NativeIntegerField`,
