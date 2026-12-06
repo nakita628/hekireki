@@ -1,7 +1,8 @@
 // MySQL keys that SQLAlchemy has no argument for: a primary key on a prefix of a TEXT column
 // (`@id(length: N)`), alone and in a compound key, and a length that covers the column, which is
-// no prefix. Only Hekireki-SQLAlchemy reads it; the sqlalchemy language check type-checks the
-// models and compiles their DDL for MySQL and MariaDB.
+// no prefix; and a model on itself whose relations share a column. Only Hekireki-SQLAlchemy reads
+// it; the sqlalchemy language check type-checks the models, compiles their DDL for MySQL and
+// MariaDB, and loads the relations of `groups` on SQLite.
 
 datasource db {
   provider = "mysql"

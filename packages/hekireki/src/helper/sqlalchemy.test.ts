@@ -4193,7 +4193,7 @@ describe('foreign_keys of a many-to-one', () => {
 }`,
     )
     expect(code.split('\n').filter((line) => line.includes('relationship('))).toStrictEqual([
-      '    single_level: Mapped[Optional["Groups"]] = relationship(remote_side=[id], foreign_keys="[Groups.parent_id, Groups.parent_is_root]", overlaps="children,parent", back_populates="subgroups")',
+      '    single_level: Mapped[Optional["Groups"]] = relationship(remote_side="[Groups.id, Groups.is_root]", foreign_keys="[Groups.parent_id, Groups.parent_is_root]", overlaps="children,parent", back_populates="subgroups")',
       '    parent: Mapped[Optional["Groups"]] = relationship(remote_side=[id], foreign_keys="Groups.parent_id", overlaps="single_level,subgroups", back_populates="children")',
       '    subgroups: Mapped[list["Groups"]] = relationship(foreign_keys="[Groups.parent_id, Groups.parent_is_root]", overlaps="children,parent", back_populates="single_level")',
       '    children: Mapped[list["Groups"]] = relationship(foreign_keys="Groups.parent_id", overlaps="single_level,subgroups", back_populates="parent")',
