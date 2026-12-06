@@ -1012,21 +1012,24 @@ const PLAIN_JSON_FIELD = `class PlainJSONField(models.JSONField):
 
 // A Json[] @db.Json list is json[]. ArrayField's lookups bind each element of a list on the
 // right-hand side with get_prep_value, which hands psycopg a dict it cannot adapt, and json has no
-// equality for the array's: so each element is bound as PlainJSONField binds a value, as JSON text,
-// and both sides are compared as jsonb[].
+// equality for the array's: so a list is bound as the field binds a value, each element as JSON
+// text, and both sides are compared as jsonb[]. The right-hand side of `in` is a list of such
+// lists, each bound the same way.
 const PLAIN_JSON_ARRAY_FIELD = `class PlainJSONArrayField(ArrayField):  # type: ignore[type-arg]
     def get_lookup(self, lookup_name: str) -> Any:
         lookup = super().get_lookup(lookup_name)
         if lookup is None:
             return None
+        if lookup_name == "in":
+            return lambda lhs, rhs: lookup(
+                self.as_jsonb(lhs),
+                [self.as_jsonb(v) for v in rhs] if isinstance(rhs, (list, tuple)) else self.as_jsonb(rhs),
+            )
         return lambda lhs, rhs: lookup(self.as_jsonb(lhs), self.as_jsonb(rhs))
 
     def as_jsonb(self, value: Any) -> Any:
         if isinstance(value, (list, tuple)):
-            return [
-                v if hasattr(v, "resolve_expression") else models.Value(v, output_field=self.base_field)
-                for v in value
-            ]
+            return db_functions.Cast(models.Value(list(value), output_field=self), ArrayField(models.JSONField()))
         if isinstance(getattr(value, "_output_field_or_none", None), PlainJSONArrayField):
             return db_functions.Cast(value, ArrayField(models.JSONField()))
         return value`

@@ -140,10 +140,12 @@ key, `save()` on a new instance given an existing key inserts, as with `uuid()`:
 
 On PostgreSQL, `hekireki-django` writes a `Json @db.Json` field as Prisma Client does: the value
 goes in as compact JSON text, which a `json` column keeps as given, key order included. Lookups and
-key lookups on the column compare it as `jsonb`, and so is another `@db.Json` column on the other
-side (`filter(metadata=F("other"))`). A `Json[] @db.Json` list is declared with
-`PlainJSONArrayField`, which binds each element as JSON text and compares the list as `jsonb[]`,
-so `tags=[...]`, `tags__contains` and `tags__overlap` work. `distinct()`, `order_by()` or grouping
+key lookups on the column compare it as `jsonb`, and cast another `@db.Json` column given with
+`F()` on the right-hand side to `jsonb` too (`filter(metadata=F("other"))`). The right-hand side
+is not cast when the left-hand side is not a `@db.Json` column (a `jsonb` column or a key lookup),
+or when it is an `OuterRef()`. A `Json[] @db.Json` list is declared with `PlainJSONArrayField`,
+which binds each element as JSON text and compares the list as `jsonb[]`, so `tags=[...]`,
+`tags__contains`, `tags__overlap` and `tags__in` work. `distinct()`, `order_by()` or grouping
 on the whole column still fail, since `json` has no equality or ordering.
 
 On PostgreSQL and CockroachDB, `hekireki-django` declares a column Django has no field for with a
