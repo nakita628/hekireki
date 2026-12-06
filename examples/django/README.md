@@ -37,7 +37,10 @@ which `models.py` carries: it writes the UTC instant in Prisma's form and reads 
 `@db.Timestamptz` has a zone of its own and stays Django's field.
 
 - `now()` is filled in by the model in UTC, as Prisma Client fills it, not by the database's
-  clock; on a `@db.Date` or `@db.Time` it is today's UTC date or the UTC time.
+  clock; on a `@db.Date` or `@db.Time` it is today's UTC date or the UTC time. The column also
+  carries the `DEFAULT CURRENT_TIMESTAMP` Prisma Migrate writes (`db_default`), which fills only
+  what the model does not: an insert from outside Django, or the rows a migration adding the column
+  finds.
 - A literal default is the instant Prisma writes; on a `@db.Date` or `@db.Time` it is its UTC date
   or time, whatever `TIME_ZONE` is.
 - `@updatedAt` is `auto_now`, and a model with one is managed by `AutoNowQuerySet`, so a
@@ -46,8 +49,8 @@ which `models.py` carries: it writes the UTC instant in Prisma's form and reads 
   Django's own `auto_now` takes the local one.
 - `settings.py` keeps `USE_TZ = True`, Django's default, with `TIME_ZONE` other than UTC. Under
   `USE_TZ = False` the models still store UTC and hand back naive values in `TIME_ZONE`, but Django
-  sets a PostgreSQL session to `TIME_ZONE`, and a `dbgenerated()` default such as
-  `CURRENT_TIMESTAMP` is then evaluated in that zone.
+  sets a PostgreSQL session to `TIME_ZONE`, and a database default, `now()`'s `CURRENT_TIMESTAMP`
+  or a `dbgenerated()` one, is then evaluated in that zone.
 
 ## What the checks ask
 
