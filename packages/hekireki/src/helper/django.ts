@@ -327,10 +327,17 @@ function nativeColumnType(field: DMMF.Field, provider: string) {
  * class is given as `db_column_type`. PostgreSQL and CockroachDB only, for now.
  */
 function columnTypeOf(field: DMMF.Field, provider: string) {
+  // An identity's class makes its column itself.
+  return isIdentity(field, provider) ? null : declaredColumnTypeOf(field, provider)
+}
+
+// The column type of a field as columnTypeOf gives it, an identity's included: the Native class an
+// identity was declared with before it had one of its own, which the migrations that made it name.
+function declaredColumnTypeOf(field: DMMF.Field, provider: string) {
   if (!hasEnumTypes(provider) || field.kind !== 'scalar') return null
   // An autoincrement key is one of Django's auto fields, which make the column themselves, and a key
-  // can be a @unique standing in for a missing @id. An identity's class makes its column too.
-  if (isAutoincrement(field) || isIdentity(field, provider)) return null
+  // can be a @unique standing in for a missing @id.
+  if (isAutoincrement(field)) return null
   // CockroachDB's integer is an INT8, where Prisma's Int, with or without @db.Int4, is an INT4.
   const integer = field.type === 'Int' && (field.nativeType?.[0] ?? 'Int4') === 'Int4'
   if (provider === 'cockroachdb' && integer) return 'int4'
@@ -869,7 +876,8 @@ function isIdentity(field: DMMF.Field, provider: string) {
     provider === 'cockroachdb' &&
     isSequenceDefault(field) &&
     field.isRequired &&
-    (field.type === 'Int' || field.type === 'BigInt')
+    (field.type === 'Int' || field.type === 'BigInt') &&
+    ['Int2', 'Int4', 'Int8'].includes(field.nativeType?.[0] ?? 'Int4')
   )
 }
 
@@ -1191,8 +1199,9 @@ function ownColumnFields(models: readonly DMMF.Model[]) {
   })
 }
 
-// The Native classes a module declares: those its fields are declared with, and the bases of its
-// @updatedAt classes.
+// The Native classes a module declares: those its fields are declared with, the bases of its
+// @updatedAt classes, and the one each identity was declared with before, which earlier migrations
+// still load.
 function nativeClassesOf(scalarFields: readonly DMMF.Field[], provider: string) {
   const stamped = new Set(scalarFields.map((f) => stampedFieldClass(f, provider)))
   return new Set(
@@ -1200,6 +1209,9 @@ function nativeClassesOf(scalarFields: readonly DMMF.Field[], provider: string) 
       ...scalarFields.map((f) =>
         scalarFieldClass(f, provider, columnDjangoField(f, provider).ctor),
       ),
+      ...scalarFields
+        .filter((f) => isIdentity(f, provider) && declaredColumnTypeOf(f, provider) !== null)
+        .map((f) => `Native${columnDjangoField(f, provider).ctor}`),
       ...STAMPED_FIELDS.filter((f) => stamped.has(f.name)).map((f) => stampedBase(f, provider)),
     ].filter((name) => name.startsWith('Native')),
   )
@@ -1224,11 +1236,6 @@ export function collectFieldClasses(models: readonly DMMF.Model[], provider: str
   const columnFields = ownColumnFields(models)
   const declared = nativeClassesOf(columnFields, provider)
   const autoIncrementUsed = new Set(autoIncrementBases(models, provider))
-  const identityUsed = new Set(
-    columnFields
-      .filter((f) => isIdentity(f, provider))
-      .map((f) => columnDjangoField(f, provider).ctor),
-  )
   return [
     ...NATIVE_FIELD_BASES.filter((base) => declared.has(`Native${base}`)).map((base) =>
       nativeFieldClass(base, provider),
@@ -1238,7 +1245,7 @@ export function collectFieldClasses(models: readonly DMMF.Model[], provider: str
     columnFields.some((f) => isMoney(f, provider)) ? MONEY_FIELD : null,
     ...Object.entries(AUTO_INCREMENT_BASES)
       .filter(([base]) => autoIncrementUsed.has(base))
-      .map(([base, auto]) => autoIncrementField(base, auto, provider, identityUsed.has(base))),
+      .map(([base, auto]) => autoIncrementField(base, auto, provider, provider === 'cockroachdb')),
     scalarFields.some((f) => isEnumArray(f, provider)) ? ENUM_ARRAY_FIELD : null,
     scalarFields.some((f) => isPlainJson(f, provider)) ? PLAIN_JSON_FIELD : null,
     scalarFields.some((f) => isPlainJson(f, provider) && f.isList) ? PLAIN_JSON_ARRAY_FIELD : null,

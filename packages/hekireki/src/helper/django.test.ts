@@ -1220,6 +1220,44 @@ class Entry(models.Model):
 `)
   })
 
+  it('keeps loading the migrations an earlier CockroachDB schema made of a sequence() or autoincrement() column', () => {
+    const code = (body: string) => {
+      const source = `datasource db {\n  provider = "cockroachdb"\n}\n${body}`
+      const { models } = datamodelOf(getDMMF({ datamodel: [['schema.prisma', source]] }))
+      return djangoCode(models, [], [], 'cockroachdb', source)
+    }
+    // Before its identity, a sequence() key was a NativeIntegerField, which the migration that made
+    // it names, so the class stays declared beside the key's own.
+    const ledger = code(`model Ledger {
+  id   Int    @id @default(sequence())
+  name String
+}`)
+    expect(ledger).toContain('class NativeIntegerField(models.IntegerField):')
+    expect(ledger).toContain(`class Ledger(models.Model):
+    id = AutoIncrementField(identity=True, primary_key=True)
+    name = models.TextField()
+`)
+    // A migration made while a sequence() column was there passes identity=True, so every
+    // auto-increment class takes it, whether or not a column of the schema uses it now.
+    const ticket = code(`model Ticket {
+  id     Int    @id
+  number BigInt @unique @default(autoincrement())
+}`)
+    expect(ticket).toContain(
+      '    def __init__(self, *args: Any, identity: bool = False, **kwargs: Any) -> None:',
+    )
+    expect(ticket).toContain('    number = BigAutoIncrementField(unique=True)\n')
+    // An oid is no integer identity: it keeps its column type and its range.
+    expect(
+      code(`model Handle {
+  id  Int @id
+  oid Int @db.Oid @default(sequence())
+}`),
+    ).toContain(
+      '    oid = NativeBigIntegerField(db_column_type="oid", validators=[MinValueValidator(0), MaxValueValidator(4294967295)])\n',
+    )
+  })
+
   it("makes MySQL's unsigned integers Django's positive fields", () => {
     const models = [
       makeModel('Counter', [
