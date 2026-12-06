@@ -4624,6 +4624,111 @@ model P {
   })
 })
 
+// EF Core compares the values of a key or a unique index, and refuses a CLR type that cannot be
+// compared: NpgsqlInet, and a List<T>.
+describe('a unique index over a column whose CLR type cannot be compared', () => {
+  const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model Recipient {
+  id        BigInt  @id @default(autoincrement())
+  ipAddress String  @db.Inet
+  lastIp    String? @db.Inet
+  actorId   Int
+
+  @@unique([ipAddress, actorId])
+}
+
+model Conversation {
+  id                    Int      @id @default(autoincrement())
+  accountId             Int
+  participantAccountIds BigInt[]
+  tags                  String[]
+
+  @@unique([accountId, participantAccountIds])
+}
+`
+
+  it('holds an inet of the index as text converted to NpgsqlInet, and leaves another inet alone', () => {
+    const { datamodel, plan } = fixture(schema)
+    expect(entityFile(plan, model(datamodel, 'Recipient')).code).toContain(
+      '    public string IpAddress { get; set; } = null!;\n\n    public NpgsqlInet? LastIp { get; set; }\n',
+    )
+    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.IpAddress)
+                .HasConversion(v => new NpgsqlInet(v), v => v.ToString(), new ValueComparer<string>((a, b) => a == null ? b == null : b != null && new NpgsqlInet(a).Equals(new NpgsqlInet(b)), v => v == null ? 0 : new NpgsqlInet(v).GetHashCode()))
+                .HasColumnName("ipAddress");`)
+  })
+
+  it('holds the foreign key of an inet key as the same text', () => {
+    const { datamodel, plan } = fixture(`
+datasource db {
+  provider = "postgresql"
+}
+
+model Device {
+  ip    String @id @db.Inet
+  pings Ping[]
+}
+
+model Ping {
+  id       Int    @id
+  deviceIp String @db.Inet
+  device   Device @relation(fields: [deviceIp], references: [ip])
+}
+`)
+    expect(entityFile(plan, model(datamodel, 'Ping')).code).toContain(
+      '    public string DeviceIp { get; set; } = null!;\n',
+    )
+  })
+
+  it('writes the default of a list held in an array as an array', () => {
+    const { datamodel, plan } = fixture(`
+datasource db {
+  provider = "postgresql"
+}
+
+model Board {
+  id    Int      @id
+  none  BigInt[] @default([])
+  some  BigInt[] @default([1, 2])
+
+  @@unique([none])
+  @@unique([some])
+}
+`)
+    expect(entityFile(plan, model(datamodel, 'Board')).code).toContain(
+      '    public long[]? None { get; set; } = new long[0];\n\n    public long[]? Some { get; set; } = new long[] { 1L, 2L };\n',
+    )
+  })
+
+  it('leaves a list of bits in a unique index a List, as a BitArray cannot be compared', () => {
+    const { datamodel, plan } = fixture(`
+datasource db {
+  provider = "postgresql"
+}
+
+model Mask {
+  id   Int     @id
+  bits String[] @db.Bit(8)
+
+  @@unique([bits])
+}
+`)
+    expect(entityFile(plan, model(datamodel, 'Mask')).code).toContain(
+      '    public List<BitArray>? Bits { get; set; }\n',
+    )
+  })
+
+  it('holds a list of the index in an array, and leaves another list a List', () => {
+    const { datamodel, plan } = fixture(schema)
+    expect(entityFile(plan, model(datamodel, 'Conversation')).code).toContain(
+      '    public long[]? ParticipantAccountIds { get; set; }\n\n    public List<string>? Tags { get; set; }\n',
+    )
+  })
+})
+
 // EF Core's ValueGenerationConvention leaves out a key that is also a foreign key.
 describe('an autoincrement key that is also a foreign key', () => {
   it('is generated on add, which EF Core does not do by convention for it', () => {
