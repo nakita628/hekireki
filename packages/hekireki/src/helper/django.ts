@@ -152,6 +152,7 @@ const NATIVE_DJANGO_FIELDS: { readonly [nativeType: string]: string } = {
   Bit: 'TextField',
   VarBit: 'TextField',
   SmallInt: 'SmallIntegerField',
+  Int2: 'SmallIntegerField',
   TinyInt: 'SmallIntegerField',
   MediumInt: 'IntegerField',
   Integer: 'IntegerField',
@@ -181,6 +182,18 @@ const NATIVE_DJANGO_FIELDS: { readonly [nativeType: string]: string } = {
   Boolean: 'BooleanField',
 }
 
+// The CharField of a character native type. An unbounded @db.VarChar (PostgreSQL) is one without
+// max_length, a varchar; a @db.Char without a length is Prisma's char(1), and CockroachDB's "char"
+// holds one character. CockroachDB's STRING(n) is a varchar(n), its alias there; a bare @db.String
+// is a text.
+function charFieldOf(nativeName: string, length: string | undefined) {
+  const sized = nativeName === 'String' && length !== undefined
+  if (!['VarChar', 'Char', 'CatalogSingleChar'].includes(nativeName) && !sized) return null
+  const max =
+    nativeName === 'CatalogSingleChar' ? '1' : (length ?? (nativeName === 'Char' ? '1' : undefined))
+  return { ctor: 'CharField', typeArgs: max === undefined ? [] : [`max_length=${max}`] }
+}
+
 function resolveDjangoField(field: DMMF.Field) {
   const base = prismaTypeToDjangoField(field.type)
   // Django's DecimalField requires both arguments; (65, 30) is the precision
@@ -194,12 +207,8 @@ function resolveDjangoField(field: DMMF.Field) {
   const [nativeName, nativeArgs] = field.nativeType
   const args = nativeArgs ?? []
 
-  // An unbounded @db.VarChar (PostgreSQL) is a CharField without max_length, a varchar; a @db.Char
-  // without a length is Prisma's char(1).
-  if (nativeName === 'VarChar' || nativeName === 'Char') {
-    const length = args[0] ?? (nativeName === 'Char' ? '1' : undefined)
-    return { ctor: 'CharField', typeArgs: length === undefined ? [] : [`max_length=${length}`] }
-  }
+  const char = charFieldOf(nativeName, args[0])
+  if (char !== null) return char
   if (nativeName === 'Decimal' || nativeName === 'Money') {
     return args.length >= 2
       ? { ctor: 'DecimalField', typeArgs: [`max_digits=${args[0]}`, `decimal_places=${args[1]}`] }
@@ -301,6 +310,8 @@ function nativeColumnType(field: DMMF.Field, provider: string) {
       return provider === 'cockroachdb' ? 'float4' : null
     case 'Oid':
       return 'oid'
+    case 'CatalogSingleChar':
+      return '"char"'
     // An unconstrained numeric, which `prisma db pull` writes for a bare @db.Decimal: Django's
     // DecimalField has to name a precision.
     case 'Decimal':
@@ -319,6 +330,9 @@ function columnTypeOf(field: DMMF.Field, provider: string) {
   // An autoincrement key is one of Django's auto fields, which make the column themselves, and a key
   // can be a @unique standing in for a missing @id.
   if (isAutoincrement(field)) return null
+  // CockroachDB's integer is an INT8, where Prisma's Int, with or without @db.Int4, is an INT4.
+  const integer = field.type === 'Int' && (field.nativeType?.[0] ?? 'Int4') === 'Int4'
+  if (provider === 'cockroachdb' && integer) return 'int4'
   return field.type === 'DateTime' ? dateTimeColumnType(field) : nativeColumnType(field, provider)
 }
 
@@ -698,6 +712,7 @@ function columnTypeMethods(provider: string) {
 const NATIVE_FIELD_BASES = [
   'CharField',
   'TextField',
+  'IntegerField',
   'FloatField',
   'BigIntegerField',
   'DecimalField',

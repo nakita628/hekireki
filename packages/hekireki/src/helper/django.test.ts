@@ -1026,6 +1026,76 @@ class Metric(models.Model):
 `)
   })
 
+  it("makes CockroachDB's integer and string columns as Prisma does, foreign keys included", () => {
+    const source = `datasource db {
+  provider = "cockroachdb"
+}
+model Shelf {
+  id     Int    @id @default(sequence())
+  slot   Int    @unique @db.Int2 @default(sequence())
+  plain  Int
+  sized  Int    @db.Int4
+  small  Int    @db.Int2
+  counts Int[]
+  label  String @db.String(10)
+  note   String @db.String
+  kind   String @db.CatalogSingleChar
+  ratio  Float  @db.Float8
+  books  Book[]
+}
+model Book {
+  id      BigInt @id @default(autoincrement())
+  shelfId Int
+  shelf   Shelf  @relation(fields: [shelfId], references: [id])
+}`
+    const { models } = datamodelOf(getDMMF({ datamodel: [['schema.prisma', source]] }))
+    const cockroach = djangoCode(models, [], [], 'cockroachdb', source)
+    expect(cockroach)
+      .toContain(`class NativeIntegerField(models.IntegerField):  # type: ignore[type-arg]
+    def __init__(self, *args: Any, db_column_type: str | None = None, **kwargs: Any) -> None:
+        self.db_column_type = db_column_type
+        super().__init__(*args, **kwargs)
+
+    def deconstruct(self) -> Any:
+        name, path, args, kwargs = super().deconstruct()
+        if self.db_column_type is not None:
+            kwargs["db_column_type"] = self.db_column_type
+        return name, path, args, kwargs
+
+    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        if self.db_column_type is not None and connection.vendor == "cockroachdb":
+            return self.db_column_type
+        return super().db_type(connection)
+`)
+    // The foreign key takes its column type from the key it points at (Django's rel_db_type), so
+    // shelfId is an int4 too.
+    expect(cockroach).toContain(`class Shelf(models.Model):
+    id = NativeIntegerField(db_column_type="int4", primary_key=True)
+    slot = models.SmallIntegerField(unique=True)
+    plain = NativeIntegerField(db_column_type="int4")
+    sized = NativeIntegerField(db_column_type="int4")
+    small = models.SmallIntegerField()
+    counts = ArrayField(NativeIntegerField(db_column_type="int4"))
+    label = models.CharField(max_length=10)
+    note = models.TextField()
+    kind = NativeCharField(max_length=1, db_column_type="\\"char\\"")
+    ratio = models.FloatField()
+
+    class Meta:
+        db_table = "Shelf"
+
+
+class Book(models.Model):
+    id = models.BigAutoField(primary_key=True)
+    shelf = models.ForeignKey("Shelf", on_delete=models.RESTRICT, related_name="books", db_column="shelfId", db_index=False)
+`)
+    // PostgreSQL's integer is Prisma's Int already.
+    const plain = makeModel('Shelf', [makeField({ name: 'id', type: 'Int', isId: true })])
+    expect(djangoCode([plain], [], [], 'postgresql')).toContain(`class Shelf(models.Model):
+    id = models.IntegerField(primary_key=True)
+`)
+  })
+
   it("makes MySQL's unsigned integers Django's positive fields", () => {
     const models = [
       makeModel('Counter', [
