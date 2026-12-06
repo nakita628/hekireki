@@ -87,8 +87,12 @@ def _runtime_smoke() -> None:
         values = tuple(psycopg_sql.quote(value) for value in params or ())
         return query % values
 
-    setattr(connection.ops, "compose_sql", compose_offline)
-    with connection.schema_editor(collect_sql=True, atomic=False) as editor:
+    from unittest import mock
+
+    with (
+        mock.patch.object(connection.ops, "compose_sql", compose_offline),
+        connection.schema_editor(collect_sql=True, atomic=False) as editor,
+    ):
         for model in apps.get_app_config("app").get_models():
             editor.create_model(model)
     assert len(editor.collected_sql) > 0

@@ -4539,3 +4539,40 @@ model Account {
 `)
   })
 })
+
+// An enum list is read back through a text cast the RETURNING of a db_default skips.
+describe('an empty list default', () => {
+  it('writes the DEFAULT of a scalar list but not of an enum list', () => {
+    const { models, enums } = datamodelOf(
+      getDMMF({
+        datamodel: [
+          [
+            'schema.prisma',
+            `datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  ADMIN
+  USER
+}
+
+model Account {
+  id    Int      @id
+  tags  String[] @default([])
+  roles Role[]   @default([])
+}`,
+          ],
+        ],
+      }),
+    )
+    expect(
+      djangoCode(models, enums)
+        .split('\n')
+        .filter((line) => / = (Enum)?ArrayField\(/u.test(line)),
+    ).toStrictEqual([
+      '    tags = ArrayField(models.TextField(), default=list, db_default=[])',
+      '    roles = EnumArrayField(models.TextField(choices=Role.choices), db_enum="\\"Role\\"", default=list)',
+    ])
+  })
+})

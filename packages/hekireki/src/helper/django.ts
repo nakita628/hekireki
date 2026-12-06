@@ -1194,9 +1194,10 @@ function formatDefaultArgs(model: DMMF.Model, field: DMMF.Field, names: Names) {
   if (isFunctionDefault(def)) return []
 
   if (Array.isArray(def)) {
-    return def.length === 0
-      ? ['default=list', 'db_default=[]']
-      : [`default=${helperNameOf(names, model, field)}`]
+    if (def.length > 0) return [`default=${helperNameOf(names, model, field)}`]
+    // An enum list is read back through select_format's text cast, which the RETURNING of a
+    // db_default skips: psycopg would hand the instance the array's text.
+    return field.kind === 'enum' ? ['default=list'] : ['default=list', 'db_default=[]']
   }
   // An enum default arrives as the Prisma-level value name; the TextChoices
   // member carries the @map-ped database value.
