@@ -1031,7 +1031,7 @@ model Counter {
 
   it('marks the column autoIncrement on MySQL, which GORM makes INT AUTO_INCREMENT', () => {
     expect(gormFor(schema, 'mysql')).toContain(
-      '\tMetricID int    `gorm:"column:metric_id;autoIncrement;<-:create;uniqueIndex:Counter_metric_id_key;size:32;not null" json:"metric_id"`',
+      '\tMetricID int `gorm:"column:metric_id;autoIncrement;<-:create;uniqueIndex:Counter_metric_id_key;size:32;not null" json:"metric_id"`',
     )
   })
   // MySQL's driver adds AUTO_INCREMENT only to its own integer types: a native one carries it.
@@ -1078,6 +1078,179 @@ model Tick {
     expect(code).toContain(
       '`gorm:"column:seq;autoIncrement;uniqueIndex:Tick_seq_key;not null" json:"seq"`',
     )
+  })
+})
+
+// GORM's MySQL create has no RETURNING: it writes LastInsertId() into the key it picks when that
+// key has a database default, and reads nothing back into any other column.
+describe('MySQL LastInsertId beside an autoincrement() column that is not the key', () => {
+  it('reports a key with a database default beside it, and refuses to generate it', () => {
+    const source = `datasource db {
+  provider = "mysql"
+}
+model Short {
+  id  BigInt @id @default(dbgenerated("(uuid_short())"))
+  seq Int    @unique @default(autoincrement())
+}
+model Bare {
+  id  BigInt @id @default(dbgenerated())
+  seq Int    @unique @default(autoincrement())
+}
+model Literal {
+  id  Int @id @default(7)
+  seq Int @unique @default(autoincrement())
+}
+model Text {
+  id  String @id @default(dbgenerated("(uuid())")) @db.VarChar(36)
+  seq Int    @unique @default(autoincrement())
+}
+model Pair {
+  id   Int @default(0)
+  kind Int
+  seq  Int @unique @default(autoincrement())
+
+  @@id([kind, id])
+}
+model Unpicked {
+  a    Int @default(0)
+  kind Int
+  seq  Int @unique @default(autoincrement())
+
+  @@id([kind, a])
+}
+model InKey {
+  seq Int @default(autoincrement())
+  id  Int @default(0)
+
+  @@id([seq, id])
+}
+model Prioritized {
+  seq  Int @default(autoincrement())
+  kind Int @default(0)
+
+  @@id([seq, kind])
+}
+model Plain {
+  id  Int @id
+  seq Int @unique @default(autoincrement())
+}
+model Uuid {
+  id  String @id @default(uuid())
+  seq Int    @unique @default(autoincrement())
+}
+model Alone {
+  id BigInt @id @default(dbgenerated("(uuid_short())"))
+}
+`
+    const { models, indexes } = datamodelOf(getDMMF({ datamodel: [['schema.prisma', source]] }))
+    const problem = (model: string) =>
+      `model ${model}: its key id has a database default beside seq, an autoincrement() column GORM does not read back; GORM on MySQL, which has no RETURNING (MariaDB has since 10.5), writes seq's LastInsertId into id on Create (into a map whatever it holds, into a struct whose id is still zero), so the row is given another row's key and a later Save of the struct writes that row. Drop the @default of id and set it in the application, make seq the key, or drop the autoincrement() of seq`
+    expect(gormProblems(models, 'mysql', indexes)).toStrictEqual([
+      problem('Short'),
+      problem('Bare'),
+      problem('Literal'),
+      problem('Text'),
+      problem('Pair'),
+      problem('InKey'),
+    ])
+    // RETURNING reads the key back on PostgreSQL.
+    expect(gormProblems(models, 'postgresql', indexes)).toStrictEqual([])
+    // A view is not written to.
+    const views = new Set(models.map((model) => model.name))
+    expect(gormProblems(models, 'mysql', indexes, undefined, views)).toStrictEqual([])
+  })
+
+  it('says on MySQL that the column is not read back after Create', () => {
+    const schema = `
+model Counter {
+  id  Int @id
+  /// The count.
+  seq Int @unique @default(autoincrement())
+}
+`
+    expect(gormFor(schema, 'mysql')).toBe(`package model
+
+type Counter struct {
+	ID int \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	// The count.
+	// MySQL fills Seq on Create, and GORM does not read it back (it does on MariaDB 10.5
+	// and later): it stays 0 in the struct until the row is read again.
+	Seq int \`gorm:"column:seq;autoIncrement;<-:create;uniqueIndex:Counter_seq_key;size:32;not null" json:"seq"\`
+}
+
+func (Counter) TableName() string {
+	return "Counter"
+}
+`)
+    // A field of a composite key is read back only where GORM writes LastInsertId into it: the
+    // auto-increment field, when no key field is named id. An optional field stays nil.
+    expect(
+      gormFor(
+        `
+model Keyed {
+  id  Int
+  seq Int @default(autoincrement())
+
+  @@id([seq, id])
+}
+model Prioritized {
+  seq  Int @default(autoincrement())
+  kind Int
+
+  @@id([seq, kind])
+}
+model Optional {
+  id  String @id
+  seq Int?   @unique @default(autoincrement())
+}
+`,
+        'mysql',
+      ),
+    ).toBe(`package model
+
+type Keyed struct {
+	// MySQL fills Seq on Create, and GORM does not read it back (it does on MariaDB 10.5
+	// and later): it stays 0 in the struct until the row is read again.
+	Seq int \`gorm:"column:seq;primaryKey;autoIncrement;size:32" json:"seq"\`
+	ID  int \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+}
+
+func (Keyed) TableName() string {
+	return "Keyed"
+}
+
+type Prioritized struct {
+	Seq  int \`gorm:"column:seq;primaryKey;autoIncrement;size:32" json:"seq"\`
+	Kind int \`gorm:"column:kind;primaryKey;size:32" json:"kind"\`
+}
+
+func (Prioritized) TableName() string {
+	return "Prioritized"
+}
+
+type Optional struct {
+	ID string \`gorm:"column:id;primaryKey;type:varchar(191)" json:"id"\`
+	// MySQL fills Seq on Create, and GORM does not read it back (it does on MariaDB 10.5
+	// and later): it stays nil in the struct until the row is read again.
+	Seq *int \`gorm:"column:seq;autoIncrement;<-:create;uniqueIndex:Optional_seq_key;size:32" json:"seq"\`
+}
+
+func (Optional) TableName() string {
+	return "Optional"
+}
+`)
+    expect(gormFor(schema, 'postgresql')).toBe(`package model
+
+type Counter struct {
+	ID int \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	// The count.
+	Seq int \`gorm:"column:seq;autoIncrement;uniqueIndex:Counter_seq_key;size:32;not null" json:"seq"\`
+}
+
+func (Counter) TableName() string {
+	return "Counter"
+}
+`)
   })
 })
 
