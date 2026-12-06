@@ -4623,3 +4623,48 @@ model P {
     )
   })
 })
+
+// EF Core compares the values of a key or a unique index, and refuses a CLR type that cannot be
+// compared: NpgsqlInet, and a List<T>.
+describe('a unique index over a column whose CLR type cannot be compared', () => {
+  const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model Recipient {
+  id        BigInt  @id @default(autoincrement())
+  ipAddress String  @db.Inet
+  lastIp    String? @db.Inet
+  actorId   Int
+
+  @@unique([ipAddress, actorId])
+}
+
+model Conversation {
+  id                    Int      @id @default(autoincrement())
+  accountId             Int
+  participantAccountIds BigInt[]
+  tags                  String[]
+
+  @@unique([accountId, participantAccountIds])
+}
+`
+
+  it('holds an inet of the index as text converted to NpgsqlInet, and leaves another inet alone', () => {
+    const { datamodel, plan } = fixture(schema)
+    expect(entityFile(plan, model(datamodel, 'Recipient')).code).toContain(
+      '    public string IpAddress { get; set; } = null!;\n\n    public NpgsqlInet? LastIp { get; set; }\n',
+    )
+    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.IpAddress)
+                .HasConversion(v => new NpgsqlInet(v), v => v.ToString())
+                .HasColumnName("ipAddress");`)
+  })
+
+  it('holds a list of the index in an array, and leaves another list a List', () => {
+    const { datamodel, plan } = fixture(schema)
+    expect(entityFile(plan, model(datamodel, 'Conversation')).code).toContain(
+      '    public long[]? ParticipantAccountIds { get; set; }\n\n    public List<string>? Tags { get; set; }\n',
+    )
+  })
+})
