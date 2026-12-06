@@ -225,6 +225,15 @@ scalar list an array (`long[]`) instead of a `List<T>`. Every other `@db.Inet` s
 `NpgsqlInet` and every other list a `List<T>`. A list of `DateTime` or of `@db.Inet`, or a
 `@db.Bit` / `@db.VarBit` column, in a unique index is not covered yet: EF Core still refuses it.
 
+An integer key that is also the foreign key of a one-to-one (`id Int @id` with
+`@relation(fields: [id], ...)`) takes the principal's key: EF Core's own convention copies it in and
+generates no value for it. EF Core doesn't use an `@default(autoincrement())` on such a key:
+`hekireki-efcore` writes no `ValueGeneratedOnAdd()` for it, so set the key, or the navigation to the
+principal, before saving. On PostgreSQL the property keeps `UseSerialColumn()`, so `EnsureCreated()`
+and migrations still make the `serial` column Prisma Migrate makes. On MySQL and SQLite they make the
+column without `AUTO_INCREMENT` / `AUTOINCREMENT`; create the table with Prisma Migrate to keep
+Prisma's.
+
 On MySQL, `hekireki-efcore` gives a native integer or float type the C# type the MySQL provider
 maps its column to, so `EnsureCreated()` and migrations make Prisma's column: `@db.TinyInt` is
 `sbyte`, `@db.SmallInt` and `@db.Year` `short`, `@db.UnsignedTinyInt` `byte`, `@db.UnsignedSmallInt`
@@ -611,6 +620,13 @@ On MySQL, the type cannot tell a JSON string MyXQL decoded from the JSON text Ma
 `"12345"`, `"true"` or `"null"` then loads as a number, a boolean or `nil`. `mysqlFlavor = "mysql"`
 keeps every MySQL string as it is, and `mysqlFlavor = "mariadb"` decodes every MariaDB value.
 
+A `String @db.Inet` is kept in `PrismaInet`, written alongside them as well: Postgrex sends an
+`inet` column only from a `%Postgrex.INET{}`, so a `:string` field could not insert an address. The
+field holds the address as the text Prisma Client reads and writes (`10.0.0.1`, `10.0.0.0/8`),
+and an address that is not one is refused by the changeset's cast. It takes an address in its
+canonical form only: `10.0.0.0/8`, not PostgreSQL's abbreviated `10/8` or zero-padded octets such
+as `010.0.0.1`, which the cast refuses (and an `@default` written that way does not compile).
+
 A `uuid()` or `uuid(7)` key without `@db.Uuid` or `@db.UniqueIdentifier` is a text column, so it
 is a `:string` key that `Repo.insert/2` fills with `Ecto.UUID.generate()` (`generate(version: 7)`
 for `uuid(7)`, Ecto 3.14 or later). A `ulid()` key is a text column too, a `:string` key filled
@@ -620,10 +636,14 @@ checked nor lower-cased. `Repo.insert_all/3` fills only an `autoincrement()` key
 their own for any other generated key (a text `uuid()`, a `uuid(7)`, a `ulid()`), as they need a
 value for a `uuid()` or `ulid()` field that is not the key.
 
-On SQL Server, a `String @db.UniqueIdentifier` is `:binary_id`, or `Tds.Ecto.UUID` where Ecto
-fills it (a `uuid()` or `uuid(7)` default, a `uuid(7)` key): the Tds adapter loads and dumps both
-in SQL Server's byte order, where `Ecto.UUID` would write the bytes of another GUID and `:string`
-would hold the raw bytes.
+On SQL Server, a `String @db.UniqueIdentifier` is `Tds.Ecto.UUID`, so the changeset's cast
+refuses a malformed GUID as `Ecto.UUID` does. A key (a `uuid()` key among them), a foreign key and
+a field a foreign key references are `:binary_id`, as the keys that match them are, except a
+`uuid(7)` key and a field with a `uuid()` or `uuid(7)` default, which Ecto fills through
+`Tds.Ecto.UUID`. `:binary_id` casts any binary, so a malformed GUID in one of those keys passes
+the changeset and `Repo.insert` raises `Ecto.ChangeError`. The Tds adapter loads and dumps
+both in SQL Server's byte order, where `Ecto.UUID` would write the bytes of another GUID and
+`:string` would hold the raw bytes.
 
 `examples/ecto` in the repository runs a schema against Ecto on SQLite.
 

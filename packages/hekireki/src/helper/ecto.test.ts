@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vite-plus/test'
 import { prismaBlocks, relationMaps } from '../prisma/schema-text.js'
 import {
   ectoDateTypes,
+  ectoInetType,
   ectoJsonType,
   ectoProblems,
   ectoSchemas,
@@ -2176,9 +2177,10 @@ describe('SQL Server uniqueidentifier columns', () => {
       'App',
     )
 
-  // Tds returns a uniqueidentifier as 16 bytes in SQL Server's order, and loads and dumps
-  // :binary_id through Tds.Ecto.UUID: a :string field would hold the raw bytes.
-  it('makes a field Ecto does not fill :binary_id, and one it fills Tds.Ecto.UUID', () => {
+  // Tds returns a uniqueidentifier as 16 bytes in SQL Server's order, which Tds.Ecto.UUID loads
+  // and dumps: a :string field would hold the raw bytes. :binary_id dumps them too, but casts any
+  // binary, so a malformed GUID would pass the changeset and raise at insert.
+  it('makes a field that is not a key Tds.Ecto.UUID', () => {
     expect(
       schemasOf(`
 model Share {
@@ -2206,10 +2208,10 @@ model Share {
         }
 
   schema "Share" do
-    field(:token, :binary_id)
-    field(:spare, :binary_id)
-    field(:fixed, :binary_id, default: "8f1d3b4a-2c6e-4f7a-9b0c-1d2e3f4a5b6c")
-    field(:made, :binary_id, read_after_writes: true)
+    field(:token, Tds.Ecto.UUID)
+    field(:spare, Tds.Ecto.UUID)
+    field(:fixed, Tds.Ecto.UUID, default: "8f1d3b4a-2c6e-4f7a-9b0c-1d2e3f4a5b6c")
+    field(:made, Tds.Ecto.UUID, read_after_writes: true)
     field(:random, Tds.Ecto.UUID, autogenerate: {Ecto.UUID, :generate, []})
     field(:timed, Tds.Ecto.UUID, autogenerate: {Ecto.UUID, :generate, [[version: 7]]})
   end
@@ -2266,6 +2268,65 @@ model Plug {
     expect(code).toContain('field(:serial, :binary_id)')
     expect(code).toContain('field(:device_id, :binary_id, primary_key: true, source: :deviceId)')
     expect(code).toContain('foreign_key: :serial, type: :binary_id, references: :serial')
+  })
+
+  it('keeps the fields of a compound foreign key and the fields it references :binary_id', () => {
+    expect(
+      schemasOf(`
+model Rack {
+  id    Int    @id @default(autoincrement())
+  site  String @db.UniqueIdentifier
+  slot  String @db.UniqueIdentifier
+  label String @db.UniqueIdentifier
+  cards Card[]
+
+  @@unique([site, slot])
+}
+
+model Card {
+  id     Int    @id @default(autoincrement())
+  site   String @db.UniqueIdentifier
+  slot   String @db.UniqueIdentifier
+  serial String @db.UniqueIdentifier
+  rack   Rack   @relation(fields: [site, slot], references: [site, slot])
+}`),
+    ).toBe(`defmodule App.Rack do
+  use Ecto.Schema
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          site: Ecto.UUID.t(),
+          slot: Ecto.UUID.t(),
+          label: Ecto.UUID.t()
+        }
+
+  schema "Rack" do
+    field(:site, :binary_id)
+    field(:slot, :binary_id)
+    field(:label, Tds.Ecto.UUID)
+  end
+end
+
+defmodule App.Card do
+  use Ecto.Schema
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          site: Ecto.UUID.t(),
+          slot: Ecto.UUID.t(),
+          serial: Ecto.UUID.t()
+        }
+
+  schema "Card" do
+    field(:site, :binary_id)
+    field(:slot, :binary_id)
+    field(:serial, Tds.Ecto.UUID)
+  end
+end`)
   })
 })
 
@@ -4182,5 +4243,175 @@ model TeamEmail {
     belongs_to(:team, App.Team, foreign_key: :team_id, define_field: false)
   end
 end`)
+  })
+})
+
+// Postgrex sends an inet column only from a %Postgrex.INET{}, where Prisma Client reads and writes
+// the address as text.
+describe('a String @db.Inet field', () => {
+  const login = makeModel({
+    name: 'Login',
+    fields: [
+      makeField({ name: 'id', type: 'Int', isId: true }),
+      makeField({ name: 'ip', type: 'String', isRequired: false, nativeType: ['Inet', []] }),
+    ],
+  })
+
+  it('is kept in PrismaInet, typed as the text of the address', () => {
+    expect(ectoSchemas([login], 'App', [login])).toBe(`defmodule App.Login do
+  use Ecto.Schema
+
+  @primary_key false
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          ip: String.t() | nil
+        }
+
+  schema "Login" do
+    field(:id, :integer, primary_key: true)
+    field(:ip, App.PrismaInet)
+  end
+end`)
+  })
+
+  it('writes PrismaInet, which dumps the text as a Postgrex.INET and loads it back as text', () => {
+    expect(ectoInetType('App')).toBe(`defmodule App.PrismaInet do
+  use Ecto.Type
+
+  @impl true
+  def type, do: :inet
+
+  @impl true
+  def cast(value) when is_binary(value) do
+    with {:ok, inet} <- parse(value), do: load(inet)
+  end
+
+  def cast(%{__struct__: Postgrex.INET} = inet) do
+    with {:ok, text} <- load(inet), do: cast(text)
+  end
+
+  def cast(_), do: :error
+
+  @impl true
+  def load(%{__struct__: Postgrex.INET, address: address, netmask: netmask}) do
+    case ntoa(address) do
+      :error -> :error
+      chars -> {:ok, text(chars, address, netmask)}
+    end
+  end
+
+  def load(_), do: :error
+
+  @impl true
+  def dump(value) when is_binary(value), do: parse(value)
+
+  def dump(%{__struct__: Postgrex.INET} = inet) do
+    with {:ok, text} <- load(inet), do: parse(text)
+  end
+
+  def dump(_), do: :error
+
+  defp parse(value) do
+    case String.split(value, "/", parts: 2) do
+      [address] ->
+        address(address, nil)
+
+      [address, netmask] ->
+        if netmask =~ ~r/\\A(0|[1-9][0-9]*)\\z/,
+          do: address(address, String.to_integer(netmask)),
+          else: :error
+    end
+  end
+
+  defp address(text, netmask) do
+    with true <- String.valid?(text),
+         false <- String.contains?(text, "%"),
+         {:ok, address} <- :inet.parse_strict_address(String.to_charlist(text)),
+         true <- netmask == nil or netmask in 0..host_bits(address) do
+      {:ok, %{__struct__: Postgrex.INET, address: address, netmask: netmask}}
+    else
+      _ -> :error
+    end
+  end
+
+  defp ntoa({0, 0, 0, 0, 0, 0, 0, word}) when word in 2..0xFFFF,
+    do: "::" <> String.downcase(Integer.to_string(word, 16))
+
+  defp ntoa(address) do
+    case :inet.ntoa(address) do
+      {:error, _} -> :error
+      chars -> to_string(chars)
+    end
+  end
+
+  defp text(text, address, netmask) do
+    if netmask in [nil, host_bits(address)], do: text, else: "#{text}/#{netmask}"
+  end
+
+  defp host_bits(address) when tuple_size(address) == 4, do: 32
+  defp host_bits(_), do: 128
+end`)
+  })
+
+  it('types a foreign key to an inet column as PrismaInet', () => {
+    const device = makeModel({
+      name: 'Device',
+      fields: [
+        makeField({ name: 'ip', type: 'String', isId: true, nativeType: ['Inet', []] }),
+        makeField({
+          name: 'pings',
+          type: 'Ping',
+          kind: 'object',
+          isList: true,
+          relationName: 'DeviceToPing',
+        }),
+      ],
+    })
+    const ping = makeModel({
+      name: 'Ping',
+      fields: [
+        makeField({ name: 'id', type: 'Int', isId: true }),
+        makeField({ name: 'deviceIp', type: 'String', nativeType: ['Inet', []], isReadOnly: true }),
+        makeField({
+          name: 'device',
+          type: 'Device',
+          kind: 'object',
+          relationName: 'DeviceToPing',
+          relationFromFields: ['deviceIp'],
+          relationToFields: ['ip'],
+        }),
+      ],
+    })
+    expect(ectoSchemas([ping], 'App', [device, ping])).toBe(`defmodule App.Ping do
+  use Ecto.Schema
+
+  @primary_key false
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          device: App.Device.t() | nil
+        }
+
+  schema "Ping" do
+    field(:id, :integer, primary_key: true)
+    field(:device_ip, App.PrismaInet, source: :deviceIp)
+    belongs_to(:device, App.Device, foreign_key: :device_ip, define_field: false, type: App.PrismaInet, references: :ip)
+  end
+end`)
+  })
+
+  it('names a model whose module is PrismaInet where the schema has an inet field', () => {
+    const named = makeModel({ ...login, name: 'PrismaInet' })
+    const plain = makeModel({
+      name: 'PrismaInet',
+      fields: [makeField({ name: 'id', type: 'Int', isId: true })],
+    })
+    expect([ectoProblems([named]), ectoProblems([plain])]).toStrictEqual([
+      [
+        'model PrismaInet: its module is the one the generator writes to keep an inet address in; rename the model, or @@map it to its table under another name',
+      ],
+      [],
+    ])
   })
 })

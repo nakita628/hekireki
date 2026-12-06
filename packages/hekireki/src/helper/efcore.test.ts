@@ -4728,3 +4728,81 @@ model Mask {
     )
   })
 })
+
+// EF Core's ValueGenerationConvention leaves out a key that is also a foreign key: it copies the
+// principal's key into it.
+describe('a key that is also the foreign key of a one-to-one', () => {
+  it('is not generated on add for an autoincrement default', () => {
+    const schema = `
+datasource db {
+  provider = "mysql"
+}
+
+model Account {
+  id      Int      @id @default(autoincrement())
+  profile Profile?
+}
+
+model Profile {
+  id      Int     @id @default(autoincrement())
+  account Account @relation(fields: [id], references: [id])
+}
+`
+    const { plan } = fixture(schema, { ...DEFAULT_OPTIONS, provider: 'mysql' })
+    expect(contextFile(plan).code).toContain(`        modelBuilder.Entity<Profile>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Profile_pkey");
+
+            entity.ToTable("Profile");
+
+            entity.Property(e => e.Id).HasColumnName("id");`)
+  })
+
+  it('keeps a serial column on PostgreSQL, which is not generated on add either', () => {
+    const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model Account {
+  id      Int      @id @default(autoincrement())
+  profile Profile?
+}
+
+model Profile {
+  id      Int     @id @default(autoincrement())
+  account Account @relation(fields: [id], references: [id])
+}
+`
+    const { plan } = fixture(schema)
+    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.Id)
+                .UseSerialColumn()
+                .HasColumnName("id");`)
+  })
+
+  it('is left to EF Core with no default, and not marked never generated', () => {
+    const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model Account {
+  id      Int      @id
+  profile Profile?
+}
+
+model Profile {
+  id      Int     @id
+  account Account @relation(fields: [id], references: [id])
+}
+`
+    const { plan } = fixture(schema)
+    expect(contextFile(plan).code).toContain(`        modelBuilder.Entity<Profile>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Profile_pkey");
+
+            entity.ToTable("Profile");
+
+            entity.Property(e => e.Id).HasColumnName("id");`)
+  })
+})
