@@ -86,7 +86,7 @@ class Post(models.Model):
 
     id = models.AutoField(primary_key=True)
     title = models.TextField()
-    status = models.TextField(choices=Status.choices, default=Status.DRAFT)
+    status = models.TextField(choices=Status.choices, default=Status.DRAFT, db_default=Status.DRAFT)
     author = models.ForeignKey("Author", on_delete=models.CASCADE, related_name="posts", db_index=False)
     published_at = UtcDateTimeField(null=True)
     embargo = UtcDateTimeField(default=datetime.fromisoformat("2020-01-01T00:00:00+00:00"))

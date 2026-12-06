@@ -272,10 +272,10 @@ describe('djangoCode', () => {
 
 class User(models.Model):
     id = models.AutoField(primary_key=True)
-    name = models.TextField(default="anonymous")
+    name = models.TextField(default="anonymous", db_default="anonymous")
     age = models.IntegerField(null=True)
-    score = models.FloatField(default=-2.5)
-    active = models.BooleanField(default=True)
+    score = models.FloatField(default=-2.5, db_default=-2.5)
+    active = models.BooleanField(default=True, db_default=True)
     bio = models.TextField(null=True)
     email = models.TextField(unique=True)
 
@@ -1500,12 +1500,12 @@ ${UTC_DATETIME_FIELD}
 
 class Torture(models.Model):
     id = models.AutoField(primary_key=True)
-    big_pos = models.BigIntegerField(db_column="bigPos", default=9007199254740993)
-    precise = models.DecimalField(max_digits=65, decimal_places=30, default=Decimal("12345.6789"))
-    exact_str = models.DecimalField(max_digits=65, decimal_places=30, db_column="exactStr", default=Decimal("99.5"))
+    big_pos = models.BigIntegerField(db_column="bigPos", default=9007199254740993, db_default=9007199254740993)
+    precise = models.DecimalField(max_digits=65, decimal_places=30, default=Decimal("12345.6789"), db_default=Decimal("12345.6789"))
+    exact_str = models.DecimalField(max_digits=65, decimal_places=30, db_column="exactStr", default=Decimal("99.5"), db_default=Decimal("99.5"))
     born = UtcDateTimeField(db_column_type="timestamp(3)", default=datetime.fromisoformat("2020-02-29T23:59:59.999+00:00"))
-    quoted = models.TextField(default="it's a \\"quote\\" and a \\\\ backslash")
-    empty = models.TextField(default="")
+    quoted = models.TextField(default="it's a \\"quote\\" and a \\\\ backslash", db_default="it's a \\"quote\\" and a \\\\ backslash")
+    empty = models.TextField(default="", db_default="")
 
     class Meta:
         db_table = "Torture"
@@ -1611,7 +1611,7 @@ def inventory_labels_default() -> list[str]:
 
 class Inventory(models.Model):
     id = models.AutoField(primary_key=True)
-    tags = ArrayField(models.TextField(), default=list)
+    tags = ArrayField(models.TextField(), default=list, db_default=[])
     codes = ArrayField(models.IntegerField(), default=inventory_codes_default)
     labels = ArrayField(models.TextField(), default=inventory_labels_default)
     weights = ArrayField(models.FloatField())
@@ -1669,7 +1669,7 @@ class Visibility(models.TextChoices):
 
 class Board(models.Model):
     id = models.AutoField(primary_key=True)
-    visibility = models.TextField(choices=Visibility.choices, default=Visibility.LINK_ONLY)
+    visibility = models.TextField(choices=Visibility.choices, default=Visibility.LINK_ONLY, db_default=Visibility.LINK_ONLY)
     fallback = models.TextField(choices=Visibility.choices, null=True)
     audiences = EnumArrayField(models.TextField(choices=Visibility.choices), db_enum="\\"visibility_level\\"")
 
@@ -1858,7 +1858,7 @@ class Child(models.Model):
     loose = models.ForeignKey("Parent", on_delete=models.SET_NULL, related_name="loose", db_column="looseId", null=True, db_index=False)
     no_action = models.ForeignKey("Parent", on_delete=models.DO_NOTHING, related_name="noacts", db_column="noActionId", db_index=False)
     restrict = models.ForeignKey("Parent", on_delete=models.RESTRICT, related_name="restricts", db_column="restrictId", db_index=False)
-    set_default = models.ForeignKey("Parent", on_delete=models.SET_DEFAULT, related_name="defaults", db_column="setDefaultId", db_index=False, default=1)
+    set_default = models.ForeignKey("Parent", on_delete=models.SET_DEFAULT, related_name="defaults", db_column="setDefaultId", db_index=False, default=1, db_default=1)
 
     class Meta:
         db_table = "Child"
@@ -2929,8 +2929,8 @@ class Organization(models.Model):
     models_field = ArrayField(models.TextField(), db_column="models")
     now_milliseconds_field = models.TextField(null=True, db_column="nowMilliseconds")
     uuid_field = models.TextField(db_column="uuid", default=uuid4_str)
-    list_field = ArrayField(models.TextField(), db_column="list", default=list)
-    tags = ArrayField(models.TextField(), default=list)
+    list_field = ArrayField(models.TextField(), db_column="list", default=list, db_default=[])
+    tags = ArrayField(models.TextField(), default=list, db_default=[])
     external_id = models.UUIDField(db_column="externalId", default=uuid.uuid4)
     created_at = UtcDateTimeField(db_column_type="timestamp(3)", db_column="createdAt", default=now_milliseconds)
     date = models.TextField()
@@ -2962,7 +2962,7 @@ class Organization(models.Model):
 class OrderLineItem(models.Model):
     id = models.AutoField(primary_key=True)
     sku_code = models.TextField()
-    qty = models.IntegerField(default=1)
+    qty = models.IntegerField(default=1, db_default=1)
 
     class Meta:
         db_table = "order_line_item"
@@ -2985,22 +2985,22 @@ class OrderLineItem(models.Model):
 
 
 class Fixed(models.Model):
-    id = models.IntegerField(primary_key=True, default=1)
+    id = models.IntegerField(primary_key=True, default=1, db_default=1)
 
     class Meta:
         db_table = "Fixed"
 
 
 class SsoConfig(models.Model):
-    id = models.TextField(primary_key=True, default="sso_config")
-    enabled = models.BooleanField(default=False)
+    id = models.TextField(primary_key=True, default="sso_config", db_default="sso_config")
+    enabled = models.BooleanField(default=False, db_default=False)
 
     class Meta:
         db_table = "SsoConfig"
 
 
 class Blank(models.Model):
-    id = models.TextField(primary_key=True, default="")
+    id = models.TextField(primary_key=True, default="", db_default="")
 
     class Meta:
         db_table = "Blank"
@@ -3028,7 +3028,7 @@ class Blank(models.Model):
 
 
 class Setting(models.Model):
-    key = models.TextField(primary_key=True, default="main")
+    key = models.TextField(primary_key=True, default="main", db_default="main")
 
     class Meta:
         db_table = "Setting"
@@ -3036,7 +3036,7 @@ class Setting(models.Model):
 
 class Membership(models.Model):
     pk = models.CompositePrimaryKey("team_id", "user_id")
-    team_id = models.TextField(db_column="teamId", default="")
+    team_id = models.TextField(db_column="teamId", default="", db_default="")
     user_id = models.IntegerField(db_column="userId")
 
     class Meta:
@@ -3082,7 +3082,7 @@ class Org(models.Model):
 
 
 class OrgProfile(models.Model):
-    org = models.OneToOneField("Org", on_delete=models.RESTRICT, related_name="profile", primary_key=True, db_column="orgId", default="default")
+    org = models.OneToOneField("Org", on_delete=models.RESTRICT, related_name="profile", primary_key=True, db_column="orgId", default="default", db_default="default")
 
     class Meta:
         db_table = "OrgProfile"
@@ -3144,7 +3144,7 @@ class Answer(models.TextChoices):
 
 class Quiz(models.Model):
     id = models.AutoField(primary_key=True)
-    answer = models.TextField(choices=Answer.choices, default=Answer.None_)
+    answer = models.TextField(choices=Answer.choices, default=Answer.None_, db_default=Answer.None_)
 
     class Meta:
         db_table = "Quiz"
@@ -3193,7 +3193,7 @@ class Kind(models.TextChoices):
 
 class Doc(models.Model):
     id = models.AutoField(primary_key=True)
-    kind = models.TextField(choices=Kind.choices, default=Kind.choices_)
+    kind = models.TextField(choices=Kind.choices, default=Kind.choices_, db_default=Kind.choices_)
 
     class Meta:
         db_table = "Doc"
@@ -3812,7 +3812,7 @@ model Script {
       ].join('\n'),
     )
     expect(code).toContain(
-      '    mode = models.TextField(choices=Mode.choices, default=Mode.replace_)',
+      '    mode = models.TextField(choices=Mode.choices, default=Mode.replace_, db_default=Mode.replace_)',
     )
   })
 

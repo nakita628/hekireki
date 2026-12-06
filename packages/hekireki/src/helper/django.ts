@@ -1162,8 +1162,8 @@ function generatedDefaultArgs(field: DMMF.Field) {
 // strings, and Json defaults as JSON text; each needs its Python shape,
 // not a bare quoted string.
 function stringDefaultArgs(model: DMMF.Model, field: DMMF.Field, def: string, names: Names) {
-  if (field.type === 'BigInt') return [`default=${def}`]
-  if (field.type === 'Decimal') return [`default=Decimal("${def}")`]
+  if (field.type === 'BigInt') return tableDefault(def)
+  if (field.type === 'Decimal') return tableDefault(`Decimal("${def}")`)
   if (field.type === 'DateTime') return [`default=${dateTimeLiteral(field, def)}`]
   // A Bytes default is base64 text; the column holds the bytes it encodes.
   if (field.type === 'Bytes') return [`default=${pythonBytesLiteral(def)}`]
@@ -1173,7 +1173,14 @@ function stringDefaultArgs(model: DMMF.Model, field: DMMF.Field, def: string, na
     if (isEmptyObject(parsed)) return ['default=dict']
     return [`default=${helperNameOf(names, model, field)}`]
   }
-  return [`default=${toPythonString(def)}`]
+  return tableDefault(toPythonString(def))
+}
+
+// A literal default Prisma Migrate writes as the column's DEFAULT: `default=` fills the instance in
+// Python, and `db_default=` (Django 5.0+) writes the DEFAULT clause, which `default=` alone leaves out
+// of the table `migrate` creates.
+function tableDefault(value: string) {
+  return [`default=${value}`, `db_default=${value}`]
 }
 
 function formatDefaultArgs(model: DMMF.Model, field: DMMF.Field, names: Names) {
@@ -1187,16 +1194,18 @@ function formatDefaultArgs(model: DMMF.Model, field: DMMF.Field, names: Names) {
   if (isFunctionDefault(def)) return []
 
   if (Array.isArray(def)) {
-    return def.length === 0 ? ['default=list'] : [`default=${helperNameOf(names, model, field)}`]
+    return def.length === 0
+      ? ['default=list', 'db_default=[]']
+      : [`default=${helperNameOf(names, model, field)}`]
   }
   // An enum default arrives as the Prisma-level value name; the TextChoices
   // member carries the @map-ped database value.
   if (field.kind === 'enum' && typeof def === 'string') {
-    return [`default=${makePascalCase(field.type)}.${enumMemberName(def)}`]
+    return tableDefault(`${makePascalCase(field.type)}.${enumMemberName(def)}`)
   }
-  if (typeof def === 'boolean') return [def ? 'default=True' : 'default=False']
+  if (typeof def === 'boolean') return tableDefault(def ? 'True' : 'False')
   if (typeof def === 'number') {
-    return field.type === 'Decimal' ? [`default=Decimal("${def}")`] : [`default=${def}`]
+    return tableDefault(field.type === 'Decimal' ? `Decimal("${def}")` : `${def}`)
   }
   if (typeof def === 'string') return stringDefaultArgs(model, field, def, names)
   return []
