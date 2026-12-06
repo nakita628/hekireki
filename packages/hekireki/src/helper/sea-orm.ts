@@ -624,7 +624,8 @@ function columnAttributeParts(
       columnParts.push(`default_value = ${defaultVal}`)
     }
   }
-  const defaultExpr = databaseDefaultExpr(field, provider)
+  const defaultExpr =
+    databaseDefaultExpr(field, provider) ?? rowidDefaultExpr(field, isPk, isCompositePk, provider)
   if (defaultExpr !== null) {
     columnParts.push(`default_expr = ${rustString(defaultExpr)}`)
   }
@@ -654,6 +655,19 @@ function databaseDefaultExpr(field: DMMF.Field, provider: string | undefined) {
   const [sql] = field.default.args
   if (field.default.name !== 'dbgenerated' || typeof sql !== 'string' || sql === '') return null
   return `Expr::cust(${rustString(sql)})`
+}
+
+// CockroachDB's DEFAULT for an autoincrement column off the single key (a `@unique` one, or one of a
+// composite key), as Prisma Migrate creates it: sea-orm's `auto_increment` makes only a single key
+// column the database's to fill, and `create_table_from_entity` would leave this one with none.
+function rowidDefaultExpr(
+  field: DMMF.Field,
+  isPk: boolean,
+  isCompositePk: boolean,
+  provider: string | undefined,
+) {
+  if (provider !== 'cockroachdb' || (isPk && !isCompositePk) || !isAutoincrement(field)) return null
+  return 'Expr::cust("unique_rowid()")'
 }
 
 // The DEFAULT Prisma Migrate writes for now(). MySQL takes CURRENT_TIMESTAMP as the default of a
