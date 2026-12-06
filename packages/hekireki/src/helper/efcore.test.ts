@@ -4729,16 +4729,17 @@ model Mask {
   })
 })
 
-// EF Core's ValueGenerationConvention leaves out a key that is also a foreign key.
-describe('an autoincrement key that is also a foreign key', () => {
-  it('is generated on add, which EF Core does not do by convention for it', () => {
+// EF Core's ValueGenerationConvention leaves out a key that is also a foreign key: it copies the
+// principal's key into it.
+describe('a key that is also the foreign key of a one-to-one', () => {
+  it('is not generated on add for an autoincrement default', () => {
     const schema = `
 datasource db {
   provider = "mysql"
 }
 
 model Account {
-  id      Int      @id
+  id      Int      @id @default(autoincrement())
   profile Profile?
 }
 
@@ -4754,19 +4755,17 @@ model Profile {
 
             entity.ToTable("Profile");
 
-            entity.Property(e => e.Id)
-                .ValueGeneratedOnAdd()
-                .HasColumnName("id");`)
+            entity.Property(e => e.Id).HasColumnName("id");`)
   })
 
-  it('is generated on add with a serial column on PostgreSQL', () => {
+  it('keeps a serial column on PostgreSQL, which is not generated on add either', () => {
     const schema = `
 datasource db {
   provider = "postgresql"
 }
 
 model Account {
-  id      Int      @id
+  id      Int      @id @default(autoincrement())
   profile Profile?
 }
 
@@ -4777,12 +4776,11 @@ model Profile {
 `
     const { plan } = fixture(schema)
     expect(contextFile(plan).code).toContain(`            entity.Property(e => e.Id)
-                .ValueGeneratedOnAdd()
                 .UseSerialColumn()
                 .HasColumnName("id");`)
   })
 
-  it('leaves a shared key with no default to EF Core, which does not generate it', () => {
+  it('is left to EF Core with no default, and not marked never generated', () => {
     const schema = `
 datasource db {
   provider = "postgresql"

@@ -1696,11 +1696,13 @@ function valueGenerationCalls(
   plan: EfCorePlan,
   def: DefaultPlan | null,
   isConventionallyGenerated: boolean,
+  isShared: boolean,
 ) {
   if (def === null) return isConventionallyGenerated ? ['.ValueGeneratedNever()'] : []
   if (def.kind === 'autoincrement') {
     return [
-      ...(isConventionallyGenerated ? [] : ['.ValueGeneratedOnAdd()']),
+      // A shared key is left to EF Core, which copies the principal's key into it.
+      ...(isConventionallyGenerated || isShared ? [] : ['.ValueGeneratedOnAdd()']),
       ...(plan.provider === 'postgresql' ? ['.UseSerialColumn()'] : []),
     ]
   }
@@ -1716,23 +1718,35 @@ function valueGenerationCalls(
   return []
 }
 
-// EF Core generates a value on insert for a lone numeric or Guid key by convention, unless the key
-// is also a foreign key (a one-to-one that shares the key), which its ValueGenerationConvention
-// leaves out.
-function isGeneratedByConvention(
+// A lone key that is also a foreign key: a one-to-one that shares the principal's key.
+function isSharedKey(
   plan: EfCorePlan,
   model: DMMF.Model,
   field: DMMF.Field,
-  clr: ClrMapping,
   key: readonly string[],
 ) {
   return (
     key.length === 1 &&
     key[0] === field.name &&
-    !field.isList &&
-    !plan.foreignKeys.some(
+    plan.foreignKeys.some(
       (fk) => fk.dependent === model && fk.pairs.some((pair) => pair.from === field.name),
-    ) &&
+    )
+  )
+}
+
+// EF Core generates a value on insert for a lone numeric or Guid key by convention, unless the key
+// is shared, which its ValueGenerationConvention leaves out.
+function isGeneratedByConvention(
+  field: DMMF.Field,
+  clr: ClrMapping,
+  key: readonly string[],
+  isShared: boolean,
+) {
+  return (
+    key.length === 1 &&
+    key[0] === field.name &&
+    !field.isList &&
+    !isShared &&
     // A byte key is not: EF Core makes no byte column AUTO_INCREMENT.
     ['int', 'long', 'short', 'uint', 'sbyte', 'ushort', 'ulong', typeRef(CS.Guid)].includes(clr.clr)
   )
@@ -1789,10 +1803,12 @@ function propertyConfig(
 ) {
   const { clr, column: columnClr, def } = fieldPlan(plan, field)
   const name = propertyName(plan.names, model, field.name)
+  const isShared = isSharedKey(plan, model, field, key)
   const valueGeneration = valueGenerationCalls(
     plan,
     def,
-    isGeneratedByConvention(plan, model, field, clr, key),
+    isGeneratedByConvention(field, clr, key, isShared),
+    isShared,
   )
   const facets = columnFacets(field, clr)
   const column = columnName(field)

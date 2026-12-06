@@ -160,6 +160,19 @@ public static class EdgeSmoke
             context.Wallets.Where(w => w.Id == id).ExecuteDelete();
             Check((long)Scalar(context, "SELECT count(*) FROM \"WalletOwner\"")! == 0, "onDelete Cascade through a shared key");
         }
+        using (var context = open())
+        {
+            // The first locker takes id 1 of Locker's sequence, so LockerKey's own sequence would
+            // give the key a value that is not the second locker's.
+            Check(context.Model.FindEntityType(typeof(LockerKey))!.FindProperty(nameof(LockerKey.Id))!.ValueGenerated == Microsoft.EntityFrameworkCore.Metadata.ValueGenerated.Never, "an autoincrement shared key is not generated on add");
+            context.Add(new Locker());
+            context.SaveChanges();
+            var locker = new Locker { Key = new LockerKey { Label = "front" } };
+            context.Add(locker);
+            context.SaveChanges();
+            Check(locker.Id > 1 && locker.Key.Id == locker.Id, $"an autoincrement shared key takes the principal's key ({locker.Key.Id}, {locker.Id})");
+            Check((int)Scalar(context, "SELECT id FROM \"LockerKey\" WHERE label = 'front'")! == locker.Id, "and is written as it");
+        }
     }
 
     static void BareTypes(Func<EdgeContext> open)
