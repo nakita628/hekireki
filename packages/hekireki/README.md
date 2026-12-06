@@ -244,6 +244,13 @@ database refuses it. These properties were `int`, `long` and `double` before 0.5
 them changes, and a column an earlier `EnsureCreated()` or migration made is altered by the next
 migration.
 
+On MySQL, a `Bytes @db.Bit(n)` is a `ulong` with the store type `bit(n)`, the type both MySQL
+providers map a `bit(n)` column to, so `EnsureCreated()` and migrations make Prisma's `BIT(n)`, which
+MySQL can index. Its default is the big-endian number of the bytes (`@default("AQI=")` is `258UL`).
+It was a `byte[]` in a `longblob` column before 0.60, so code that uses it changes from `byte[]` to
+`ulong`, and a `longblob` column an earlier `EnsureCreated()` or migration made is altered to
+`bit(n)` by the next migration, which fails on a row holding more than `n` bits.
+
 On MySQL, `hekireki-efcore` writes an index's `length:` (on `@@index`, `@unique`, `@@unique` and
 `@id`) with `HasPrefixLength`, the API of Pomelo.EntityFrameworkCore.MySql and of its EF Core 10+
 fork Microting.EntityFrameworkCore.MySql, and gives a TEXT or BLOB column its store type in an index
