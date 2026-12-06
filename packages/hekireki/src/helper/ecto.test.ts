@@ -2349,6 +2349,58 @@ end`)
   end
 end`)
   })
+  it('types the foreign key of an integer-keyed model that points at a ulid() key as :string', () => {
+    const ticket = makeModel({
+      name: 'Ticket',
+      fields: [
+        makeField({
+          name: 'id',
+          type: 'String',
+          isId: true,
+          hasDefaultValue: true,
+          default: { name: 'ulid', args: [] },
+        }),
+      ],
+    })
+    const stub = makeModel({
+      name: 'Stub',
+      fields: [
+        makeField({
+          name: 'id',
+          type: 'Int',
+          isId: true,
+          hasDefaultValue: true,
+          default: { name: 'autoincrement', args: [] },
+        }),
+        makeField({ name: 'ticketId', type: 'String', isReadOnly: true }),
+        makeField({
+          name: 'ticket',
+          type: 'Ticket',
+          kind: 'object',
+          relationName: 'StubToTicket',
+          relationFromFields: ['ticketId'],
+          relationToFields: ['id'],
+        }),
+      ],
+    })
+
+    expect(ectoSchemas([stub], 'App', [ticket, stub])).toBe(`defmodule App.Stub do
+  use Ecto.Schema
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          ticket: App.Ticket.t() | nil
+        }
+
+  schema "Stub" do
+    field(:ticket_id, :string, source: :ticketId)
+    belongs_to(:ticket, App.Ticket, foreign_key: :ticket_id, define_field: false, type: :string)
+  end
+end`)
+  })
+
   it('keeps the column of a @map-ped ulid() key as its :source', () => {
     const ticket = makeModel({
       name: 'Ticket',
