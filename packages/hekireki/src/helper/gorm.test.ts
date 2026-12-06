@@ -1118,6 +1118,18 @@ model Unpicked {
 
   @@id([kind, a])
 }
+model InKey {
+  seq Int @default(autoincrement())
+  id  Int @default(0)
+
+  @@id([seq, id])
+}
+model Prioritized {
+  seq  Int @default(autoincrement())
+  kind Int @default(0)
+
+  @@id([seq, kind])
+}
 model Plain {
   id  Int @id
   seq Int @unique @default(autoincrement())
@@ -1132,13 +1144,14 @@ model Alone {
 `
     const { models, indexes } = datamodelOf(getDMMF({ datamodel: [['schema.prisma', source]] }))
     const problem = (model: string) =>
-      `model ${model}: its key id has a database default beside seq, an autoincrement() column that is not the key; GORM on MySQL, which has no RETURNING, writes seq's LastInsertId into id on Create, so the struct holds another row's key and a later Save writes that row. Drop the @default of id and set it in the application, make seq the key, or drop the autoincrement() of seq`
+      `model ${model}: its key id has a database default beside seq, an autoincrement() column GORM does not read back; GORM on MySQL, which has no RETURNING, writes seq's LastInsertId into id on Create (into a map whatever it holds, into a struct whose id is still zero), so the row is given another row's key and a later Save of the struct writes that row. Drop the @default of id and set it in the application, make seq the key, or drop the autoincrement() of seq`
     expect(gormProblems(models, 'mysql', indexes)).toStrictEqual([
       problem('Short'),
       problem('Bare'),
       problem('Literal'),
       problem('Text'),
       problem('Pair'),
+      problem('InKey'),
     ])
     // RETURNING reads the key back on PostgreSQL.
     expect(gormProblems(models, 'postgresql', indexes)).toStrictEqual([])
@@ -1160,13 +1173,70 @@ model Counter {
 type Counter struct {
 	ID int \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
 	// The count.
-	// MySQL fills Seq on Create, and GORM does not read it back: it stays 0 in the struct
-	// until the row is read again.
+	// MySQL fills Seq on Create, and GORM does not read it back: it stays 0 in the
+	// struct until the row is read again.
 	Seq int \`gorm:"column:seq;autoIncrement;<-:create;uniqueIndex:Counter_seq_key;size:32;not null" json:"seq"\`
 }
 
 func (Counter) TableName() string {
 	return "Counter"
+}
+`)
+    // A field of a composite key is read back only where GORM writes LastInsertId into it: the
+    // auto-increment field, when no key field is named id. An optional field stays nil.
+    expect(
+      gormFor(
+        `
+model Keyed {
+  id  Int
+  seq Int @default(autoincrement())
+
+  @@id([seq, id])
+}
+model Prioritized {
+  seq  Int @default(autoincrement())
+  kind Int
+
+  @@id([seq, kind])
+}
+model Optional {
+  id  String @id
+  seq Int?   @unique @default(autoincrement())
+}
+`,
+        'mysql',
+      ),
+    ).toBe(`package model
+
+type Keyed struct {
+	// MySQL fills Seq on Create, and GORM does not read it back: it stays 0 in the
+	// struct until the row is read again.
+	Seq int \`gorm:"column:seq;primaryKey;autoIncrement;size:32" json:"seq"\`
+	ID  int \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+}
+
+func (Keyed) TableName() string {
+	return "Keyed"
+}
+
+type Prioritized struct {
+	Seq  int \`gorm:"column:seq;primaryKey;autoIncrement;size:32" json:"seq"\`
+	Kind int \`gorm:"column:kind;primaryKey;size:32" json:"kind"\`
+}
+
+func (Prioritized) TableName() string {
+	return "Prioritized"
+}
+
+type Optional struct {
+	ID string \`gorm:"column:id;primaryKey;type:varchar(191)" json:"id"\`
+	// MySQL fills Seq on Create, and GORM does not read it back: it stays nil in the
+	// struct until the row is read again.
+	Seq *int \`gorm:"column:seq;autoIncrement;<-:create;uniqueIndex:Optional_seq_key;size:32" json:"seq"\`
+}
+
+func (Optional) TableName() string {
+	return "Optional"
 }
 `)
     expect(gormFor(schema, 'postgresql')).toBe(`package model
