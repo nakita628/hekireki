@@ -4426,7 +4426,7 @@ model P {
 // EF Core refuses a foreign key whose CLR type is not its key's: the foreign key takes the key's
 // type and keeps the column Prisma makes for it.
 describe('a foreign key whose integer type differs from its key', () => {
-  it('types an Int foreign key to a PostgreSQL @db.SmallInt key as the key, on an integer column', () => {
+  it('types an Int foreign key to a PostgreSQL @db.SmallInt key as the key, converted to its int column', () => {
     const schema = `
 datasource db {
   provider = "postgresql"
@@ -4449,12 +4449,12 @@ model P {
     )
     expect(contextFile(plan).code).toContain(`            entity.Property(e => e.UId)
                 .ValueGeneratedNever()
+                .HasConversion<int>(v => checked((int)v), v => checked((short)v))
                 .HasDefaultValue((short)1)
-                .HasColumnType("integer")
                 .HasColumnName("uId");`)
   })
 
-  it('types an Int foreign key to a MySQL @db.UnsignedInt key as the key, on an int column', () => {
+  it('types an Int foreign key to a MySQL @db.UnsignedInt key as the key, converted to its int column', () => {
     const schema = `
 datasource db {
   provider     = "mysql"
@@ -4479,7 +4479,60 @@ model P {
       '    public int Id { get; set; }\n\n    public uint UId { get; set; }\n',
     )
     expect(contextFile(plan).code).toContain(`            entity.Property(e => e.UId)
-                .HasColumnType("int")
+                .HasConversion<int>(v => checked((int)v), v => checked((uint)v))
+                .HasColumnName("uId");`)
+  })
+
+  // A key wider than the column of its foreign key: a value the column cannot hold throws on save.
+  it('converts checked to a @db.SmallInt foreign key column of an Int key', () => {
+    const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model U {
+  id Int @id
+  ps P[]
+}
+
+model P {
+  id  Int @id
+  uId Int @db.SmallInt
+  u   U   @relation(fields: [uId], references: [id])
+}
+`
+    const { datamodel, plan } = fixture(schema)
+    expect(entityFile(plan, model(datamodel, 'P')).code).toContain(
+      '    public int UId { get; set; }\n',
+    )
+    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.UId)
+                .HasConversion<short>(v => checked((short)v), v => checked((int)v))
+                .HasColumnName("uId");`)
+  })
+
+  it('types an Int foreign key to a PostgreSQL @db.Oid key as the uint key', () => {
+    const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model U {
+  id Int @id @db.Oid
+  ps P[]
+}
+
+model P {
+  id  Int @id
+  uId Int
+  u   U   @relation(fields: [uId], references: [id])
+}
+`
+    const { datamodel, plan } = fixture(schema)
+    expect(entityFile(plan, model(datamodel, 'P')).code).toContain(
+      '    public uint UId { get; set; }\n',
+    )
+    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.UId)
+                .HasConversion<int>(v => checked((int)v), v => checked((uint)v))
                 .HasColumnName("uId");`)
   })
 
