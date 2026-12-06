@@ -271,14 +271,117 @@ function enumMappedDefault(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum
   return formatGoDefault(value?.dbName ?? field.default, field.type, field.kind)
 }
 
-// dbgenerated() is a raw DDL expression, valid on any column including the PK. It is kept as the
-// schema has it, escaped for the tag (escapeTagValue), so one that spans lines stays readable.
-function dbGeneratedDefault(field: DMMF.Field) {
-  const expression =
+// dbgenerated() is a raw DDL expression, valid on any column including the PK. GORM reads a
+// `default:` without both `(` and `)` as a value it fills in on create: on a string or enum field
+// it trims the `'` and `"` at either end, and on a number or bool field it parses it with strconv;
+// on any other field it puts it into the DDL as it is. So only a literal GORM fills in as the
+// database would is written bare: a single-quoted string, a number, TRUE/FALSE, or NULL (which
+// GORM writes as SQL). Everything else is SQL and is written in parentheses unless it already is
+// in one pair, so GORM puts it into the DDL as it is. One that holds both parentheses already is
+// SQL to GORM and is left as it is, except on MySQL, which needs the parentheses around any
+// expression default (`DEFAULT uuid()` is a syntax error there); elsewhere the database reports
+// such a default without them, and AutoMigrate would alter the column on every run to put them
+// back. An empty expression writes no default, as a bare dbgenerated() does. The result is escaped for the tag (escapeTagValue), so an
+// expression that spans lines stays readable.
+function dbGeneratedDefault(field: DMMF.Field, provider?: string) {
+  const raw =
     isFunctionDefault(field.default) && field.default.name === 'dbgenerated'
       ? field.default.args[0]
       : undefined
-  return typeof expression === 'string' ? escapeTagValue(expression) : null
+  if (typeof raw !== 'string') return null
+  const expression = raw.trim()
+  if (expression === '') return null
+  return escapeTagValue(
+    dbGeneratedLiteral(expression, field, provider) ?? dbGeneratedSql(expression, provider),
+  )
+}
+
+// What strconv.ParseInt (base 0, so no leading 0), ParseFloat and ParseBool read.
+const INTEGER_LITERAL = /^[+-]?(?:0|[1-9]\d*)$/u
+const NUMBER_LITERAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u
+const BOOLEAN_LITERAL = /^(?:true|TRUE|True|false|FALSE|False)$/u
+// A number the database writes into a text column as it is spelled (no `+`, exponent or trailing 0).
+const PLAIN_NUMBER = /^(?!-0$)-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/u
+const QUOTED_LITERAL = /^'((?:[^']|'')*)'$/u
+
+/** How GORM reads a field's `default:` without both parentheses (see dbGeneratedDefault). */
+function defaultValueKind(field: DMMF.Field) {
+  if (field.isList) return 'sql'
+  if (field.type === 'String' || field.kind === 'enum') return 'string'
+  if (field.type === 'Int' || field.type === 'BigInt') return 'int'
+  if (field.type === 'Float' || field.type === 'Decimal') return 'float'
+  return field.type === 'Boolean' ? 'bool' : 'sql'
+}
+
+// The literals GORM parses for a number or bool field.
+const PARSED_LITERALS = { int: INTEGER_LITERAL, float: NUMBER_LITERAL, bool: BOOLEAN_LITERAL }
+
+/** A dbgenerated() expression that is a literal, as the tag writes it; null for one that is SQL. */
+function dbGeneratedLiteral(expression: string, field: DMMF.Field, provider: string | undefined) {
+  if (expression.toLowerCase() === 'null') return expression
+  const kind = defaultValueKind(field)
+  if (kind === 'string') return stringLiteral(expression, provider)
+  if (kind !== 'sql') return PARSED_LITERALS[kind].test(expression) ? expression : null
+  const isLiteral =
+    QUOTED_LITERAL.test(expression) ||
+    NUMBER_LITERAL.test(expression) ||
+    BOOLEAN_LITERAL.test(expression)
+  return isLiteral ? expression : null
+}
+
+/** A literal on a string or enum field, as GORM fills it in; null for one it would not fill in so. */
+function stringLiteral(expression: string, provider: string | undefined) {
+  // The database writes TRUE as 'true' or '1', and 1e3 as '1000'.
+  if (PLAIN_NUMBER.test(expression)) return expression
+  const quoted = QUOTED_LITERAL.exec(expression)?.[1]
+  // MySQL reads a `\` in a string literal as an escape, which GORM's value would keep.
+  if (quoted === undefined || (provider === 'mysql' && quoted.includes('\\'))) return null
+  const value = quoted.replaceAll("''", "'")
+  // GORM's trim would also take a `'` or `"` at the value's own ends, so that is left to the SQL.
+  if (/^['"]|['"]$/u.test(value)) return null
+  // With both parentheses GORM puts the default into the DDL as it is, where the SQL quote doubles.
+  return value.includes('(') && value.includes(')') ? expression : `'${value}'`
+}
+
+/**
+ * A dbgenerated() expression that is SQL, in parentheses where GORM or MySQL needs them (see
+ * dbGeneratedDefault). One that ends in a comment is always put in them, with the `)` on a line of
+ * its own: GORM trims the line break, and the comment would take in the rest of the column's DDL.
+ */
+function dbGeneratedSql(expression: string, provider: string | undefined) {
+  const isMysql = provider === 'mysql'
+  const lastLine = expression.slice(expression.lastIndexOf('\n') + 1)
+  if (hasComment(lastLine, isMysql)) return `(${expression}\n)`
+  const isSqlToGorm = expression.includes('(') && expression.includes(')')
+  if ((isSqlToGorm && !isMysql) || isFullyParenthesized(expression, isMysql)) return expression
+  return `(${expression})`
+}
+
+// `--` and `/* */` start a comment, and on MySQL a `#` too.
+function hasComment(sql: string, isMysql: boolean) {
+  return /--|\/\*/u.test(sql) || (isMysql && sql.includes('#'))
+}
+
+// Parentheses inside a quoted string or identifier ('…', "…", `…`) are not counted. An expression
+// with a comment, which may hold a quote or a parenthesis of its own, is taken as not in one pair.
+function isFullyParenthesized(expression: string, isMysql: boolean) {
+  if (!expression.startsWith('(') || hasComment(expression, isMysql)) return false
+  let depth = 0
+  let quote: string | null = null
+  for (let i = 0; i < expression.length; i += 1) {
+    const c = expression[i]
+    if (quote !== null) {
+      if (c === quote) quote = null
+    } else if (c === "'" || c === '"' || c === '`') {
+      quote = c
+    } else if (c === '(') {
+      depth += 1
+    } else if (c === ')') {
+      depth -= 1
+      if (depth === 0) return i === expression.length - 1
+    }
+  }
+  return false
 }
 
 // A DateTime literal is written as the model writes the value (BeforeCreate fills it, so this
@@ -340,7 +443,7 @@ function gormDefault(
   // Prisma Migrate writes now() as DEFAULT CURRENT_TIMESTAMP; the hook fills the value all the same.
   const nowDefault = isNowDefault && isPostgresFamily(provider) ? 'CURRENT_TIMESTAMP' : null
   const value =
-    dbGeneratedDefault(field) ??
+    dbGeneratedDefault(field, provider) ??
     dateTimeDefault(field, provider) ??
     nowDefault ??
     (keepsLiteralDefault(field, isPk, isCompositePk) && !isNowDefault && field.isUpdatedAt !== true
@@ -360,7 +463,7 @@ function keepsLiteralDefault(field: DMMF.Field, isPk: boolean, isCompositePk: bo
 // GORM parses a number default into a float64 and inserts it bare where the field is zero, past
 // Money's numeric cast; in parentheses it is not parsed, and the column is left to its DEFAULT.
 function moneyDefault(value: string) {
-  return /^-?[\d.]+$/u.test(value) ? `(${value})` : value
+  return NUMBER_LITERAL.test(value) ? `(${value})` : value
 }
 
 // GORM makes an integer key auto-increment unless its tag says autoIncrement either way: a key
@@ -614,9 +717,6 @@ export function buildGormTags(
 ) {
   const columnName = field.dbName ?? field.name
   const defaultVal = gormDefault(field, isPk, isCompositePk, enums, provider)
-  // GORM joins a setting that ends in `\` with the next one, so such a default (a dbgenerated()
-  // expression) is the last setting; GORM reads the settings in any order.
-  const defaultSetting = defaultParts(defaultVal)
 
   const parts = [
     `column:${escapeTagValue(columnName)}`,
@@ -636,25 +736,17 @@ export function buildGormTags(
     !isScalarList(field, provider)
       ? 'serializer:json'
       : null,
-    ...defaultSetting.before,
+    defaultVal === null ? null : `default:${defaultVal}`,
     ...trackedTimeTags(field, fieldName),
     // A scalar list is a nullable array column in the table Prisma makes.
     field.isRequired && !field.isList && (!isPk || keyNeedsNotNull(field, provider))
       ? 'not null'
       : null,
-    ...defaultSetting.last,
   ].filter((p) => p !== null)
 
   return goTagLiteral(
     `gorm:"${parts.join(';')}" json:"${escapeTagValue(jsonTagName(columnName, fieldName))}"`,
   )
-}
-
-// The default setting, in its place among the others or, where it ends in `\`, after them all.
-function defaultParts(defaultVal: string | null) {
-  if (defaultVal === null) return { before: [], last: [] }
-  const part = `default:${defaultVal}`
-  return defaultVal.endsWith('\\') ? { before: [], last: [part] } : { before: [part], last: [] }
 }
 
 // The json name of a column: a lone `-` means "leave the field out" to encoding/json, so it is

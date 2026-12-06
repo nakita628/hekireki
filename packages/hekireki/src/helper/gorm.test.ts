@@ -140,6 +140,130 @@ describe('buildGormTags', () => {
     )
   })
 
+  // GORM reads a default without both parentheses as a value it fills in, so only a literal is
+  // written bare and any other dbgenerated() expression is put in parentheses. (#281)
+  it('writes a dbgenerated() literal bare and wraps any other expression in parentheses', () => {
+    const field = (expression: string, type = 'String', kind = 'scalar') =>
+      ({
+        name: 'owner',
+        kind,
+        type,
+        isRequired: true,
+        isId: false,
+        isUnique: false,
+        isList: false,
+        isUpdatedAt: false,
+        hasDefaultValue: true,
+        default: { name: 'dbgenerated', args: [expression] },
+      }) as any
+    const tag = (f: unknown, provider = 'postgresql') =>
+      buildGormTags(f as any, false, false, [], [], provider)
+    expect([
+      // Literals GORM fills in.
+      tag(field("'abc'")),
+      tag(field("'it''s'")),
+      tag(field('5')),
+      tag(field('-1.5')),
+      tag(field('NULL')),
+      tag(field('  ')),
+      tag(field('5', 'Int')),
+      tag(field('false', 'Boolean')),
+      tag(field('1e3', 'Float')),
+      tag(field("'admin'", 'Role', 'enum')),
+      // A quoted literal on a column GORM does not unquote is SQL to it, so its `''` stays.
+      tag(field("'it''s'", 'DateTime')),
+      tag({ ...field(`'{"it''s"}'`), isList: true }),
+      // A literal with both parentheses is SQL to GORM, so it keeps its doubled quote.
+      tag(field("'it''s (x)'")),
+      // A value GORM's trim would cut at the ends is left to the SQL.
+      tag(field("'''a'''")),
+      tag(field(`'"x"'`)),
+      // SQL.
+      tag(field('CURRENT_USER')),
+      tag(field("'a'::text || 'b'")),
+      tag(field('\'admin\'::"Role"', 'Role', 'enum')),
+      tag(field('uuid()'), 'mysql'),
+      tag(field('"abc"'), 'mysql'),
+      tag(field("'(' || CURRENT_USER || ')'"), 'mysql'),
+      tag(field('(a) || (b)'), 'mysql'),
+      tag(field("('(' || x)")),
+      tag(field('1 + 1', 'Int')),
+      tag(field('true AND false', 'Boolean')),
+      // A literal GORM would not fill in as the database does: strconv fails on it or reads it
+      // otherwise (010 as octal), the database spells it otherwise in a text column, or MySQL
+      // reads its backslash as an escape.
+      tag(field("'5'", 'Int')),
+      tag(field('1.5', 'Int')),
+      tag(field('010', 'Int')),
+      tag(field('TRUE', 'Int')),
+      tag(field('5', 'Boolean')),
+      tag(field('TRUE')),
+      tag(field('1e5')),
+      tag(field('+5')),
+      tag(field('1.50')),
+      tag(field(String.raw`'a\b'`), 'mysql'),
+      // A comment at the end would take in the rest of the column's DDL, and one that holds a
+      // quote is not read for parentheses.
+      tag(field('0 -- zero\n')),
+      tag(field('gen_random_uuid() -- id\n')),
+      tag(field('0 # zero\n'), 'mysql'),
+      tag(field("(a -- it's\n) || (b -- it's\n)"), 'mysql'),
+      tag(field("(a # it's\n) || (b # it's\n)"), 'mysql'),
+      // A money column's number is put in parentheses past Money's float64.
+      tag({ ...field('1e3', 'Decimal'), nativeType: ['Money', []] }),
+      // Outside MySQL, an expression with both parentheses is SQL to GORM and is left as it is,
+      // as the database reports it.
+      tag(field('gen_random_uuid()')),
+      tag(field("'(' || CURRENT_USER || ')'")),
+      tag(field('(a) || (b)')),
+    ]).toStrictEqual([
+      String.raw`${'`'}gorm:"column:owner;default:'abc';not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;default:'it's';not null" json:"owner"${'`'}`,
+      '`gorm:"column:owner;default:5;not null" json:"owner"`',
+      '`gorm:"column:owner;default:-1.5;not null" json:"owner"`',
+      '`gorm:"column:owner;default:NULL;not null" json:"owner"`',
+      '`gorm:"column:owner;not null" json:"owner"`',
+      '`gorm:"column:owner;size:32;default:5;not null" json:"owner"`',
+      '`gorm:"column:owner;default:false;not null" json:"owner"`',
+      '`gorm:"column:owner;type:double precision;default:1e3;not null" json:"owner"`',
+      String.raw`${'`'}gorm:"column:owner;default:'admin';not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;type:timestamp(3);default:'it''s';not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;type:text[];default:'{\"it''s\"}'" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;default:'it''s (x)';not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;default:('''a''');not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;default:('\"x\"');not null" json:"owner"${'`'}`,
+      '`gorm:"column:owner;default:(CURRENT_USER);not null" json:"owner"`',
+      String.raw`${'`'}gorm:"column:owner;default:('a'::text || 'b');not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;default:('admin'::\"Role\");not null" json:"owner"${'`'}`,
+      '`gorm:"column:owner;type:varchar(191);default:(uuid());not null" json:"owner"`',
+      String.raw`${'`'}gorm:"column:owner;type:varchar(191);default:(\"abc\");not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;type:varchar(191);default:('(' || CURRENT_USER || ')');not null" json:"owner"${'`'}`,
+      '`gorm:"column:owner;type:varchar(191);default:((a) || (b));not null" json:"owner"`',
+      String.raw`${'`'}gorm:"column:owner;default:('(' || x);not null" json:"owner"${'`'}`,
+      '`gorm:"column:owner;size:32;default:(1 + 1);not null" json:"owner"`',
+      '`gorm:"column:owner;default:(true AND false);not null" json:"owner"`',
+      String.raw`${'`'}gorm:"column:owner;size:32;default:('5');not null" json:"owner"${'`'}`,
+      '`gorm:"column:owner;size:32;default:(1.5);not null" json:"owner"`',
+      '`gorm:"column:owner;size:32;default:(010);not null" json:"owner"`',
+      '`gorm:"column:owner;size:32;default:(TRUE);not null" json:"owner"`',
+      '`gorm:"column:owner;default:(5);not null" json:"owner"`',
+      '`gorm:"column:owner;default:(TRUE);not null" json:"owner"`',
+      '`gorm:"column:owner;default:(1e5);not null" json:"owner"`',
+      '`gorm:"column:owner;default:(+5);not null" json:"owner"`',
+      '`gorm:"column:owner;default:(1.50);not null" json:"owner"`',
+      String.raw`${'`'}gorm:"column:owner;type:varchar(191);default:('a\\b');not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;default:(0 -- zero\n);not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;default:(gen_random_uuid() -- id\n);not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;type:varchar(191);default:(0 # zero\n);not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;type:varchar(191);default:((a -- it's\n) || (b -- it's\n));not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;type:varchar(191);default:((a # it's\n) || (b # it's\n));not null" json:"owner"${'`'}`,
+      '`gorm:"column:owner;type:money;default:(1e3);not null" json:"owner"`',
+      '`gorm:"column:owner;default:gen_random_uuid();not null" json:"owner"`',
+      String.raw`${'`'}gorm:"column:owner;default:'(' || CURRENT_USER || ')';not null" json:"owner"${'`'}`,
+      '`gorm:"column:owner;default:(a) || (b);not null" json:"owner"`',
+    ])
+  })
+
   it('writes a dbgenerated() expression that spans lines on one line Go can read', () => {
     const field = (expression: string) =>
       ({
@@ -154,7 +278,8 @@ describe('buildGormTags', () => {
         hasDefaultValue: true,
         default: { name: 'dbgenerated', args: [expression] },
       }) as any
-    // The line breaks are written \n, which reflect.StructTag gives back as they were.
+    // The line breaks are written \n, which reflect.StructTag gives back as they were. The
+    // expression is trimmed, as GORM trims it.
     expect(
       buildGormTags(
         field(
@@ -167,7 +292,7 @@ describe('buildGormTags', () => {
         'postgresql',
       ),
     ).toBe(
-      String.raw`${'`'}gorm:"column:classification;default:\nCASE\n    WHEN (kind = 'Loan') THEN 'liability'::text\n    ELSE 'asset'::text\nEND" json:"classification"${'`'}`,
+      String.raw`${'`'}gorm:"column:classification;default:CASE\n    WHEN (kind = 'Loan') THEN 'liability'::text\n    ELSE 'asset'::text\nEND" json:"classification"${'`'}`,
     )
     // A `;`, a `"`, a tab and a `--` comment's line end are escaped for the tag.
     expect(
@@ -204,7 +329,8 @@ describe('buildGormTags', () => {
     )
   })
 
-  it('writes a dbgenerated() default ending in a backslash last, as GORM joins it to the next setting', () => {
+  // GORM joins a setting that ends in `\` with the next one; in parentheses the expression ends in `)`.
+  it('writes a dbgenerated() expression ending in a backslash in parentheses, which GORM reads as one setting', () => {
     const field = (expression: string) =>
       ({
         name: 'path',
@@ -219,10 +345,10 @@ describe('buildGormTags', () => {
         default: { name: 'dbgenerated', args: [expression] },
       }) as any
     expect(buildGormTags(field('x\\'), false, false, [], [], 'postgresql')).toBe(
-      String.raw`${'`'}gorm:"column:path;size:32;not null;default:x\\" json:"path"${'`'}`,
+      String.raw`${'`'}gorm:"column:path;size:32;default:(x\\);not null" json:"path"${'`'}`,
     )
     expect(buildGormTags(field('x + 1'), false, false, [], [], 'postgresql')).toBe(
-      '`gorm:"column:path;size:32;default:x + 1;not null" json:"path"`',
+      '`gorm:"column:path;size:32;default:(x + 1);not null" json:"path"`',
     )
   })
 
