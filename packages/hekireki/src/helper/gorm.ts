@@ -2155,8 +2155,8 @@ function standardImports(
 }
 
 // What the types written beside the models use of the standard library: each is a Valuer and a
-// Scanner that reports with fmt; the date types, ScalarList and Money parse numbers, and split
-// text where they read a time of day, a list or an amount.
+// Scanner that reports with fmt; the date types, ScalarList and Money parse numbers (BitBool a
+// bool's text), and split text where they read a time of day, a list or an amount.
 function typeImportUses(
   types: readonly string[],
   lists: boolean,
@@ -2167,9 +2167,9 @@ function typeImportUses(
     readonly bitBool: boolean
   },
 ) {
-  const parses = types.length > 0 || held.scalarList || held.money
+  const parses = types.length > 0 || held.scalarList || held.money || held.bitBool
   return {
-    valuers: parses || held.plainJson || held.bitBool,
+    valuers: parses || held.plainJson,
     parses,
     splits: types.includes('TimeOfDay') || lists || held.scalarList || held.money,
   }
@@ -2378,7 +2378,8 @@ export function generateNativeTypes(models: readonly DMMF.Model[], provider?: st
 
 /**
  * The type a MySQL `Boolean @db.Bit(1)` is held in: go-sql-driver returns a BIT(1) as a byte (or
- * the text "0"/"1", or an integer), which Scan reads, and Value writes the bit as the integer 0 or
+ * the text "0"/"1", or an integer), which Scan reads (other text as strconv.ParseBool reads it, so
+ * "false" is false), and Value writes the bit as the integer 0 or
  * 1, which MySQL compares with a BIT as its number (a byte would be compared as a string). Its
  * GORM data type is bool, so a `default:true` is read as the bool GORM fills in on create.
  */
@@ -2409,9 +2410,20 @@ export function generateBitBoolType(models: readonly DMMF.Model[], provider?: st
     '\tcase nil:',
     '\t\t*b = false',
     '\tcase []byte:',
-    "\t\t*b = len(value) > 0 && value[len(value)-1] != 0 && value[len(value)-1] != '0'",
+    '\t\treturn b.Scan(string(value))',
     '\tcase string:',
-    "\t\t*b = len(value) > 0 && value[len(value)-1] != 0 && value[len(value)-1] != '0'",
+    '\t\tswitch value {',
+    '\t\tcase "\\x00", "0":',
+    '\t\t\t*b = false',
+    '\t\tcase "\\x01", "1":',
+    '\t\t\t*b = true',
+    '\t\tdefault:',
+    '\t\t\tparsed, err := strconv.ParseBool(value)',
+    '\t\t\tif err != nil {',
+    '\t\t\t\treturn fmt.Errorf("a BIT(1) column held %q", value)',
+    '\t\t\t}',
+    '\t\t\t*b = BitBool(parsed)',
+    '\t\t}',
     '\tcase int64:',
     '\t\t*b = value != 0',
     '\tcase uint64:',

@@ -121,8 +121,11 @@ at all and fails generation; make it a list of `@db.Decimal`.
 
 On MySQL, `hekireki-gorm` makes a `Boolean @db.Bit(1)` the `bit(1)` Prisma Migrate makes, held in
 `BitBool`, a named `bool` written beside the models: go-sql-driver returns a BIT(1) as a byte,
-which a Go `bool` cannot scan. Code that assigns such a field a `bool` variable converts it
-(`BitBool(v)`). One limitation: MySQL reports a BIT(1) default as `b'1'`, which GORM's migrator
+which a Go `bool` cannot scan. These fields were a `bool` before, so code that assigns one a
+`bool` variable converts it: `BitBool(v)`, or `b := BitBool(v)` and `&b` for a `*BitBool` (an
+optional field, or one with `@default(true)`). On a database an earlier `AutoMigrate` made, the
+next one alters the column from `tinyint(1)` to `bit(1)`, which fails in strict mode on a stored
+value other than 0 or 1. One limitation: MySQL reports a BIT(1) default as `b'1'`, which GORM's migrator
 does not read as `true`, so every `AutoMigrate` alters a column with `@default(true)` to the same
 default (`ALTER TABLE ... MODIFY ... DEFAULT true`). The ALTER changes nothing; a `@default(false)`
 column is left alone.

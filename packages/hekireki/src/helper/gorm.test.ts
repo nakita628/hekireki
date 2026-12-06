@@ -2399,6 +2399,7 @@ model Flag {
 import (
 	"database/sql/driver"
 	"fmt"
+	"strconv"
 )
 
 type Flag struct {
@@ -2436,9 +2437,20 @@ func (b *BitBool) Scan(src any) error {
 	case nil:
 		*b = false
 	case []byte:
-		*b = len(value) > 0 && value[len(value)-1] != 0 && value[len(value)-1] != '0'
+		return b.Scan(string(value))
 	case string:
-		*b = len(value) > 0 && value[len(value)-1] != 0 && value[len(value)-1] != '0'
+		switch value {
+		case "\\x00", "0":
+			*b = false
+		case "\\x01", "1":
+			*b = true
+		default:
+			parsed, err := strconv.ParseBool(value)
+			if err != nil {
+				return fmt.Errorf("a BIT(1) column held %q", value)
+			}
+			*b = BitBool(parsed)
+		}
 	case int64:
 		*b = value != 0
 	case uint64:
