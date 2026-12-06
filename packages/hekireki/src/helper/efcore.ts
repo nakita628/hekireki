@@ -490,7 +490,7 @@ function fieldMapping(field: DMMF.Field, names: Names, provider: Provider) {
   if (provider === 'mysql') {
     return (
       (native
-        ? (mysqlNumericMapping(field.type, native[0]) ?? mysqlNativeMapping(...native))
+        ? (mysqlNumericMapping(field.type, ...native) ?? mysqlNativeMapping(...native))
         : null) ?? mysqlScalarMapping(field.type)
     )
   }
@@ -674,7 +674,14 @@ const MYSQL_NUMERIC: {
   Bit: { type: 'Boolean', make: () => mapping('bool', true, [columnType('bit(1)')]) },
 }
 
-function mysqlNumericMapping(type: string, nativeName: string) {
+// A `Bytes @db.Bit(n)`, which both MySQL providers map to a ulong, as they map any bit(n); a byte
+// array would be their longblob, which MySQL cannot index without a prefix.
+function mysqlBitBytesMapping(length: string | null) {
+  return mapping('ulong', true, [columnType(`bit(${length ?? '1'})`)])
+}
+
+function mysqlNumericMapping(type: string, nativeName: string, args: readonly string[]) {
+  if (type === 'Bytes' && nativeName === 'Bit') return mysqlBitBytesMapping(lengthArg(args))
   const numeric = MYSQL_NUMERIC[nativeName]
   return numeric?.type === type ? numeric.make() : null
 }
@@ -930,6 +937,14 @@ const CLR_LITERAL: { readonly [clr: string]: (value: string | number | boolean) 
         : null,
   }
 
+// A Bytes default (the base64 of the bytes) for a MySQL bit(n) held in a ulong: the big-endian number
+// of the bytes, as MySQL reads a byte string into a bit column. Null past what a ulong holds.
+function bitBytesLiteral(value: string | number | boolean) {
+  if (typeof value !== 'string') return null
+  const hex = Buffer.from(value, 'base64').toString('hex').replace(/^0+/u, '')
+  return hex.length > 16 ? null : `${BigInt(`0x${hex || '0'}`)}UL`
+}
+
 function enumLiteral(
   value: string | number | boolean,
   field: DMMF.Field,
@@ -956,6 +971,7 @@ function literal(
   if (clr.temporal !== null) {
     return typeof value === 'string' ? temporalLiteral(value, clr.temporal) : null
   }
+  if (field.type === 'Bytes' && clr.clr === 'ulong') return bitBytesLiteral(value)
   const spell = CLR_LITERAL[clr.clr]
   if (spell !== undefined) return spell(value)
   if (clr.clr === typeRef(CS.Guid) && typeof value === 'string') {
@@ -1058,6 +1074,8 @@ function defaultPlan(
   if (expr !== null) {
     return { kind: 'literal', expr, sql: isTemporal ? sqlString(sqlTimestamp(def)) : null }
   }
+  // Prisma Migrate writes no DEFAULT for a bit(n) Bytes, and its base64 is no bit value.
+  if (field.type === 'Bytes' && clr.clr === 'ulong') return null
   // A value with no trusted C# spelling (a bit string, a time with a time zone) stays a database
   // default: EF Core then leaves the column out of an INSERT for a new entity.
   const text = isTemporal ? sqlTimestamp(def) : String(def)

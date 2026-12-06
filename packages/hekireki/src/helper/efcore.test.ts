@@ -4253,6 +4253,115 @@ model F {
   })
 })
 
+// Both MySQL providers map a bit(n) column to a ulong; a byte[] would be their longblob, which MySQL
+// cannot index without a prefix (#402).
+describe('EF Core on a MySQL Bytes @db.Bit(n)', () => {
+  it('types it as the ulong its bit(n) column maps to, its default the big-endian number of the bytes', () => {
+    const schema = `
+datasource db {
+  provider = "mysql"
+}
+
+model Flags {
+  id    Int    @id
+  bits  Bytes  @default("AQI=") @db.Bit(16)
+  one   Bytes  @default("AAE=") @db.Bit(1)
+  wide  Bytes  @default("//////////8=") @db.Bit(64)
+  big   Bytes  @default("////////////") @db.Bit(64)
+  mask  Bytes? @db.Bit(4)
+
+  @@index([bits])
+}
+`
+    const { datamodel, plan } = fixture(schema, { ...DEFAULT_OPTIONS, provider: 'mysql' })
+    expect(entityFile(plan, model(datamodel, 'Flags')).code).toBe(`#nullable enable
+
+namespace Models;
+
+public partial class Flags
+{
+    public int Id { get; set; }
+
+    public ulong Bits { get; set; } = 258UL;
+
+    public ulong One { get; set; } = 1UL;
+
+    public ulong Wide { get; set; } = 18446744073709551615UL;
+
+    public ulong Big { get; set; }
+
+    public ulong? Mask { get; set; }
+}
+`)
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<Flags> Flags { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Flags>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Flags_pkey");
+
+            entity.ToTable("Flags");
+
+            entity.HasIndex(e => e.Bits, "Flags_bits_idx");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.Bits)
+                .ValueGeneratedNever()
+                .HasDefaultValue(258UL)
+                .HasColumnType("bit(16)")
+                .HasColumnName("bits");
+            entity.Property(e => e.One)
+                .ValueGeneratedNever()
+                .HasDefaultValue(1UL)
+                .HasColumnType("bit(1)")
+                .HasColumnName("one");
+            entity.Property(e => e.Wide)
+                .ValueGeneratedNever()
+                .HasDefaultValue(18446744073709551615UL)
+                .HasColumnType("bit(64)")
+                .HasColumnName("wide");
+            entity.Property(e => e.Big)
+                .HasColumnType("bit(64)")
+                .HasColumnName("big");
+            entity.Property(e => e.Mask)
+                .HasColumnType("bit(4)")
+                .HasColumnName("mask");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
+  })
+})
+
 // Pomelo maps each MySQL integer and float column to a CLR type of its own: in any other, EF Core
 // casts unchecked and writes an out-of-range value as another number.
 describe('EF Core on MySQL integer and float columns', () => {
