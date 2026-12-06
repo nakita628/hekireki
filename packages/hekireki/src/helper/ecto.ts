@@ -107,13 +107,15 @@ function isUniqueIdentifierColumn(field: DMMF.Field) {
   return field.type === 'String' && field.nativeType?.[0] === 'UniqueIdentifier'
 }
 
-// The Ecto type of a uniqueidentifier: :binary_id, unless Ecto fills it (a uuid() default), which
-// :binary_id cannot take outside a key, so the type the adapter maps :binary_id to.
-function uniqueIdentifierType(field: DMMF.Field) {
+// The Ecto type of a uniqueidentifier: Tds.Ecto.UUID, the type the adapter maps :binary_id to,
+// whose cast refuses what is not a GUID, where :binary_id takes any binary and the insert then
+// raises. A key, a foreign key or a field a foreign key references stays :binary_id, as the keys
+// that match it are, unless Ecto fills it (a uuid() default), which :binary_id cannot take
+// outside @primary_key.
+function uniqueIdentifierType(field: DMMF.Field, isKey: boolean) {
   const def = field.default
-  return typeof def === 'object' && def !== null && 'name' in def && def.name === 'uuid'
-    ? 'Tds.Ecto.UUID'
-    : 'binary_id'
+  const isFilled = typeof def === 'object' && def !== null && 'name' in def && def.name === 'uuid'
+  return isKey && !isFilled ? 'binary_id' : 'Tds.Ecto.UUID'
 }
 
 // Ecto type references are atoms (:binary_id) or modules (Ecto.UUID).
@@ -1041,12 +1043,13 @@ const NO_PRIMARY_KEY: EctoPrimaryKey = {
   foreignKeyType: null,
 }
 
-// The Ecto type of a scalar field, by its Prisma type and the column Prisma makes of it.
-function scalarEctoType(f: DMMF.Field, modulePrefix: string) {
+// The Ecto type of a scalar field, by its Prisma type and the column Prisma makes of it. `isKey`
+// is whether the field is a key, a foreign key or referenced by one.
+function scalarEctoType(f: DMMF.Field, modulePrefix: string, isKey: boolean) {
   if (f.type === 'DateTime') return `${modulePrefix}${dateTimeModule(f)}`
   if (f.type === 'Json') return `${modulePrefix}PrismaJson`
   if (isInetColumn(f)) return `${modulePrefix}PrismaInet`
-  if (isUniqueIdentifierColumn(f)) return uniqueIdentifierType(f)
+  if (isUniqueIdentifierColumn(f)) return uniqueIdentifierType(f, isKey)
   return isUuidColumn(f) ? 'Ecto.UUID' : prismaTypeToEctoType(f.type)
 }
 
@@ -1055,7 +1058,8 @@ function typeSpecField(f: DMMF.Field) {
   if (f.kind === 'enum') {
     return `${makeSnakeCase(f.name)}: atom()${nullSuffix}`
   }
-  const baseTypeSpec = ectoTypeToTypespec(scalarEctoType(f, ''))
+  // Every Ecto type a field can have of one column has one typespec, whether it is a key or not.
+  const baseTypeSpec = ectoTypeToTypespec(scalarEctoType(f, '', false))
   const typeSpec = f.isList ? `[${baseTypeSpec}]` : baseTypeSpec
   return `${makeSnakeCase(f.name)}: ${typeSpec}${nullSuffix}`
 }
@@ -1126,6 +1130,7 @@ function enumSchemaFieldLines(
 function schemaFieldLines(
   f: DMMF.Field,
   keyFieldNames: ReadonlySet<string>,
+  relationKeyNames: ReadonlySet<string>,
   enumMap: EnumValues,
   appName: string,
 ) {
@@ -1136,7 +1141,8 @@ function schemaFieldLines(
     return enumSchemaFieldLines(f, snakeName, sourceOpt, enumMap.get(f.type) ?? [])
   }
   const primary = keyFieldNames.has(f.name) ? ', primary_key: true' : ''
-  const type = formatEctoType(scalarEctoType(f, `${appName}.`))
+  const isKey = keyFieldNames.has(f.name) || relationKeyNames.has(f.name)
+  const type = formatEctoType(scalarEctoType(f, `${appName}.`, isKey))
   const ectoType = f.isList ? `{:array, ${type}}` : type
   const defaultOpt = ectoDefaultOption(f)
   const defaultClause = defaultOpt === null ? '' : `, ${defaultOpt}`
@@ -1263,6 +1269,17 @@ function ectoSchema(model: DMMF.Model, ctx: EctoContext) {
   const associations = getAssociations(model, ctx.contextModels, appName)
 
   const belongsToFkFields = new Set(associations.belongsTo.map((a) => a.foreignKey))
+  // The fields of a foreign key, and those a foreign key of this or another model references.
+  const relationKeyNames = new Set([
+    ...model.fields.flatMap((f) => f.relationFromFields ?? []),
+    ...ctx.contextModels.flatMap((m) =>
+      m.fields.flatMap((f) =>
+        f.type === model.name && (f.relationFromFields?.length ?? 0) > 0
+          ? (f.relationToFields ?? [])
+          : [],
+      ),
+    ),
+  ])
 
   const schemaFieldsRaw = fields.filter(
     (f) =>
@@ -1299,7 +1316,9 @@ function ectoSchema(model: DMMF.Model, ctx: EctoContext) {
     ...typeSpecLines(appName, pk, keyFieldNames, schemaFieldsRaw, timestamps.types, associations),
     '',
     `  schema "${model.dbName ?? model.name}" do`,
-    ...schemaFieldsRaw.flatMap((f) => schemaFieldLines(f, keyFieldNames, ctx.enumMap, appName)),
+    ...schemaFieldsRaw.flatMap((f) =>
+      schemaFieldLines(f, keyFieldNames, relationKeyNames, ctx.enumMap, appName),
+    ),
     ...keys.flatMap(({ a, key }) => keyFieldLines(a, key)),
     ...keys.flatMap(({ a, key }) => belongsToLines(a, key, pk, appName, relationComments(a.name))),
     ...associations.hasOne.flatMap((a) =>
