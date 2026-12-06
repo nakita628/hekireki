@@ -1647,9 +1647,10 @@ function mysqlJsonLoad(json: string, flavor: 'mysql' | 'mariadb' | undefined) {
  * The type a `String @db.Inet` field is kept in: the address as the text Prisma Client reads and
  * writes (`10.0.0.1`, `10.0.0.0/8`), sent to Postgrex as the `%Postgrex.INET{}` it takes for an inet
  * column, and read back as that text, with no netmask for a single host as PostgreSQL prints it. A
- * cast holds the text as it will read back, and refuses what PostgreSQL's inet refuses: a netmask
- * past the address's bits, or an IPv6 zone. The struct is written as a map, so the module compiles
- * without Postgrex.
+ * cast holds the text as it will read back, and refuses what PostgreSQL's inet refuses (a netmask
+ * past the address's bits, or an IPv6 zone) and also the abbreviated or zero-padded IPv4 forms inet
+ * takes (`10/8`, `010.0.0.1`): only the canonical form is taken. The struct is written as a map, so
+ * the module compiles without Postgrex.
  *
  * @param app - The module the schemas are under.
  * @returns The Elixir source of the type.

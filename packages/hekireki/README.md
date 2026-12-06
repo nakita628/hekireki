@@ -597,7 +597,9 @@ keeps every MySQL string as it is, and `mysqlFlavor = "mariadb"` decodes every M
 A `String @db.Inet` is kept in `PrismaInet`, written alongside them as well: Postgrex sends an
 `inet` column only from a `%Postgrex.INET{}`, so a `:string` field could not insert an address. The
 field holds the address as the text Prisma Client reads and writes (`10.0.0.1`, `10.0.0.0/8`),
-and an address that is not one is refused by the changeset's cast.
+and an address that is not one is refused by the changeset's cast. It takes an address in its
+canonical form only: `10.0.0.0/8`, not PostgreSQL's abbreviated `10/8` or zero-padded octets such
+as `010.0.0.1`, which the cast refuses (and an `@default` written that way does not compile).
 
 A `uuid()` or `uuid(7)` key without `@db.Uuid` or `@db.UniqueIdentifier` is a text column, so it
 is a `:string` key that `Repo.insert/2` fills with `Ecto.UUID.generate()` (`generate(version: 7)`
