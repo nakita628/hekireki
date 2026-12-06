@@ -3,14 +3,17 @@
 harness/gorm/model/models.go
 harness/sea-orm/src/entities/
 harness/sqlalchemy/models.py
+harness/sqlalchemy/edge/
 harness/pydantic/models.py
 harness/django/app/models.py
 harness/ecto/lib/
 harness/drizzle/schema.ts
+harness/drizzle/edge/
 harness/kysely/types.ts
 harness/activerecord/models/
 harness/activerecord/config/
 harness/eloquent/models/
+harness/eloquent/enum-key/
 harness/atlas/schema.hcl
 harness/efcore/Models/
 harness/efcore/Edge/

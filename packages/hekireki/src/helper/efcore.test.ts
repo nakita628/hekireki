@@ -3779,8 +3779,9 @@ model T {
                 .HasColumnName("raw");`)
   })
 
-  // MySQL indexes a TEXT or BLOB column only by a prefix, which the context does not give.
-  it('leaves an indexed MySQL TEXT or BLOB column to Pomelo', () => {
+  // MySQL indexes a TEXT or BLOB column, and a column given a length:, by a prefix of it, which
+  // Pomelo's HasPrefixLength writes: 0 for a whole column, none where the length covers it.
+  it('writes a MySQL index prefix with HasPrefixLength, and keeps the TEXT and BLOB store types', () => {
     const { plan } = fixture(
       `
 datasource db {
@@ -3788,21 +3789,98 @@ datasource db {
 }
 
 model T {
-  id   Int    @id
-  body String @db.Text
-  lt   String @db.LongText
-  raw  Bytes
+  id    Int    @id
+  title String
+  body  String @db.Text
+  lt    String @db.LongText
+  raw   Bytes
+  uq    String @unique(length: 50) @db.Text
+  whole String @db.VarChar(40)
 
   @@index([body(length: 100)])
+  @@index([title, body(length: 100)])
+  @@index([title(length: 10, sort: Desc)])
   @@index([lt(length: 50), raw(length: 8)])
+  @@index([whole(length: 40)])
+}
+
+model K {
+  code String @id(length: 10) @db.Text
+}
+
+model C {
+  a String @db.Text
+  b Int
+
+  @@id([a(length: 20), b])
+}
+
+model P {
+  id   Int    @id
+  slug String @db.Text
+  kids Kid[]
+
+  @@unique([slug(length: 30)])
+}
+
+model Kid {
+  id   Int    @id
+  slug String @db.Text
+  p    P      @relation(fields: [slug], references: [slug])
 }
 `,
       { ...DEFAULT_OPTIONS, provider: 'mysql' },
     )
-    expect(contextFile(plan).code)
-      .toContain(`            entity.Property(e => e.Body).HasColumnName("body");
-            entity.Property(e => e.Lt).HasColumnName("lt");
-            entity.Property(e => e.Raw).HasColumnName("raw");`)
+    const code = contextFile(plan).code
+    expect(code).toContain(`            entity.HasIndex(e => e.Uq, "T_uq_key")
+                .IsUnique()
+                .HasPrefixLength(50);
+
+            entity.HasIndex(e => e.Body, "T_body_idx").HasPrefixLength(100);
+
+            entity.HasIndex(e => new { e.Title, e.Body }, "T_title_body_idx").HasPrefixLength(0, 100);
+
+            entity.HasIndex(e => e.Title, "T_title_idx")
+                .IsDescending(true)
+                .HasPrefixLength(10);
+
+            entity.HasIndex(e => new { e.Lt, e.Raw }, "T_lt_raw_idx").HasPrefixLength(50, 8);
+
+            entity.HasIndex(e => e.Whole, "T_whole_idx");`)
+    expect(code).toContain(`            entity.Property(e => e.Body)
+                .HasColumnType("text")
+                .HasColumnName("body");
+            entity.Property(e => e.Lt)
+                .HasColumnType("longtext")
+                .HasColumnName("lt");
+            entity.Property(e => e.Raw)
+                .HasColumnType("longblob")
+                .HasColumnName("raw");`)
+    expect(code).toContain(`            entity.HasKey(e => e.Code)
+                .HasName("K_pkey")
+                .HasPrefixLength(10);`)
+    expect(code).toContain(`            entity.HasKey(e => new { e.A, e.B })
+                .HasName("C_pkey")
+                .HasPrefixLength(20, 0);`)
+    expect(code).toContain(`            entity.HasAlternateKey(e => e.Slug)
+                .HasName("P_slug_key")
+                .HasPrefixLength(30);`)
+  })
+
+  it('writes no prefix on PostgreSQL, which indexes a whole column', () => {
+    const { plan } = fixture(`
+datasource db {
+  provider = "postgresql"
+}
+
+model T {
+  id   Int    @id
+  body String
+
+  @@index([body])
+}
+`)
+    expect(contextFile(plan).code).not.toContain('HasPrefixLength')
   })
 
   // MySQL refuses DEFAULT CURRENT_TIMESTAMP on a DATETIME(3): "Invalid default value". (#196)
@@ -4143,5 +4221,697 @@ model Field {
       })
       expect(contextFile(plan).code).not.toContain('WideNumeric')
     }
+  })
+})
+
+describe('EF Core on a MySQL Boolean @db.Bit(1)', () => {
+  it('keeps a bool and gives it the bit(1) store type Prisma makes', () => {
+    const schema = `
+datasource db {
+  provider = "mysql"
+}
+
+model F {
+  id   Int     @id
+  on   Boolean @default(true) @db.Bit(1)
+  off  Boolean @db.Bit(1)
+}
+`
+    const { datamodel, plan } = fixture(schema, { ...DEFAULT_OPTIONS, provider: 'mysql' })
+    expect(entityFile(plan, model(datamodel, 'F')).code).toContain(
+      '    public bool On { get; set; } = true;\n',
+    )
+    const context = contextFile(plan).code
+    expect(context).toContain(`            entity.Property(e => e.On)
+                .ValueGeneratedNever()
+                .HasDefaultValue(true)
+                .HasColumnType("bit(1)")
+                .HasColumnName("on");
+            entity.Property(e => e.Off)
+                .HasColumnType("bit(1)")
+                .HasColumnName("off");`)
+  })
+})
+
+// Both MySQL providers map a bit(n) column to a ulong; a byte[] would be their longblob, which MySQL
+// cannot index without a prefix (#402).
+describe('EF Core on a MySQL Bytes @db.Bit(n)', () => {
+  it('types it as the ulong its bit(n) column maps to, its default the big-endian number of the bytes', () => {
+    const schema = `
+datasource db {
+  provider = "mysql"
+}
+
+model Flags {
+  id    Int    @id
+  bits  Bytes  @default("AQI=") @db.Bit(16)
+  one   Bytes  @default("AAE=") @db.Bit(1)
+  wide  Bytes  @default("//////////8=") @db.Bit(64)
+  big   Bytes  @default("////////////") @db.Bit(64)
+  mask  Bytes? @db.Bit(4)
+
+  @@index([bits])
+}
+`
+    const { datamodel, plan } = fixture(schema, { ...DEFAULT_OPTIONS, provider: 'mysql' })
+    expect(entityFile(plan, model(datamodel, 'Flags')).code).toBe(`#nullable enable
+
+namespace Models;
+
+public partial class Flags
+{
+    public int Id { get; set; }
+
+    public ulong Bits { get; set; } = 258UL;
+
+    public ulong One { get; set; } = 1UL;
+
+    public ulong Wide { get; set; } = 18446744073709551615UL;
+
+    public ulong Big { get; set; }
+
+    public ulong? Mask { get; set; }
+}
+`)
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<Flags> Flags { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Flags>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Flags_pkey");
+
+            entity.ToTable("Flags");
+
+            entity.HasIndex(e => e.Bits, "Flags_bits_idx");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.Bits)
+                .ValueGeneratedNever()
+                .HasDefaultValue(258UL)
+                .HasColumnType("bit(16)")
+                .HasColumnName("bits");
+            entity.Property(e => e.One)
+                .ValueGeneratedNever()
+                .HasDefaultValue(1UL)
+                .HasColumnType("bit(1)")
+                .HasColumnName("one");
+            entity.Property(e => e.Wide)
+                .ValueGeneratedNever()
+                .HasDefaultValue(18446744073709551615UL)
+                .HasColumnType("bit(64)")
+                .HasColumnName("wide");
+            entity.Property(e => e.Big)
+                .HasColumnType("bit(64)")
+                .HasColumnName("big");
+            entity.Property(e => e.Mask)
+                .HasColumnType("bit(4)")
+                .HasColumnName("mask");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
+  })
+})
+
+// Pomelo maps each MySQL integer and float column to a CLR type of its own: in any other, EF Core
+// casts unchecked and writes an out-of-range value as another number.
+describe('EF Core on MySQL integer and float columns', () => {
+  const schema = `
+datasource db {
+  provider = "mysql"
+}
+
+model N {
+  id    Int     @id @db.UnsignedInt
+  ti    Int     @default(-5) @db.TinyInt
+  si    Int     @default(7) @db.SmallInt
+  mi    Int     @db.MediumInt
+  uti   Int     @default(200) @db.UnsignedTinyInt
+  usi   Int     @db.UnsignedSmallInt
+  umi   Int     @db.UnsignedMediumInt
+  yr    Int     @default(2024) @db.Year
+  ubi   BigInt  @default(9007199254740993) @db.UnsignedBigInt
+  fl    Float   @default(1.5) @db.Float
+  flag  Boolean @db.TinyInt
+  opt   Int?    @db.SmallInt
+  kids  Kid[]
+  tags  Tag[]
+}
+
+model Kid {
+  id  BigInt @id @default(autoincrement()) @db.UnsignedBigInt
+  nId Int    @db.UnsignedInt
+  n   N      @relation(fields: [nId], references: [id])
+}
+
+model Tag {
+  id Int @id @default(autoincrement()) @db.UnsignedSmallInt
+  ns N[]
+}
+
+model B {
+  id Int @id @default(autoincrement()) @db.UnsignedTinyInt
+}
+`
+
+  it('types each column as Pomelo maps it, with its typed default, and a Boolean @db.TinyInt a bool', () => {
+    const { datamodel, plan } = fixture(schema, { ...DEFAULT_OPTIONS, provider: 'mysql' })
+    expect(entityFile(plan, model(datamodel, 'N')).code).toContain(`public partial class N
+{
+    public uint Id { get; set; }
+
+    public sbyte Ti { get; set; } = (sbyte)-5;
+
+    public short Si { get; set; } = (short)7;
+
+    public int Mi { get; set; }
+
+    public byte Uti { get; set; } = (byte)200;
+
+    public ushort Usi { get; set; }
+
+    public uint Umi { get; set; }
+
+    public short Yr { get; set; } = (short)2024;
+
+    public ulong Ubi { get; set; } = 9007199254740993UL;
+
+    public float Fl { get; set; } = 1.5f;
+
+    public bool Flag { get; set; }
+
+    public short? Opt { get; set; }`)
+    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.Ti)
+                .ValueGeneratedNever()
+                .HasDefaultValue((sbyte)-5)
+                .HasColumnName("ti");
+            entity.Property(e => e.Si)
+                .ValueGeneratedNever()
+                .HasDefaultValue((short)7)
+                .HasColumnName("si");
+            entity.Property(e => e.Mi)
+                .HasColumnType("mediumint")
+                .HasColumnName("mi");
+            entity.Property(e => e.Uti)
+                .ValueGeneratedNever()
+                .HasDefaultValue((byte)200)
+                .HasColumnName("uti");
+            entity.Property(e => e.Usi).HasColumnName("usi");
+            entity.Property(e => e.Umi)
+                .HasColumnType("mediumint unsigned")
+                .HasColumnName("umi");
+            entity.Property(e => e.Yr)
+                .ValueGeneratedNever()
+                .HasDefaultValue((short)2024)
+                .HasColumnType("year")
+                .HasColumnName("yr");
+            entity.Property(e => e.Ubi)
+                .ValueGeneratedNever()
+                .HasDefaultValue(9007199254740993UL)
+                .HasColumnName("ubi");
+            entity.Property(e => e.Fl)
+                .ValueGeneratedNever()
+                .HasDefaultValue(1.5f)
+                .HasColumnName("fl");
+            entity.Property(e => e.Flag).HasColumnName("flag");
+            entity.Property(e => e.Opt).HasColumnName("opt");`)
+  })
+
+  it('types a key and its foreign key alike, and leaves a lone sbyte, ushort or ulong key to EF Core', () => {
+    const { datamodel, plan } = fixture(schema, { ...DEFAULT_OPTIONS, provider: 'mysql' })
+    expect(entityFile(plan, model(datamodel, 'Kid')).code).toContain(
+      '    public ulong Id { get; set; }\n\n    public uint NId { get; set; }\n',
+    )
+    expect(entityFile(plan, model(datamodel, 'Tag')).code).toContain(
+      '    public ushort Id { get; set; }\n',
+    )
+    const context = contextFile(plan).code
+    expect(context).toContain(
+      '            entity.Property(e => e.Id).HasColumnName("id");\n            entity.Property(e => e.NId).HasColumnName("nId");\n',
+    )
+    // EF Core makes no byte column AUTO_INCREMENT by itself.
+    expect(context).toContain(`            entity.Property(e => e.Id)
+                .ValueGeneratedOnAdd()
+                .HasColumnName("id");`)
+    expect(context).toContain(
+      '                        j.HasKey("A", "B").HasName("_NToTag_AB_pkey");\n',
+    )
+  })
+
+  // A constant outside the type does not compile (CS0221, CS0594): such a default is the column's.
+  it('leaves a default outside its C# type to the column', () => {
+    const { datamodel, plan } = fixture(
+      `
+datasource db {
+  provider = "mysql"
+}
+
+model O {
+  id Int   @id
+  ti Int   @default(300) @db.TinyInt
+  us Int   @default(70000) @db.UnsignedSmallInt
+  fl Float @default(1000000000000000000000000000000000000000.0) @db.Float
+}
+`,
+      { ...DEFAULT_OPTIONS, provider: 'mysql' },
+    )
+    const entity = entityFile(plan, model(datamodel, 'O')).code
+    expect(entity).toContain('    public sbyte Ti { get; set; }\n')
+    expect(entity).toContain('    public ushort Us { get; set; }\n')
+    expect(entity).toContain('    public float Fl { get; set; }\n')
+    expect(contextFile(plan).code).not.toMatch(/\(sbyte\)300|\(ushort\)70000|e\+39f/u)
+  })
+
+  it('leaves PostgreSQL, whose SmallInt was already a short, as it was', () => {
+    const { datamodel, plan } = fixture(`
+datasource db {
+  provider = "postgresql"
+}
+
+model P {
+  id Int   @id
+  s  Int   @db.SmallInt
+  f  Float @db.Real
+}
+`)
+    expect(entityFile(plan, model(datamodel, 'P')).code).toContain(
+      '    public int Id { get; set; }\n\n    public short S { get; set; }\n\n    public float F { get; set; }\n',
+    )
+  })
+})
+
+// EF Core refuses a foreign key whose CLR type is not its key's: the foreign key takes the key's
+// type and keeps the column Prisma makes for it.
+describe('a foreign key whose integer type differs from its key', () => {
+  it('types an Int foreign key to a PostgreSQL @db.SmallInt key as the key, converted to its int column', () => {
+    const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model U {
+  id Int @id @db.SmallInt
+  ps P[]
+}
+
+model P {
+  id  Int @id
+  uId Int @default(1)
+  u   U   @relation(fields: [uId], references: [id])
+}
+`
+    const { datamodel, plan } = fixture(schema)
+    expect(entityFile(plan, model(datamodel, 'P')).code).toContain(
+      '    public int Id { get; set; }\n\n    public short UId { get; set; } = (short)1;\n',
+    )
+    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.UId)
+                .ValueGeneratedNever()
+                .HasConversion<int>(v => checked((int)v), v => checked((short)v))
+                .HasDefaultValue((short)1)
+                .HasColumnName("uId");`)
+  })
+
+  it('types an Int foreign key to a MySQL @db.UnsignedInt key as the key, converted to its int column', () => {
+    const schema = `
+datasource db {
+  provider     = "mysql"
+  relationMode = "prisma"
+}
+
+model U {
+  id Int @id @db.UnsignedInt
+  ps P[]
+}
+
+model P {
+  id  Int @id
+  uId Int
+  u   U   @relation(fields: [uId], references: [id])
+
+  @@index([uId])
+}
+`
+    const { datamodel, plan } = fixture(schema, { ...DEFAULT_OPTIONS, provider: 'mysql' })
+    expect(entityFile(plan, model(datamodel, 'P')).code).toContain(
+      '    public int Id { get; set; }\n\n    public uint UId { get; set; }\n',
+    )
+    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.UId)
+                .HasConversion<int>(v => checked((int)v), v => checked((uint)v))
+                .HasColumnName("uId");`)
+  })
+
+  // A key wider than the column of its foreign key: a value the column cannot hold throws on save.
+  it('converts checked to a @db.SmallInt foreign key column of an Int key', () => {
+    const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model U {
+  id Int @id
+  ps P[]
+}
+
+model P {
+  id  Int @id
+  uId Int @db.SmallInt
+  u   U   @relation(fields: [uId], references: [id])
+}
+`
+    const { datamodel, plan } = fixture(schema)
+    expect(entityFile(plan, model(datamodel, 'P')).code).toContain(
+      '    public int UId { get; set; }\n',
+    )
+    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.UId)
+                .HasConversion<short>(v => checked((short)v), v => checked((int)v))
+                .HasColumnName("uId");`)
+  })
+
+  it('types an Int foreign key to a PostgreSQL @db.Oid key as the uint key', () => {
+    const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model U {
+  id Int @id @db.Oid
+  ps P[]
+}
+
+model P {
+  id  Int @id
+  uId Int
+  u   U   @relation(fields: [uId], references: [id])
+}
+`
+    const { datamodel, plan } = fixture(schema)
+    expect(entityFile(plan, model(datamodel, 'P')).code).toContain(
+      '    public uint UId { get; set; }\n',
+    )
+    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.UId)
+                .HasConversion<int>(v => checked((int)v), v => checked((uint)v))
+                .HasColumnName("uId");`)
+  })
+
+  it('follows a key that is itself a foreign key, and converts an optional foreign key', () => {
+    const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model A {
+  id Int @id @db.SmallInt
+  b  B?
+}
+
+model B {
+  id Int  @id
+  a  A    @relation(fields: [id], references: [id])
+  cs C[]
+}
+
+model C {
+  id  Int  @id
+  bId Int?
+  b   B?   @relation(fields: [bId], references: [id])
+}
+`
+    const { datamodel, plan } = fixture(schema)
+    expect(entityFile(plan, model(datamodel, 'B')).code).toContain(
+      '    public short Id { get; set; }\n',
+    )
+    expect(entityFile(plan, model(datamodel, 'C')).code).toContain(
+      '    public short? BId { get; set; }\n',
+    )
+    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.BId)
+                .HasConversion<int>(v => checked((int)v), v => checked((short)v))
+                .HasColumnName("bId");`)
+  })
+
+  // Npgsql makes an identity column by the type a property is stored as, here the int column.
+  it('keeps a dbgenerated() foreign key of a converted type out of identity', () => {
+    const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model U {
+  id Int @id @db.Oid
+  ps P[]
+}
+
+model P {
+  id  Int @id
+  uId Int @default(dbgenerated())
+  u   U   @relation(fields: [uId], references: [id])
+}
+`
+    const { plan } = fixture(schema)
+    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.UId)
+                .ValueGeneratedOnAdd()
+                .HasConversion<int>(v => checked((int)v), v => checked((uint)v))
+                .HasColumnName("uId")
+                .Metadata.SetValueGenerationStrategy(NpgsqlValueGenerationStrategy.None);`)
+  })
+
+  it('leaves a foreign key of the type of its key as it is', () => {
+    const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model U {
+  id Int @id @db.SmallInt
+  ps P[]
+}
+
+model P {
+  id  Int @id
+  uId Int @db.SmallInt
+  u   U   @relation(fields: [uId], references: [id])
+}
+`
+    const { datamodel, plan } = fixture(schema)
+    expect(entityFile(plan, model(datamodel, 'P')).code).toContain(
+      '    public short UId { get; set; }\n',
+    )
+    expect(contextFile(plan).code).toContain(
+      '            entity.Property(e => e.UId).HasColumnName("uId");\n',
+    )
+  })
+})
+
+// EF Core compares the values of a key or a unique index, and refuses a CLR type that cannot be
+// compared: NpgsqlInet, and a List<T>.
+describe('a unique index over a column whose CLR type cannot be compared', () => {
+  const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model Recipient {
+  id        BigInt  @id @default(autoincrement())
+  ipAddress String  @db.Inet
+  lastIp    String? @db.Inet
+  actorId   Int
+
+  @@unique([ipAddress, actorId])
+}
+
+model Conversation {
+  id                    Int      @id @default(autoincrement())
+  accountId             Int
+  participantAccountIds BigInt[]
+  tags                  String[]
+
+  @@unique([accountId, participantAccountIds])
+}
+`
+
+  it('holds an inet of the index as text converted to NpgsqlInet, and leaves another inet alone', () => {
+    const { datamodel, plan } = fixture(schema)
+    expect(entityFile(plan, model(datamodel, 'Recipient')).code).toContain(
+      '    public string IpAddress { get; set; } = null!;\n\n    public NpgsqlInet? LastIp { get; set; }\n',
+    )
+    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.IpAddress)
+                .HasConversion(v => new NpgsqlInet(v), v => v.ToString(), new ValueComparer<string>((a, b) => a == null ? b == null : b != null && new NpgsqlInet(a).Equals(new NpgsqlInet(b)), v => v == null ? 0 : new NpgsqlInet(v).GetHashCode()))
+                .HasColumnName("ipAddress");`)
+  })
+
+  it('holds the foreign key of an inet key as the same text', () => {
+    const { datamodel, plan } = fixture(`
+datasource db {
+  provider = "postgresql"
+}
+
+model Device {
+  ip    String @id @db.Inet
+  pings Ping[]
+}
+
+model Ping {
+  id       Int    @id
+  deviceIp String @db.Inet
+  device   Device @relation(fields: [deviceIp], references: [ip])
+}
+`)
+    expect(entityFile(plan, model(datamodel, 'Ping')).code).toContain(
+      '    public string DeviceIp { get; set; } = null!;\n',
+    )
+  })
+
+  it('writes the default of a list held in an array as an array', () => {
+    const { datamodel, plan } = fixture(`
+datasource db {
+  provider = "postgresql"
+}
+
+model Board {
+  id    Int      @id
+  none  BigInt[] @default([])
+  some  BigInt[] @default([1, 2])
+
+  @@unique([none])
+  @@unique([some])
+}
+`)
+    expect(entityFile(plan, model(datamodel, 'Board')).code).toContain(
+      '    public long[]? None { get; set; } = new long[0];\n\n    public long[]? Some { get; set; } = new long[] { 1L, 2L };\n',
+    )
+  })
+
+  it('leaves a list of bits in a unique index a List, as a BitArray cannot be compared', () => {
+    const { datamodel, plan } = fixture(`
+datasource db {
+  provider = "postgresql"
+}
+
+model Mask {
+  id   Int     @id
+  bits String[] @db.Bit(8)
+
+  @@unique([bits])
+}
+`)
+    expect(entityFile(plan, model(datamodel, 'Mask')).code).toContain(
+      '    public List<BitArray>? Bits { get; set; }\n',
+    )
+  })
+
+  it('holds a list of the index in an array, and leaves another list a List', () => {
+    const { datamodel, plan } = fixture(schema)
+    expect(entityFile(plan, model(datamodel, 'Conversation')).code).toContain(
+      '    public long[]? ParticipantAccountIds { get; set; }\n\n    public List<string>? Tags { get; set; }\n',
+    )
+  })
+})
+
+// EF Core's ValueGenerationConvention leaves out a key that is also a foreign key: it copies the
+// principal's key into it.
+describe('a key that is also the foreign key of a one-to-one', () => {
+  it('is not generated on add for an autoincrement default', () => {
+    const schema = `
+datasource db {
+  provider = "mysql"
+}
+
+model Account {
+  id      Int      @id @default(autoincrement())
+  profile Profile?
+}
+
+model Profile {
+  id      Int     @id @default(autoincrement())
+  account Account @relation(fields: [id], references: [id])
+}
+`
+    const { plan } = fixture(schema, { ...DEFAULT_OPTIONS, provider: 'mysql' })
+    expect(contextFile(plan).code).toContain(`        modelBuilder.Entity<Profile>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Profile_pkey");
+
+            entity.ToTable("Profile");
+
+            entity.Property(e => e.Id).HasColumnName("id");`)
+  })
+
+  it('keeps a serial column on PostgreSQL, which is not generated on add either', () => {
+    const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model Account {
+  id      Int      @id @default(autoincrement())
+  profile Profile?
+}
+
+model Profile {
+  id      Int     @id @default(autoincrement())
+  account Account @relation(fields: [id], references: [id])
+}
+`
+    const { plan } = fixture(schema)
+    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.Id)
+                .UseSerialColumn()
+                .HasColumnName("id");`)
+  })
+
+  it('is left to EF Core with no default, and not marked never generated', () => {
+    const schema = `
+datasource db {
+  provider = "postgresql"
+}
+
+model Account {
+  id      Int      @id
+  profile Profile?
+}
+
+model Profile {
+  id      Int     @id
+  account Account @relation(fields: [id], references: [id])
+}
+`
+    const { plan } = fixture(schema)
+    expect(contextFile(plan).code).toContain(`        modelBuilder.Entity<Profile>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Profile_pkey");
+
+            entity.ToTable("Profile");
+
+            entity.Property(e => e.Id).HasColumnName("id");`)
   })
 })

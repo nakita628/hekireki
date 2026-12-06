@@ -1,0 +1,29 @@
+// A model keyed by an enum. Only Hekireki-Eloquent reads it; the eloquent language check finds a
+// row by an enum case and eager loads the relations on it, on SQLite.
+
+datasource db {
+  provider = "sqlite"
+}
+
+generator Hekireki-Eloquent {
+  provider  = "hekireki-eloquent"
+  output    = "../harness/eloquent/enum-key"
+  namespace = "App\\EnumKey"
+}
+
+enum RoleCode {
+  ADMIN
+  MEMBER
+}
+
+model Role {
+  code  RoleCode @id
+  label String
+  users User[]
+}
+
+model User {
+  id       Int      @id @default(autoincrement())
+  roleCode RoleCode
+  role     Role     @relation(fields: [roleCode], references: [code])
+}

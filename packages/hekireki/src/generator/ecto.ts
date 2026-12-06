@@ -4,8 +4,10 @@ import {
   dateTimeFields,
   dateTimeModule,
   ectoDateTypes,
+  ectoInetType,
   ectoJsonType,
   ectoSchemas,
+  hasInetField,
   hasJsonField,
 } from '../helper/ecto.js'
 import { makeSnakeCase } from '../naming/case.js'
@@ -19,6 +21,7 @@ export function ectoSchemaFiles(
     readonly indexes?: readonly DMMF.Index[]
     readonly foreignKeyNames?: ReadonlyMap<string, string>
     readonly relationMode?: string
+    readonly mysqlFlavor?: 'mysql' | 'mariadb'
   } = {},
 ) {
   return [
@@ -39,8 +42,17 @@ export function ectoSchemaFiles(
     {
       fileName: 'prisma_json.ex',
       code: models.some(hasJsonField)
-        ? ectoJsonType(Array.isArray(app) ? app.join('.') : app, options.provider)
+        ? ectoJsonType(
+            Array.isArray(app) ? app.join('.') : app,
+            options.provider,
+            options.mysqlFlavor,
+          )
         : '',
+    },
+    // The type an inet address is kept in, likewise.
+    {
+      fileName: 'prisma_inet.ex',
+      code: models.some(hasInetField) ? ectoInetType(Array.isArray(app) ? app.join('.') : app) : '',
     },
   ].filter((entry) => entry.code.trim().length > 0)
 }

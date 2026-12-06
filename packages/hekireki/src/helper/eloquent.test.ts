@@ -9,6 +9,7 @@ import {
   eloquentDateListCast,
   eloquentDatesTrait,
   eloquentDecimalCast,
+  eloquentEnumKeyBuilder,
   eloquentQueryBuilder,
   eloquentTimeCast,
   eloquentEnum,
@@ -1295,7 +1296,13 @@ class Counter extends Model
 }`)
   })
 
-  it('keeps incrementing false for a text key the database makes, which may read as a number', () => {
+  // PostgresProcessor::processInsertGetId() makes a returned key that reads as a number an
+  // integer ('00000042' → 42): a text key is read back by the model's own insertAndSetId().
+  it.each([
+    ["lpad(nextval('ticket_seq')::text, 8, '0')"],
+    ['gen_random_uuid()'],
+    ["'w-' || gen_random_uuid()::text"],
+  ])('reads back a text key the database makes (%s) without the integer cast', (expression) => {
     const ticket = makeModel({
       name: 'Ticket',
       fields: [
@@ -1304,17 +1311,16 @@ class Counter extends Model
           type: 'String',
           isId: true,
           hasDefaultValue: true,
-          default: { name: 'dbgenerated', args: ["lpad(nextval('ticket_seq')::text, 8, '0')"] },
+          default: { name: 'dbgenerated', args: [expression] },
         }),
       ],
     })
 
-    expect(
-      eloquentModels([ticket], 'App\\Models', undefined, undefined, { provider: 'postgresql' }),
-    ).toBe(`<?php
+    const expected = `<?php
 
 namespace App\\Models;
 
+use Illuminate\\Database\\Eloquent\\Builder;
 use Illuminate\\Database\\Eloquent\\Model;
 
 class Ticket extends Model
@@ -1323,14 +1329,39 @@ class Ticket extends Model
 
     protected $keyType = 'string';
 
-    public $incrementing = false;
-
     public $timestamps = false;
 
     protected $fillable = [
         'id',
     ];
-}`)
+
+    protected function insertAndSetId(Builder $query, $attributes)
+    {
+        $base = $query->getQuery();
+        $base->applyBeforeQueryCallbacks();
+        $connection = $base->getConnection();
+        $connection->recordsHaveBeenModified();
+        $keyName = $this->getKeyName();
+        $row = $connection->selectFromWriteConnection(
+            $base->getGrammar()->compileInsertGetId($base, $attributes, $keyName),
+            $base->cleanBindings($attributes),
+        )[0];
+        $this->setAttribute($keyName, is_object($row) ? $row->{$keyName} : $row[$keyName]);
+    }
+}`
+    expect(
+      eloquentModels([ticket], 'App\\Models', undefined, undefined, { provider: 'postgresql' }),
+    ).toBe(expected)
+    expect(
+      eloquentModels([ticket], 'App\\Models', undefined, undefined, { provider: 'cockroachdb' }),
+    ).toBe(expected)
+    // MySQL, SQLite and SQL Server have no `returning`: the key stays the caller's.
+    expect(
+      eloquentModels([ticket], 'App\\Models', undefined, undefined, { provider: 'mysql' }),
+    ).toContain('    public $incrementing = false;\n')
+    expect(
+      eloquentModels([ticket], 'App\\Models', undefined, undefined, { provider: 'mysql' }),
+    ).not.toContain('insertAndSetId')
   })
 
   it('keeps incrementing false for a non-autoincrement Int primary key', () => {
@@ -1365,6 +1396,120 @@ class Counter extends Model
         'value' => 'integer',
     ];
 }`)
+  })
+
+  // Eloquent eager loads with whereIntegerInRaw, casting each key with (int), unless the key type
+  // is 'string': `(int) 'ADMIN'` is 0, so no users of a role keyed by an enum would load. With
+  // 'string', whereKey() casts the key with (string), which a backed enum refuses, so the model
+  // queries through EnumKeyBuilder.
+  it('declares an enum key a string and queries it through EnumKeyBuilder', () => {
+    const role = makeModel({
+      name: 'Role',
+      fields: [makeField({ name: 'code', type: 'RoleCode', kind: 'enum', isId: true })],
+    })
+    const enums = [{ name: 'RoleCode', values: [{ name: 'ADMIN', dbName: null }], dbName: null }]
+    expect(eloquentModels([role], 'App\\Models', [role], enums)).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Role extends Model
+{
+    protected $table = 'Role';
+
+    protected $primaryKey = 'code';
+
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'code',
+    ];
+
+    public function newEloquentBuilder($query)
+    {
+        return new EnumKeyBuilder($query);
+    }
+}`)
+    expect(eloquentSupportFiles([role], 'App\\Models')).toStrictEqual([
+      { fileName: 'EnumKeyBuilder.php', code: eloquentEnumKeyBuilder('App\\Models') },
+    ])
+    expect(eloquentEnumKeyBuilder('App\\Models')).toBe(`<?php
+
+namespace App\\Models;
+
+use BackedEnum;
+use Illuminate\\Contracts\\Support\\Arrayable;
+use Illuminate\\Database\\Eloquent\\Builder;
+use Illuminate\\Database\\Eloquent\\Model;
+
+class EnumKeyBuilder extends Builder
+{
+    public function findOrFail($id, $columns = ['*'])
+    {
+        return parent::findOrFail($this->keyValue($id), $columns);
+    }
+
+    public function whereKey($id)
+    {
+        return parent::whereKey($this->keyValue($id));
+    }
+
+    public function whereKeyNot($id)
+    {
+        return parent::whereKeyNot($this->keyValue($id));
+    }
+
+    protected function keyValue(mixed $id): mixed
+    {
+        $id = $id instanceof Model ? $id->getKey() : $id;
+        $id = $id instanceof Arrayable ? $id->toArray() : $id;
+
+        return match (true) {
+            $id instanceof BackedEnum => $id->value,
+            is_array($id) => array_map(fn ($key) => $key instanceof BackedEnum ? $key->value : $key, $id),
+            default => $id,
+        };
+    }
+}`)
+  })
+
+  // A DateTime, Decimal, Bytes or Float key keeps Eloquent's 'int': whereKey() would cast it with
+  // (string) before PrismaQueryBuilder formats it, and its eager loading is a gap of its own.
+  it.each([
+    ['Int', '', []],
+    ['BigInt', '', []],
+    ['DateTime', '    use PrismaDates;\n\n', ['PrismaDates.php', 'PrismaQueryBuilder.php']],
+    ['Decimal', '', ['AsDecimal.php']],
+    ['Bytes', '', ['AsBytes.php']],
+    ['Float', '', []],
+  ])('leaves the key type of a %s key to Eloquent', (type, traits, support) => {
+    const model = makeModel({ name: 'K', fields: [makeField({ name: 'id', type, isId: true })] })
+    expect(eloquentModels([model], 'App\\Models')).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class K extends Model
+{
+${traits}    protected $table = 'K';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+    ];
+}`)
+    expect(eloquentSupportFiles([model], 'App\\Models').map((file) => file.fileName)).toStrictEqual(
+      support,
+    )
   })
 
   it('generates hasOne for a one-to-one relation', () => {
@@ -1724,6 +1869,7 @@ enum Mood: string
       eloquentDecimalCast('App\\Models'),
       eloquentCompositeKeyBuilder('App\\Models'),
       eloquentCompositeKeyCollection('App\\Models'),
+      eloquentEnumKeyBuilder('App\\Models'),
       eloquentDatesTrait('App\\Models', 'postgresql'),
       eloquentQueryBuilder('App\\Models', 'postgresql'),
       eloquentDateCast('App\\Models'),

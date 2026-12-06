@@ -20,6 +20,7 @@ const MODEL = 'Illuminate\\Database\\Eloquent\\Model'
 const RELATIONS = 'Illuminate\\Database\\Eloquent\\Relations\\'
 const CONCERNS = 'Illuminate\\Database\\Eloquent\\Concerns\\'
 const STR = 'Illuminate\\Support\\Str'
+const BUILDER = 'Illuminate\\Database\\Eloquent\\Builder'
 
 // A PHP single-quoted string: a backslash and a quote are the only characters it escapes.
 function phpString(value: string) {
@@ -476,6 +477,55 @@ class CompositeKeyBuilder extends Builder
             implode(', ', $this->model::KEY_COLUMNS),
             json_encode($id),
         );
+    }
+}`
+}
+
+/**
+ * The query of a model keyed by an enum. Its `$keyType` is 'string', so that eager loading binds
+ * each key as it is rather than through `(int)`, and with it Eloquent's `whereKey()` and
+ * `whereKeyNot()` (behind find(), findMany() and restoring a queued model) cast a key with
+ * `(string)`, and `findOrFail()` compares a list of keys as strings, which a backed enum refuses.
+ * This one takes the value of a case first: one given alone, in a list, or as a model's key (a
+ * model made with a case holds it, as the key column has no cast).
+ */
+export function eloquentEnumKeyBuilder(namespace: string) {
+  return `<?php
+
+namespace ${namespace};
+
+use BackedEnum;
+use Illuminate\\Contracts\\Support\\Arrayable;
+use Illuminate\\Database\\Eloquent\\Builder;
+use Illuminate\\Database\\Eloquent\\Model;
+
+class EnumKeyBuilder extends Builder
+{
+    public function findOrFail($id, $columns = ['*'])
+    {
+        return parent::findOrFail($this->keyValue($id), $columns);
+    }
+
+    public function whereKey($id)
+    {
+        return parent::whereKey($this->keyValue($id));
+    }
+
+    public function whereKeyNot($id)
+    {
+        return parent::whereKeyNot($this->keyValue($id));
+    }
+
+    protected function keyValue(mixed $id): mixed
+    {
+        $id = $id instanceof Model ? $id->getKey() : $id;
+        $id = $id instanceof Arrayable ? $id->toArray() : $id;
+
+        return match (true) {
+            $id instanceof BackedEnum => $id->value,
+            is_array($id) => array_map(fn ($key) => $key instanceof BackedEnum ? $key->value : $key, $id),
+            default => $id,
+        };
     }
 }`
 }
@@ -981,6 +1031,15 @@ function supportClasses(models: readonly DMMF.Model[], provider: string | undefi
           },
         ]
       : []),
+    ...(models.some((model) => modelKey(model).field?.kind === 'enum')
+      ? [
+          {
+            name: 'EnumKeyBuilder',
+            why: 'the query of a model keyed by an enum',
+            code: eloquentEnumKeyBuilder,
+          },
+        ]
+      : []),
   ]
 }
 
@@ -1196,6 +1255,15 @@ const COMPOSITE_KEY_METHODS: readonly (readonly string[])[] = [
   ],
 ]
 
+// A model keyed by an enum queries through EnumKeyBuilder, which takes a case's value before
+// Eloquent casts the key with `(string)`.
+const ENUM_KEY_METHOD: readonly string[] = [
+  '    public function newEloquentBuilder($query)',
+  '    {',
+  '        return new EnumKeyBuilder($query);',
+  '    }',
+]
+
 type Ref = (fqcn: string) => string
 type Timestamps = ReturnType<typeof findTimestamps>
 type EloquentAssociations = ReturnType<typeof getAssociations>
@@ -1240,6 +1308,40 @@ function isReturnedKey(idField: DMMF.Field | undefined, provider: string | undef
     name === 'dbgenerated' &&
     (isInteger || (idField.type === 'String' && idField.nativeType?.[0] === 'Uuid'))
   )
+}
+
+// A text key the database makes (`dbgenerated("'w-' || gen_random_uuid()::text")`) is returned
+// by the pgsql insert as well, but the processor makes what comes back an integer where it reads
+// as one (`'00000042'` → `42`): the model reads it back itself, as insertGetId does without that
+// cast (insertAndSetIdMethod).
+function isTextReturnedKey(idField: DMMF.Field | undefined, provider: string | undefined) {
+  return (
+    idField !== undefined &&
+    (provider === 'postgresql' || provider === 'cockroachdb') &&
+    functionDefault(idField)?.name === 'dbgenerated' &&
+    idField.type === 'String' &&
+    idField.nativeType?.[0] !== 'Uuid'
+  )
+}
+
+// Query\Builder::insertGetId without PostgresProcessor's integer cast of the key it returns.
+// A row comes back as an object or, under PDO::FETCH_ASSOC, an array, as the processor takes it.
+function insertAndSetIdMethod(ref: Ref) {
+  return [
+    `    protected function insertAndSetId(${ref(BUILDER)} $query, $attributes)`,
+    '    {',
+    '        $base = $query->getQuery();',
+    '        $base->applyBeforeQueryCallbacks();',
+    '        $connection = $base->getConnection();',
+    '        $connection->recordsHaveBeenModified();',
+    '        $keyName = $this->getKeyName();',
+    '        $row = $connection->selectFromWriteConnection(',
+    '            $base->getGrammar()->compileInsertGetId($base, $attributes, $keyName),',
+    '            $base->cleanBindings($attributes),',
+    '        )[0];',
+    '        $this->setAttribute($keyName, is_object($row) ? $row->{$keyName} : $row[$keyName]);',
+    '    }',
+  ]
 }
 
 // A timestamp's column constant: null where the model has only the other timestamp, the column
@@ -1345,6 +1447,7 @@ type ModelKeyInfo = {
   readonly pkUuidTrait: string | null
   readonly isAutoincrement: boolean
   readonly isReturned: boolean
+  readonly isTextReturned: boolean
   readonly compositeColumns: readonly string[]
 }
 
@@ -1354,8 +1457,14 @@ function keyPropertyBlocks(key: ModelKeyInfo) {
       ? [[`    protected $primaryKey = ${phpString(key.pkColumn)};`]]
       : []),
     ...(key.compositeColumns.length > 0 ? [['    protected $primaryKey = null;']] : []),
-    ...(key.idField?.type === 'String' ? [["    protected $keyType = 'string';"]] : []),
-    ...(key.isAutoincrement || key.isReturned ? [] : [['    public $incrementing = false;']]),
+    // An enum key is 'string' too: with 'int', eager loading binds each key through `(int)`,
+    // and `(int) 'ADMIN'` is 0. Its model's EnumKeyBuilder takes a case's value in whereKey().
+    ...(key.idField?.type === 'String' || key.idField?.kind === 'enum'
+      ? [["    protected $keyType = 'string';"]]
+      : []),
+    ...(key.isAutoincrement || key.isReturned || key.isTextReturned
+      ? []
+      : [['    public $incrementing = false;']]),
   ]
 }
 
@@ -1542,9 +1651,11 @@ function classImports(
   associations: EloquentAssociations,
   pkUuidTrait: string | null,
   makesIds: boolean,
+  readsKey: boolean,
   ref: Ref,
 ) {
   return [
+    ...(readsKey ? [BUILDER] : []),
     ...(pkUuidTrait !== null ? [`${CONCERNS}${pkUuidTrait}`] : []),
     MODEL,
     ...(associations.belongsTo.length > 0 ? [`${RELATIONS}BelongsTo`] : []),
@@ -1599,6 +1710,7 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
     pkUuidTrait,
     isAutoincrement: isAutoincrementKey(idField),
     isReturned: isReturnedKey(idField, ctx.provider),
+    isTextReturned: isTextReturnedKey(idField, ctx.provider),
     compositeColumns: idField === undefined ? modelKeyOf.columns : [],
   }
 
@@ -1628,7 +1740,9 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
     ...(insertLines.length > 0 ? [saveMethod(insertLines)] : []),
     ...(extraUpdated.length > 0 ? [timestampsMethod(extraUpdated)] : []),
     ...(pkUuidTrait === 'HasUlids' ? [ulidMethod(ref)] : []),
+    ...(key.isTextReturned ? [insertAndSetIdMethod(ref)] : []),
     ...(key.compositeColumns.length > 0 ? COMPOSITE_KEY_METHODS : []),
+    ...(idField?.kind === 'enum' ? [ENUM_KEY_METHOD] : []),
     ...relationMethods(associations, relationDoc, ref),
   ]
 
@@ -1643,7 +1757,7 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
     '',
     `namespace ${ctx.namespace};`,
     '',
-    ...classImports(associations, pkUuidTrait, madeIds.length > 0, ref).map(
+    ...classImports(associations, pkUuidTrait, madeIds.length > 0, key.isTextReturned, ref).map(
       (fqcn) => `use ${fqcn};`,
     ),
     '',
