@@ -69,7 +69,6 @@ const TYPESPECS = new Map([
   ['binary_id', 'Ecto.UUID.t()'],
   ['Ecto.UUID', 'Ecto.UUID.t()'],
   ['Tds.Ecto.UUID', 'Ecto.UUID.t()'],
-  ['Ecto.ULID', 'Ecto.ULID.t()'],
   ['naive_datetime', 'NaiveDateTime.t()'],
   ['utc_datetime', 'DateTime.t()'],
   ['decimal', 'Decimal.t()'],
@@ -105,7 +104,7 @@ function uniqueIdentifierType(field: DMMF.Field) {
     : 'binary_id'
 }
 
-// Ecto type references are atoms (:binary_id) or modules (Ecto.ULID).
+// Ecto type references are atoms (:binary_id) or modules (Ecto.UUID).
 function formatEctoType(type: string) {
   return /^[A-Z]/u.test(type) ? type : `:${type}`
 }
@@ -161,12 +160,14 @@ function getPrimaryKeyConfig(field: DMMF.Field) {
     }
   }
 
+  // Prisma keeps a ulid() key in a text column as the 26 characters, but Ecto.ULID dumps 16 bytes:
+  // the key is a string that Ecto.ULID only generates.
   if (key === 'ulid') {
     return {
-      line: `@primary_key {:id, Ecto.ULID, autogenerate: true${sourceOpt}}`,
-      typeSpec: 'Ecto.ULID.t()',
+      line: `@primary_key {:id, :string, autogenerate: {Ecto.ULID, :generate, []}${sourceOpt}}`,
+      typeSpec: 'String.t()',
       omitIdFieldInSchema: true,
-      foreignKeyType: 'Ecto.ULID',
+      foreignKeyType: 'string',
     }
   }
 
