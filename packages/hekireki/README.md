@@ -201,6 +201,13 @@ API of Npgsql's own plugins, which Npgsql marks experimental (`NPG9001`; checked
 applied. `@db.Decimal(p, s)` with `s` up to 28 needs none of this. A Prisma `view` is mapped with
 `ToView`, so `EnsureCreated()` and migrations leave it alone.
 
+EF Core compares the values of a key or a unique index, so on PostgreSQL a column of one keeps a
+CLR type that can be compared: a `String @db.Inet` there is a `string`, converted to the
+`NpgsqlInet` the column takes and compared as an address (`10.0.0.1` is `10.0.0.1/32`), and a
+scalar list an array (`long[]`) instead of a `List<T>`. Every other `@db.Inet` stays an
+`NpgsqlInet` and every other list a `List<T>`. A list of `DateTime` or of `@db.Inet`, or a
+`@db.Bit` / `@db.VarBit` column, in a unique index is not covered yet: EF Core still refuses it.
+
 On MySQL, `hekireki-efcore` gives a native integer or float type the C# type the MySQL provider
 maps its column to, so `EnsureCreated()` and migrations make Prisma's column: `@db.TinyInt` is
 `sbyte`, `@db.SmallInt` and `@db.Year` `short`, `@db.UnsignedTinyInt` `byte`, `@db.UnsignedSmallInt`

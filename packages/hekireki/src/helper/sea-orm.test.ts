@@ -203,7 +203,44 @@ describe('buildSeaOrmAttributes', () => {
     ])
   })
 
-  it.each(['mysql', 'cockroachdb', 'sqlite'])(
+  it('gives a non-key autoincrement BigInt on CockroachDB the unique_rowid() DEFAULT Prisma creates', () => {
+    expect(
+      buildSeaOrmAttributes(
+        autoincrementField('BigInt', null),
+        false,
+        false,
+        undefined,
+        [],
+        'cockroachdb',
+      ),
+    ).toStrictEqual([
+      '    #[sea_orm(unique)]',
+      '    #[sea_orm(default_expr = "Expr::cust(\\"unique_rowid()\\")")]',
+    ])
+  })
+
+  it('gives an autoincrement member of a composite key on CockroachDB the unique_rowid() DEFAULT', () => {
+    const field = {
+      ...autoincrementField('BigInt', null),
+      name: 'seq',
+      dbName: null,
+      isUnique: false,
+    }
+    expect(buildSeaOrmAttributes(field, true, true, undefined, [], 'cockroachdb')).toStrictEqual([
+      '    #[sea_orm(primary_key)]',
+      '    #[sea_orm(default_expr = "Expr::cust(\\"unique_rowid()\\")")]',
+    ])
+  })
+
+  it('leaves a single autoincrement key on CockroachDB to sea-orm auto_increment', () => {
+    const field = { ...autoincrementField('BigInt', null), name: 'id', dbName: null, isId: true }
+    expect(buildSeaOrmAttributes(field, true, false, undefined, [], 'cockroachdb')).toStrictEqual([
+      '    #[sea_orm(primary_key)]',
+      '    #[sea_orm(unique)]',
+    ])
+  })
+
+  it.each(['mysql', 'sqlite'])(
     'leaves a non-key autoincrement column as it was on %s',
     (provider) => {
       expect(
