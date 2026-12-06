@@ -223,6 +223,19 @@ end`,
     ).toStrictEqual(['document.ex', 'prisma_json.ex'])
   })
 
+  it('writes the type an inet address is kept in beside a schema that has one', () => {
+    const login = makeModel({
+      name: 'Login',
+      fields: [
+        makeField({ name: 'id', type: 'Int', isId: true }),
+        makeField({ name: 'ip', type: 'String', nativeType: ['Inet', []] }),
+      ],
+    })
+    expect(
+      ectoSchemaFiles([login], 'App', [], { provider: 'postgresql' }).map((file) => file.fileName),
+    ).toStrictEqual(['login.ex', 'prisma_inet.ex'])
+  })
+
   it('emits nothing for a schema without models', () => {
     expect(ectoSchemaFiles([], 'App', enums)).toStrictEqual([])
   })
