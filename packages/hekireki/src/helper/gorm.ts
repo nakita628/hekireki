@@ -1493,11 +1493,12 @@ function viewCommentLines(structName: string) {
 }
 
 // MySQL has no RETURNING, and GORM reads LastInsertId back only into its prioritized key
-// (gormPrioritizedKey).
+// (gormPrioritizedKey). GORM's driver uses RETURNING on MariaDB 10.5 and later, which Prisma's
+// mysql provider does not tell apart.
 function notReadBackLines(fieldName: string, zero: string) {
   return [
-    `// MySQL fills ${fieldName} on Create, and GORM does not read it back: it stays ${zero} in the`,
-    '// struct until the row is read again.',
+    `// MySQL fills ${fieldName} on Create, and GORM does not read it back (it does on MariaDB 10.5`,
+    `// and later): it stays ${zero} in the struct until the row is read again.`,
   ]
 }
 
@@ -1895,7 +1896,8 @@ export function generateDateTypes(models: readonly DMMF.Model[], provider?: stri
  * GORM cannot write (nameFlaw), whether the schema gives it or Prisma's naming makes it; and two
  * fields under one json name (jsonTagName), a relation's Go name among them, of which encoding/json
  * keeps at most one; and a MySQL key on a column prefix that the table cannot take on its whole
- * columns (keyPrefixProblems).
+ * columns (keyPrefixProblems); and a MySQL key with a database default beside another
+ * autoincrement() column, whose LastInsertId GORM would write into the key (lastInsertIdProblems).
  */
 export function gormProblems(
   models: readonly DMMF.Model[],
@@ -2059,7 +2061,8 @@ export function gormProblems(
 // nonzero literal default is filled in before the INSERT), and into a map whatever the map holds.
 // Beside another AUTO_INCREMENT column (one that is not the key, or another field of a composite
 // key) that id is the column's, so the row is given another row's key, and a later Save of the
-// struct writes that row.
+// struct writes that row. GORM's driver reads the key back with RETURNING on MariaDB 10.5 and
+// later, but Prisma's mysql provider covers MySQL as well, where the model would write that row.
 function lastInsertIdProblems(model: DMMF.Model, provider: string | undefined) {
   if (provider !== 'mysql') return []
   const idField = model.fields.find((f) => f.isId)
@@ -2076,7 +2079,7 @@ function lastInsertIdProblems(model: DMMF.Model, provider: string | undefined) {
     (isInteger && !isImplicitAutoIncrement(key, true))
   return hasDatabaseDefault
     ? [
-        `model ${model.name}: its key ${key.name} has a database default beside ${counted.name}, an autoincrement() column GORM does not read back; GORM on MySQL, which has no RETURNING, writes ${counted.name}'s LastInsertId into ${key.name} on Create (into a map whatever it holds, into a struct whose ${key.name} is still zero), so the row is given another row's key and a later Save of the struct writes that row. Drop the @default of ${key.name} and set it in the application, make ${counted.name} the key, or drop the autoincrement() of ${counted.name}`,
+        `model ${model.name}: its key ${key.name} has a database default beside ${counted.name}, an autoincrement() column GORM does not read back; GORM on MySQL, which has no RETURNING (MariaDB has since 10.5), writes ${counted.name}'s LastInsertId into ${key.name} on Create (into a map whatever it holds, into a struct whose ${key.name} is still zero), so the row is given another row's key and a later Save of the struct writes that row. Drop the @default of ${key.name} and set it in the application, make ${counted.name} the key, or drop the autoincrement() of ${counted.name}`,
       ]
     : []
 }

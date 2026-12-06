@@ -97,14 +97,17 @@ the tables Prisma Migrate makes, `utf8mb4` (a character counting 4 bytes) in Inn
 row format: `AutoMigrate` leaves a table in the database's default character set, and a
 `COMPACT` or `REDUNDANT` table keys at most 767 bytes.
 
-MySQL has no `RETURNING`, so after `Create` GORM reads back only `LastInsertId()`, and only into
-the key. A `@default(autoincrement())` column that is not the key is filled by MySQL but not read
-back: the struct's field stays 0 (nil where it is optional) until the row is read again, as the
-field's comment says. For the same reason a model whose key has a database default (a
-`dbgenerated()` or a literal `@default`) beside such a column fails generation: GORM writes the
-other column's id into the key of a map it creates, and of a struct whose key is still zero, and
-a later `Save` of that struct writes another row. Set the key in the application, make the
-autoincrement column the key, or drop its `autoincrement()`.
+MySQL has no `RETURNING` (MariaDB has since 10.5, and GORM's driver uses it there), so after
+`Create` GORM reads back only `LastInsertId()`, and only into one key field: the one named `id`, or
+the sole key field, or else the `autoincrement()` field of a composite key. Any other
+`@default(autoincrement())` column, one that is not the key or a field of a composite key with an
+`id` (`@@id([seq, id])`), is filled by MySQL but not read back: the struct's field stays 0 (nil
+where it is optional) until the row is read again, as the field's comment says. For the same
+reason a model fails generation where that key field has a database default (a `dbgenerated()`,
+or a literal `@default` on an integer key or on a field of a composite key) beside such a column:
+GORM writes the other column's id into the key of a map it creates, and of a struct whose key is
+still zero, and a later `Save` of that struct writes another row. Set the key in the application,
+make the autoincrement column the key, or drop its `autoincrement()`.
 
 `hekireki-gorm` also gives a native type the column Prisma Migrate makes for it: `uuid` for a
 PostgreSQL or CockroachDB `@db.Uuid` (not `char(36)`), `int unsigned` and the like for MySQL's

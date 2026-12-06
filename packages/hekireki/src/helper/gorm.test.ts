@@ -1144,7 +1144,7 @@ model Alone {
 `
     const { models, indexes } = datamodelOf(getDMMF({ datamodel: [['schema.prisma', source]] }))
     const problem = (model: string) =>
-      `model ${model}: its key id has a database default beside seq, an autoincrement() column GORM does not read back; GORM on MySQL, which has no RETURNING, writes seq's LastInsertId into id on Create (into a map whatever it holds, into a struct whose id is still zero), so the row is given another row's key and a later Save of the struct writes that row. Drop the @default of id and set it in the application, make seq the key, or drop the autoincrement() of seq`
+      `model ${model}: its key id has a database default beside seq, an autoincrement() column GORM does not read back; GORM on MySQL, which has no RETURNING (MariaDB has since 10.5), writes seq's LastInsertId into id on Create (into a map whatever it holds, into a struct whose id is still zero), so the row is given another row's key and a later Save of the struct writes that row. Drop the @default of id and set it in the application, make seq the key, or drop the autoincrement() of seq`
     expect(gormProblems(models, 'mysql', indexes)).toStrictEqual([
       problem('Short'),
       problem('Bare'),
@@ -1173,8 +1173,8 @@ model Counter {
 type Counter struct {
 	ID int \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
 	// The count.
-	// MySQL fills Seq on Create, and GORM does not read it back: it stays 0 in the
-	// struct until the row is read again.
+	// MySQL fills Seq on Create, and GORM does not read it back (it does on MariaDB 10.5
+	// and later): it stays 0 in the struct until the row is read again.
 	Seq int \`gorm:"column:seq;autoIncrement;<-:create;uniqueIndex:Counter_seq_key;size:32;not null" json:"seq"\`
 }
 
@@ -1209,8 +1209,8 @@ model Optional {
     ).toBe(`package model
 
 type Keyed struct {
-	// MySQL fills Seq on Create, and GORM does not read it back: it stays 0 in the
-	// struct until the row is read again.
+	// MySQL fills Seq on Create, and GORM does not read it back (it does on MariaDB 10.5
+	// and later): it stays 0 in the struct until the row is read again.
 	Seq int \`gorm:"column:seq;primaryKey;autoIncrement;size:32" json:"seq"\`
 	ID  int \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
 }
@@ -1230,8 +1230,8 @@ func (Prioritized) TableName() string {
 
 type Optional struct {
 	ID string \`gorm:"column:id;primaryKey;type:varchar(191)" json:"id"\`
-	// MySQL fills Seq on Create, and GORM does not read it back: it stays nil in the
-	// struct until the row is read again.
+	// MySQL fills Seq on Create, and GORM does not read it back (it does on MariaDB 10.5
+	// and later): it stays nil in the struct until the row is read again.
 	Seq *int \`gorm:"column:seq;autoIncrement;<-:create;uniqueIndex:Optional_seq_key;size:32" json:"seq"\`
 }
 
