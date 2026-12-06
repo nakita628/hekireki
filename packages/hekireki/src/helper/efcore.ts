@@ -1238,14 +1238,11 @@ function keyTypedMapping(
   )
 }
 
+// `column` is the mapping of the field's own column, which a foreign key converts its key's type to.
 function fieldPlan(plan: EfCorePlan, field: DMMF.Field) {
-  const clr = keyTypedMapping(
-    plan,
-    field,
-    fieldMapping(field, plan.names, plan.provider),
-    new Set([field]),
-  )
-  return { clr, def: defaultPlan(field, clr, plan.names, plan.enums, plan.provider) }
+  const column = fieldMapping(field, plan.names, plan.provider)
+  const clr = keyTypedMapping(plan, field, column, new Set([field]))
+  return { clr, column, def: defaultPlan(field, clr, plan.names, plan.enums, plan.provider) }
 }
 
 function valueGenerators(plan: EfCorePlan) {
@@ -1729,7 +1726,7 @@ function propertyConfig(
   field: DMMF.Field,
   key: readonly string[],
 ) {
-  const { clr, def } = fieldPlan(plan, field)
+  const { clr, column: columnClr, def } = fieldPlan(plan, field)
   const name = propertyName(plan.names, model, field.name)
   const valueGeneration = valueGenerationCalls(plan, def, isGeneratedByConvention(field, clr, key))
   const facets = columnFacets(field, clr)
@@ -1741,7 +1738,8 @@ function propertyConfig(
     ...conversionCalls(plan, field, clr),
     ...facets.filter((f) => f.startsWith('.HasColumnType')),
     ...(column === name ? [] : [`.HasColumnName(${csharpString(column)})`]),
-    ...(isTriggerFilledInteger(plan, field, clr, def)
+    // Npgsql decides on an identity column by the type the property is stored as.
+    ...(isTriggerFilledInteger(plan, field, columnClr, def)
       ? [`.Metadata.SetValueGenerationStrategy(${exprRef(CS.NpgsqlValueGenerationStrategy)}.None)`]
       : []),
   ]
