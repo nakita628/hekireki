@@ -458,6 +458,8 @@ type ClrMapping = {
   /** The element's store type, for a list column that needs `HasColumnType("<type>[]")`. */
   readonly elementStoreType: string | null
   readonly temporal: TemporalKind | null
+  /** A list held in an array rather than a `List<T>`, which EF Core can compare in a unique index. */
+  readonly isArray?: boolean
 }
 
 function mapping(
@@ -1028,11 +1030,11 @@ function listDefaultPlan(
   if (!elements.every((element) => element !== null)) {
     return { kind: 'sql', sql: sqlArray(sqlValues) }
   }
-  const listType = `${typeRef(CS.List)}<${clr.clr}>`
+  const listType = clr.isArray === true ? `${clr.clr}[]` : `${typeRef(CS.List)}<${clr.clr}>`
+  const empty = clr.isArray === true ? `new ${clr.clr}[0]` : `new ${listType}()`
   return {
     kind: 'literal',
-    expr:
-      elements.length === 0 ? `new ${listType}()` : `new ${listType} { ${elements.join(', ')} }`,
+    expr: elements.length === 0 ? empty : `new ${listType} { ${elements.join(', ')} }`,
     sql: isTemporal ? sqlArray(sqlValues) : null,
   }
 }
@@ -1238,10 +1240,56 @@ function keyTypedMapping(
   )
 }
 
+// Whether a field is in a key or a unique index, or is the foreign key of one, where EF Core
+// compares its values and refuses a CLR type that cannot be compared.
+function isComparedKeyPart(
+  plan: EfCorePlan,
+  field: DMMF.Field,
+  seen: ReadonlySet<DMMF.Field> = new Set(),
+): boolean {
+  const model = plan.models.find((m) => m.fields.includes(field))
+  const inKey =
+    model !== undefined &&
+    plan
+      .indexesOf(model)
+      .some(
+        (index) =>
+          (index.type === 'id' || index.type === 'unique') &&
+          fieldNames(index).includes(field.name),
+      )
+  const referenced = inKey || field.isList ? undefined : referencedField(plan, field)
+  return (
+    inKey ||
+    (referenced !== undefined &&
+      !seen.has(referenced) &&
+      isComparedKeyPart(plan, referenced, new Set([...seen, field])))
+  )
+}
+
+// NpgsqlInet and a List<T> are not comparable: in a key or a unique index an inet is the text of
+// the address, converted to the NpgsqlInet the column takes and compared as that address (so
+// `10.0.0.1` is `10.0.0.1/32`), and a list of strings or of comparable values is an array, which
+// is. A list of DateTime (held through its list converters), of inet or of bits is left as it is.
+function comparableMapping(plan: EfCorePlan, field: DMMF.Field, clr: ClrMapping): ClrMapping {
+  if (plan.provider !== 'postgresql' || !isComparedKeyPart(plan, field)) return clr
+  const inet = typeRef(CS.NpgsqlInet)
+  if (field.isList) {
+    const isComparable =
+      clr.temporal === null && ((clr.isValueType && clr.clr !== inet) || clr.clr === 'string')
+    return isComparable ? { ...clr, isArray: true } : clr
+  }
+  if (clr.clr !== inet) return clr
+  const comparer = `new ${typeRef(CS.ValueComparer)}<string>((a, b) => a == null ? b == null : b != null && new ${inet}(a).Equals(new ${inet}(b)), v => v == null ? 0 : new ${inet}(v).GetHashCode())`
+  return mapping('string', false, [
+    `.HasConversion(v => new ${inet}(v), v => v.ToString(), ${comparer})`,
+    ...clr.facets,
+  ])
+}
+
 // `column` is the mapping of the field's own column, which a foreign key converts its key's type to.
 function fieldPlan(plan: EfCorePlan, field: DMMF.Field) {
   const column = fieldMapping(field, plan.names, plan.provider)
-  const clr = keyTypedMapping(plan, field, column, new Set([field]))
+  const clr = comparableMapping(plan, field, keyTypedMapping(plan, field, column, new Set([field])))
   return { clr, column, def: defaultPlan(field, clr, plan.names, plan.enums, plan.provider) }
 }
 
@@ -1538,7 +1586,9 @@ function memberType(plan: EfCorePlan, field: DMMF.Field) {
 }
 
 function scalarPropertyType(field: DMMF.Field, clr: ClrMapping) {
-  if (field.isList) return `${typeRef(CS.List)}<${clr.clr}>?`
+  if (field.isList) {
+    return clr.isArray === true ? `${clr.clr}[]?` : `${typeRef(CS.List)}<${clr.clr}>?`
+  }
   return field.isRequired ? clr.clr : `${clr.clr}?`
 }
 
