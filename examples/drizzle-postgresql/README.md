@@ -17,16 +17,21 @@ for each.
 
 ## The columns
 
-| Prisma                              | PostgreSQL       | drizzle                                           |
-| ----------------------------------- | ---------------- | ------------------------------------------------- |
-| `DateTime`                          | `timestamp(3)`   | `timestamp({ precision: 3 })`                     |
-| `@db.Timestamp(6)`                  | `timestamp(6)`   | `timestamp({ precision: 6 })`                     |
-| `@db.Timestamp(0)`                  | `timestamp(0)`   | `timestamp({ precision: 0 })`                     |
-| `@db.Timestamptz(3)`                | `timestamptz(3)` | `timestamp({ withTimezone: true, precision: 3 })` |
-| `@db.Date`                          | `date`           | `utcDate()`, generated                            |
-| `@db.Time(3)`                       | `time(3)`        | `utcTime({ precision: 3 })`, generated            |
-| `@db.Timetz(3)`                     | `timetz(3)`      | `utcTimetz({ precision: 3 })`, generated          |
-| `DateTime[]`, `DateTime[] @db.Date` | arrays of them   | `.array()` on the column                          |
+| Prisma                            | PostgreSQL       | drizzle                                           |
+| --------------------------------- | ---------------- | ------------------------------------------------- |
+| `DateTime`                        | `timestamp(3)`   | `timestamp({ precision: 3 })`                     |
+| `@db.Timestamp(6)`                | `timestamp(6)`   | `timestamp({ precision: 6 })`                     |
+| `@db.Timestamp(0)`                | `timestamp(0)`   | `timestamp({ precision: 0 })`                     |
+| `@db.Timestamptz(3)`              | `timestamptz(3)` | `timestamp({ withTimezone: true, precision: 3 })` |
+| `@db.Date`                        | `date`           | `utcDate()`, generated                            |
+| `@db.Time(3)`                     | `time(3)`        | `utcTime({ precision: 3 })`, generated            |
+| `@db.Timetz(3)`                   | `timetz(3)`      | `utcTimetz({ precision: 3 })`, generated          |
+| `DateTime[]` of each but `timetz` | arrays of them   | `.array()` on the column                          |
+
+`utcDate()` reads through the codec of drizzle's own `date({ mode: 'string' })`, which selects a
+`date[]` as `text[]`: drizzle's node-postgres driver leaves the array otherwise as its literal,
+`{2030-01-02}`. A `DateTime[] @db.Timetz` is left out, as Prisma Client cannot read a `timetz[]`
+through `@prisma/adapter-pg` (`UnsupportedNativeDataType`); drizzle reads it as an array of `Date`s.
 
 ## What the checks hold it to
 
@@ -35,7 +40,8 @@ for each.
 - **A date is UTC's.** 23:30 UTC is the day after in Tokyo, and the column holds the second of
   January from both clients, in a process in either zone.
 - **Each client reads both rows as the same values**: a date as midnight UTC, a time of day on
-  1970-01-01, as Prisma Client gives them.
+  1970-01-01, a list as an array of them and an empty list as an empty array, as Prisma Client
+  gives them.
 - **An `=` on a date, a time or a `timetz`** finds both rows, from drizzle and from Prisma Client.
 - **Defaults.** `@default(now())` on a date is today in UTC, a literal default is the date or the
   time it names, and `@default(now())` and `@updatedAt` are filled by drizzle as one instant.
