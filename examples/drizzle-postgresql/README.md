@@ -31,7 +31,7 @@ for each.
 `utcDate()` reads through the codec of drizzle's own `date({ mode: 'string' })`, which selects a
 `date[]` as `text[]`: drizzle's node-postgres driver leaves the array otherwise as its literal,
 `{2030-01-02}`. A `DateTime[] @db.Timetz` is left out, as Prisma Client cannot read a `timetz[]`
-through `@prisma/adapter-pg` (`UnsupportedNativeDataType`); drizzle reads it as an array of `Date`s.
+through `@prisma/adapter-pg` (`UnsupportedNativeDataType`).
 
 ## What the checks hold it to
 
