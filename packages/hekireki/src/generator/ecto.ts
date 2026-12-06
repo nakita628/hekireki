@@ -4,8 +4,10 @@ import {
   dateTimeFields,
   dateTimeModule,
   ectoDateTypes,
+  ectoInetType,
   ectoJsonType,
   ectoSchemas,
+  hasInetField,
   hasJsonField,
 } from '../helper/ecto.js'
 import { makeSnakeCase } from '../naming/case.js'
@@ -46,6 +48,11 @@ export function ectoSchemaFiles(
             options.mysqlFlavor,
           )
         : '',
+    },
+    // The type an inet address is kept in, likewise.
+    {
+      fileName: 'prisma_inet.ex',
+      code: models.some(hasInetField) ? ectoInetType(Array.isArray(app) ? app.join('.') : app) : '',
     },
   ].filter((entry) => entry.code.trim().length > 0)
 }
