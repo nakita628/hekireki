@@ -920,6 +920,8 @@ export function generateEnum(e: DMMF.DatamodelEnum, serde: { readonly renameAll?
  *     belongs_to = "super::user::Entity",
  *     from = "Column::AuthorId",
  *     to = "super::user::Column::Id",
+ *     on_update = "Cascade",
+ *     on_delete = "Cascade",
  *     fk_name = "posts_author_id_fkey"
  * )]
  * ```
