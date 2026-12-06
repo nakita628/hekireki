@@ -218,6 +218,13 @@ too. With Oracle's MySql.EntityFrameworkCore, add `global using MySql.EntityFram
 to compile, and create those tables with Prisma Migrate, since that provider leaves the prefix out of
 its DDL. Before 0.56 such a column was left as `varchar(255)` or `varbinary(3072)` in an index.
 
+On MySQL, Prisma Migrate gives the join table of an implicit many-to-many relation (`_DocToTag`) no
+primary key: a unique index `_DocToTag_AB_unique` on (`A`, `B`) and an index on `B`. EF Core needs a
+key on the join entity, so `hekireki-efcore` keys it with `HasKey("A", "B")`, and the table
+`EnsureCreated()` or a migration makes has a primary key on (`A`, `B`) where Prisma's has the unique
+index. The rows each allows are the same; create the table with Prisma Migrate to have Prisma's.
+On PostgreSQL, Prisma keys the join table with that primary key as well.
+
 A Prisma `view` is the database's own, which Prisma Migrate never creates. `hekireki-django`
 marks its model `managed = False` and a `ForeignKey` to or from it `db_constraint=False` (one from it also `on_delete=DO_NOTHING`), so `migrate`
 leaves it alone. GORM and SeaORM have no way for a model to say it is a view: the struct or entity
