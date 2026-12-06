@@ -4230,13 +4230,14 @@ end`)
   def cast(%{__struct__: Postgrex.INET} = inet) do
     with {:ok, text} <- load(inet), do: cast(text)
   end
+
   def cast(_), do: :error
 
   @impl true
   def load(%{__struct__: Postgrex.INET, address: address, netmask: netmask}) do
-    case :inet.ntoa(address) do
-      {:error, _} -> :error
-      chars -> {:ok, text(to_string(chars), address, netmask)}
+    case ntoa(address) do
+      :error -> :error
+      chars -> {:ok, text(chars, address, netmask)}
     end
   end
 
@@ -4248,6 +4249,7 @@ end`)
   def dump(%{__struct__: Postgrex.INET} = inet) do
     with {:ok, text} <- load(inet), do: parse(text)
   end
+
   def dump(_), do: :error
 
   defp parse(value) do
@@ -4270,6 +4272,16 @@ end`)
       {:ok, %{__struct__: Postgrex.INET, address: address, netmask: netmask}}
     else
       _ -> :error
+    end
+  end
+
+  defp ntoa({0, 0, 0, 0, 0, 0, 0, word}) when word in 2..0xFFFF,
+    do: "::" <> String.downcase(Integer.to_string(word, 16))
+
+  defp ntoa(address) do
+    case :inet.ntoa(address) do
+      {:error, _} -> :error
+      chars -> to_string(chars)
     end
   end
 
