@@ -482,6 +482,39 @@ class CompositeKeyBuilder extends Builder
 }
 
 /**
+ * The query of a model keyed by an enum. Its `$keyType` is 'string', so that eager loading binds
+ * each key as it is rather than through `(int)`, and with it Eloquent's `whereKey()` and
+ * `whereKeyNot()` (behind find(), findOrFail() and restoring a queued model) cast a key with
+ * `(string)`, which a backed enum refuses. This one takes the case's value first.
+ */
+export function eloquentEnumKeyBuilder(namespace: string) {
+  return `<?php
+
+namespace ${namespace};
+
+use BackedEnum;
+use Illuminate\\Database\\Eloquent\\Builder;
+
+class EnumKeyBuilder extends Builder
+{
+    public function whereKey($id)
+    {
+        return parent::whereKey($this->keyValue($id));
+    }
+
+    public function whereKeyNot($id)
+    {
+        return parent::whereKeyNot($this->keyValue($id));
+    }
+
+    protected function keyValue(mixed $id): mixed
+    {
+        return $id instanceof BackedEnum ? $id->value : $id;
+    }
+}`
+}
+
+/**
  * The models of a query keyed by several columns. Eloquent's Collection keys its models by
  * `getKey()`, which is an array here: PHP casts it to the string `Array`, and every model has the
  * one key. This one keys them by the key's JSON, so unique(), diff(), intersect(), only(),
@@ -982,6 +1015,15 @@ function supportClasses(models: readonly DMMF.Model[], provider: string | undefi
           },
         ]
       : []),
+    ...(models.some((model) => modelKey(model).field?.kind === 'enum')
+      ? [
+          {
+            name: 'EnumKeyBuilder',
+            why: 'the query of a model keyed by an enum',
+            code: eloquentEnumKeyBuilder,
+          },
+        ]
+      : []),
   ]
 }
 
@@ -1197,6 +1239,15 @@ const COMPOSITE_KEY_METHODS: readonly (readonly string[])[] = [
   ],
 ]
 
+// A model keyed by an enum queries through EnumKeyBuilder, which takes a case's value in
+// whereKey() and whereKeyNot() before Eloquent casts the key with `(string)`.
+const ENUM_KEY_METHOD: readonly string[] = [
+  '    public function newEloquentBuilder($query)',
+  '    {',
+  '        return new EnumKeyBuilder($query);',
+  '    }',
+]
+
 type Ref = (fqcn: string) => string
 type Timestamps = ReturnType<typeof findTimestamps>
 type EloquentAssociations = ReturnType<typeof getAssociations>
@@ -1390,7 +1441,11 @@ function keyPropertyBlocks(key: ModelKeyInfo) {
       ? [[`    protected $primaryKey = ${phpString(key.pkColumn)};`]]
       : []),
     ...(key.compositeColumns.length > 0 ? [['    protected $primaryKey = null;']] : []),
-    ...(key.idField?.type === 'String' ? [["    protected $keyType = 'string';"]] : []),
+    // An enum key is 'string' too: with 'int', eager loading binds each key through `(int)`,
+    // and `(int) 'ADMIN'` is 0. Its model's EnumKeyBuilder takes a case's value in whereKey().
+    ...(key.idField?.type === 'String' || key.idField?.kind === 'enum'
+      ? [["    protected $keyType = 'string';"]]
+      : []),
     ...(key.isAutoincrement || key.isReturned || key.isTextReturned
       ? []
       : [['    public $incrementing = false;']]),
@@ -1671,6 +1726,7 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
     ...(pkUuidTrait === 'HasUlids' ? [ulidMethod(ref)] : []),
     ...(key.isTextReturned ? [insertAndSetIdMethod(ref)] : []),
     ...(key.compositeColumns.length > 0 ? COMPOSITE_KEY_METHODS : []),
+    ...(idField?.kind === 'enum' ? [ENUM_KEY_METHOD] : []),
     ...relationMethods(associations, relationDoc, ref),
   ]
 
