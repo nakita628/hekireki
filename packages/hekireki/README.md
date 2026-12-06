@@ -219,10 +219,10 @@ to compile, and create those tables with Prisma Migrate, since that provider lea
 its DDL. Before 0.56 such a column was left as `varchar(255)` or `varbinary(3072)` in an index.
 
 Prisma Migrate gives the join table of an implicit many-to-many relation (`_DocToTag`) no primary
-key on MySQL, SQLite and SQL Server: a unique index `_DocToTag_AB_unique` on (`A`, `B`) and an index
-on `B`. EF Core needs a key on the join entity, so `hekireki-efcore` keys it with `HasKey("A", "B")`,
-and the table `EnsureCreated()` or a migration makes on those databases has a primary key on (`A`,
-`B`) where Prisma's has the unique index. The rows each allows are the same; create the table with
+key on MySQL and SQLite: a unique index `_DocToTag_AB_unique` on (`A`, `B`) and an index on `B`.
+EF Core needs a key on the join entity, so `hekireki-efcore` keys it with `HasKey("A", "B")`, and
+the table `EnsureCreated()` or a migration makes on those databases has a primary key on (`A`, `B`)
+where Prisma's has the unique index. The rows each allows are the same; create the table with
 Prisma Migrate to have Prisma's. On PostgreSQL, Prisma 6 and later key the join table with that
 primary key as well.
 
