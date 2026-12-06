@@ -208,6 +208,15 @@ scalar list an array (`long[]`) instead of a `List<T>`. Every other `@db.Inet` s
 `NpgsqlInet` and every other list a `List<T>`. A list of `DateTime` or of `@db.Inet`, or a
 `@db.Bit` / `@db.VarBit` column, in a unique index is not covered yet: EF Core still refuses it.
 
+An integer key that is also the foreign key of a one-to-one (`id Int @id` with
+`@relation(fields: [id], ...)`) takes the principal's key: EF Core's own convention copies it in and
+generates no value for it. EF Core doesn't use an `@default(autoincrement())` on such a key:
+`hekireki-efcore` writes no `ValueGeneratedOnAdd()` for it, so set the key, or the navigation to the
+principal, before saving. On PostgreSQL the property keeps `UseSerialColumn()`, so `EnsureCreated()`
+and migrations still make the `serial` column Prisma Migrate makes. On MySQL and SQLite they make the
+column without `AUTO_INCREMENT` / `AUTOINCREMENT`; create the table with Prisma Migrate to keep
+Prisma's.
+
 On MySQL, `hekireki-efcore` gives a native integer or float type the C# type the MySQL provider
 maps its column to, so `EnsureCreated()` and migrations make Prisma's column: `@db.TinyInt` is
 `sbyte`, `@db.SmallInt` and `@db.Year` `short`, `@db.UnsignedTinyInt` `byte`, `@db.UnsignedSmallInt`
