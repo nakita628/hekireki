@@ -2382,6 +2382,107 @@ func (User) TableName() string {
   })
 })
 
+// go-sql-driver returns a MySQL BIT(1) as a byte, which does not scan into a Go bool. (#302)
+describe('generateGormModels MySQL Boolean @db.Bit(1)', () => {
+  const schema = `
+model Flag {
+  id      Int      @id
+  on      Boolean  @db.Bit(1)
+  maybe   Boolean? @db.Bit(1)
+  started Boolean  @default(true) @db.Bit(1)
+  plain   Boolean  @db.TinyInt
+}
+`
+  it('makes the column BIT(1) and holds it in a BitBool, which scans the byte', () => {
+    expect(gormFor(schema, 'mysql')).toBe(`package model
+
+import (
+	"database/sql/driver"
+	"fmt"
+	"strconv"
+)
+
+type Flag struct {
+	ID      int      \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	On      BitBool  \`gorm:"column:on;type:bit(1);not null" json:"on"\`
+	Maybe   *BitBool \`gorm:"column:maybe;type:bit(1)" json:"maybe"\`
+	Started *BitBool \`gorm:"column:started;type:bit(1);default:true;not null" json:"started"\`
+	Plain   bool     \`gorm:"column:plain;not null" json:"plain"\`
+}
+
+func (Flag) TableName() string {
+	return "Flag"
+}
+
+// BitBool holds a MySQL BIT(1) column (Boolean @db.Bit(1)), which go-sql-driver returns as a
+// byte that a Go bool does not scan. It writes the integer 0 or 1.
+//
+// Limitation: MySQL reports a BIT(1) default as b'1', which GORM's migrator does not read as
+// true, so AutoMigrate alters a column with default:true on every run (to the same default).
+type BitBool bool
+
+func (BitBool) GormDataType() string {
+	return "bool"
+}
+
+func (b BitBool) Value() (driver.Value, error) {
+	if b {
+		return int64(1), nil
+	}
+	return int64(0), nil
+}
+
+func (b *BitBool) Scan(src any) error {
+	switch value := src.(type) {
+	case nil:
+		*b = false
+	case []byte:
+		return b.Scan(string(value))
+	case string:
+		switch value {
+		case "", "\\x00", "0":
+			*b = false
+		case "\\x01", "1":
+			*b = true
+		default:
+			parsed, err := strconv.ParseBool(value)
+			if err != nil {
+				return fmt.Errorf("a BIT(1) column held %q", value)
+			}
+			*b = BitBool(parsed)
+		}
+	case int64:
+		*b = value != 0
+	case uint64:
+		*b = value != 0
+	case bool:
+		*b = BitBool(value)
+	default:
+		return fmt.Errorf("a BIT(1) column held %T", src)
+	}
+	return nil
+}
+`)
+  })
+
+  it('writes no BitBool for a MySQL Boolean without @db.Bit(1)', () => {
+    expect(gormFor(schema.replaceAll(' @db.Bit(1)', ''), 'mysql')).toBe(`package model
+
+type Flag struct {
+	ID      int   \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	On      bool  \`gorm:"column:on;not null" json:"on"\`
+	Maybe   *bool \`gorm:"column:maybe" json:"maybe"\`
+	Started *bool \`gorm:"column:started;default:true;not null" json:"started"\`
+	Plain   bool  \`gorm:"column:plain;not null" json:"plain"\`
+}
+
+func (Flag) TableName() string {
+	return "Flag"
+}
+`)
+  })
+})
+
 // With the partialIndexes preview feature an index can hold only the rows a `where` picks. DMMF
 // drops the condition; the tag gives it to GORM in `where:`, so AutoMigrate makes the index Prisma
 // Migrate makes (schema.Parse, gorm v1.31.2, reads each condition back as written here).

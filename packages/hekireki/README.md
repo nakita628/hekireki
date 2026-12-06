@@ -119,6 +119,17 @@ which keeps two decimal places. These fields were a `float64` and a
 `float64(field)` and `datatypes.JSON(field)` convert back. A `Decimal[] @db.Money` cannot be read
 at all and fails generation; make it a list of `@db.Decimal`.
 
+On MySQL, `hekireki-gorm` makes a `Boolean @db.Bit(1)` the `bit(1)` Prisma Migrate makes, held in
+`BitBool`, a named `bool` written beside the models: go-sql-driver returns a BIT(1) as a byte, which
+a Go `bool` cannot scan. Releases before `BitBool` made these fields a `bool` (or `*bool`), so code
+that assigns one a `bool` variable converts it: `BitBool(v)`, or `b := BitBool(v)` and `&b` for a
+`*BitBool` (an optional field, or one with `@default(true)`). On a database an earlier `AutoMigrate`
+made, the next one alters the column from `tinyint(1)` to `bit(1)`, which fails in strict mode on a
+stored value other than 0 or 1. One limitation: MySQL reports a BIT(1) default as `b'1'`, which
+GORM's migrator does not read as `true`, so every `AutoMigrate` alters a column with
+`@default(true)` to the same default (`ALTER TABLE ... MODIFY ... DEFAULT true`). The ALTER changes
+nothing; a `@default(false)` column is left alone.
+
 `hekireki-sqlalchemy` and `hekireki-django` give a `uuid()`, `cuid()`, `ulid()` or `nanoid()`
 default the value Prisma Client would make, with a package from PyPI where Python's standard
 library has none: `uuid6` for `uuid(7)`, `python-ulid` for `ulid()`, `cuid` for `cuid()`, `cuid2`
@@ -135,15 +146,20 @@ cast, so these still fail: comparing two `@db.Json` columns with `F()`, filterin
 `json` has no equality or ordering.
 
 On PostgreSQL and CockroachDB, `hekireki-django` declares a column Django has no field for with a
-field that makes Prisma's: `NativeCharField`, `NativeTextField`, `NativeFloatField`,
-`NativeBigIntegerField`, `NativeDecimalField`, `NativeTimeField` and `NativeDateTimeField`, each
-Django's own field with an optional `db_column_type` (`NativeCharField(max_length=2,
-db_column_type="char(2)")`), and `UtcDateTimeField` takes it too. So `migrate` makes `timestamp(3)`
-for a `DateTime`, the precision of `@db.Timestamp(p)`, `@db.Time(p)`, `@db.Timetz(p)` and
+field that makes Prisma's: `NativeCharField`, `NativeTextField`, `NativeIntegerField`,
+`NativeFloatField`, `NativeBigIntegerField`, `NativeDecimalField`, `NativeTimeField` and
+`NativeDateTimeField`, each Django's own field with an optional `db_column_type`
+(`NativeCharField(max_length=2, db_column_type="char(2)")`), and `UtcDateTimeField` takes it too.
+So `migrate` makes `timestamp(3)` for a `DateTime`, the precision of `@db.Timestamp(p)`, `@db.Time(p)`, `@db.Timetz(p)` and
 `@db.Timestamptz(p)`, `char(n)`, `bit(n)`, `varbit`, `xml`, `citext`, `real`, `oid` and an
-unconstrained `decimal`, as Prisma does. The column type is used on the schema's own database only:
-a test database on SQLite gets Django's. A `@db.Oid` is held in a `bigint` field that validates the
-range of an `oid`, and a `@db.Money` is a `MoneyField`, which reads the column as `numeric` and
+unconstrained `decimal`, as Prisma does. On CockroachDB, where Django's `integer` is an `INT8`, an
+`Int` (with or without `@db.Int4`) is an `int4`, and a foreign key to one is too; `@db.Int2` is a
+`SmallIntegerField` (`INT2`), `@db.String(n)` a `CharField(max_length=n)` and
+`@db.CatalogSingleChar` a `"char"`. A table an earlier `models.py` migrated on CockroachDB holds its
+`Int` columns as `INT8`, so `makemigrations` writes an `AlterField` for each, which narrows them to
+`INT4`; CockroachDB refuses it for a column holding a value out of `INT4`'s range. The column type
+is used on the schema's own database only: a test database on SQLite gets Django's. A `@db.Oid` is
+held in a `bigint` field that validates the range of an `oid`, and a `@db.Money` is a `MoneyField`, which reads the column as `numeric` and
 binds a value as its text, so it reads back as a `Decimal` and compares with one (a `Decimal[]
 @db.Money` stays a list of `DecimalField`). Migrations import these classes from the models module,
 and the module declares only the ones its schema uses: when a schema stops using one that an old
@@ -243,6 +259,13 @@ go through EF Core's unchecked cast, which writes a value out of range as anothe
 database refuses it. These properties were `int`, `long` and `double` before 0.55, so code that uses
 them changes, and a column an earlier `EnsureCreated()` or migration made is altered by the next
 migration.
+
+On MySQL, a `Bytes @db.Bit(n)` is a `ulong` with the store type `bit(n)`, the type both MySQL
+providers map a `bit(n)` column to, so `EnsureCreated()` and migrations make Prisma's `BIT(n)`, which
+MySQL can index. Its default is the big-endian number of the bytes (`@default("AQI=")` is `258UL`).
+It was a `byte[]` in a `longblob` column before 0.60, so code that uses it changes from `byte[]` to
+`ulong`, and a `longblob` column an earlier `EnsureCreated()` or migration made is altered to
+`bit(n)` by the next migration, which fails on a row holding more than `n` bits.
 
 On MySQL, `hekireki-efcore` writes an index's `length:` (on `@@index`, `@unique`, `@@unique` and
 `@id`) with `HasPrefixLength`, the API of Pomelo.EntityFrameworkCore.MySql and of its EF Core 10+
