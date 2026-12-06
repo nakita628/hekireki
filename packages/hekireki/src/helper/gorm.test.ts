@@ -164,14 +164,15 @@ describe('buildGormTags', () => {
       tag(field("'it''s'")),
       tag(field('5')),
       tag(field('-1.5')),
-      tag(field('TRUE')),
       tag(field('NULL')),
       tag(field('  ')),
       tag(field('5', 'Int')),
       tag(field('false', 'Boolean')),
+      tag(field('1e3', 'Float')),
       tag(field("'admin'", 'Role', 'enum')),
       // A quoted literal on a column GORM does not unquote is SQL to it, so its `''` stays.
       tag(field("'it''s'", 'DateTime')),
+      tag({ ...field(`'{"it''s"}'`), isList: true }),
       // A literal with both parentheses is SQL to GORM, so it keeps its doubled quote.
       tag(field("'it''s (x)'")),
       // A value GORM's trim would cut at the ends is left to the SQL.
@@ -189,18 +190,36 @@ describe('buildGormTags', () => {
       tag(field("('(' || x)")),
       tag(field('1 + 1', 'Int')),
       tag(field('true AND false', 'Boolean')),
+      // A literal GORM would not fill in as the database does: strconv fails on it or reads it
+      // otherwise (010 as octal), the database spells it otherwise in a text column, or MySQL
+      // reads its backslash as an escape.
+      tag(field("'5'", 'Int')),
+      tag(field('1.5', 'Int')),
+      tag(field('010', 'Int')),
+      tag(field('TRUE', 'Int')),
+      tag(field('5', 'Boolean')),
+      tag(field('TRUE')),
+      tag(field('1e5')),
+      tag(field('+5')),
+      tag(field('1.50')),
+      tag(field(String.raw`'a\b'`), 'mysql'),
+      // A `--` comment at the end would take in the `)`, and one that holds a quote is not read
+      // for parentheses.
+      tag(field('0 -- zero\n')),
+      tag(field("(a -- it's\n) || (b -- it's\n)")),
     ]).toStrictEqual([
       String.raw`${'`'}gorm:"column:owner;default:'abc';not null" json:"owner"${'`'}`,
       String.raw`${'`'}gorm:"column:owner;default:'it's';not null" json:"owner"${'`'}`,
       '`gorm:"column:owner;default:5;not null" json:"owner"`',
       '`gorm:"column:owner;default:-1.5;not null" json:"owner"`',
-      '`gorm:"column:owner;default:TRUE;not null" json:"owner"`',
       '`gorm:"column:owner;default:NULL;not null" json:"owner"`',
       '`gorm:"column:owner;not null" json:"owner"`',
       '`gorm:"column:owner;size:32;default:5;not null" json:"owner"`',
       '`gorm:"column:owner;default:false;not null" json:"owner"`',
+      '`gorm:"column:owner;type:double precision;default:1e3;not null" json:"owner"`',
       String.raw`${'`'}gorm:"column:owner;default:'admin';not null" json:"owner"${'`'}`,
       String.raw`${'`'}gorm:"column:owner;type:timestamp(3);default:'it''s';not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;type:text[];default:'{\"it''s\"}'" json:"owner"${'`'}`,
       String.raw`${'`'}gorm:"column:owner;default:'it''s (x)';not null" json:"owner"${'`'}`,
       String.raw`${'`'}gorm:"column:owner;default:('''a''');not null" json:"owner"${'`'}`,
       String.raw`${'`'}gorm:"column:owner;default:('\"x\"');not null" json:"owner"${'`'}`,
@@ -215,6 +234,18 @@ describe('buildGormTags', () => {
       String.raw`${'`'}gorm:"column:owner;default:('(' || x);not null" json:"owner"${'`'}`,
       '`gorm:"column:owner;size:32;default:(1 + 1);not null" json:"owner"`',
       '`gorm:"column:owner;default:(true AND false);not null" json:"owner"`',
+      String.raw`${'`'}gorm:"column:owner;size:32;default:('5');not null" json:"owner"${'`'}`,
+      '`gorm:"column:owner;size:32;default:(1.5);not null" json:"owner"`',
+      '`gorm:"column:owner;size:32;default:(010);not null" json:"owner"`',
+      '`gorm:"column:owner;size:32;default:(TRUE);not null" json:"owner"`',
+      '`gorm:"column:owner;default:(5);not null" json:"owner"`',
+      '`gorm:"column:owner;default:(TRUE);not null" json:"owner"`',
+      '`gorm:"column:owner;default:(1e5);not null" json:"owner"`',
+      '`gorm:"column:owner;default:(+5);not null" json:"owner"`',
+      '`gorm:"column:owner;default:(1.50);not null" json:"owner"`',
+      String.raw`${'`'}gorm:"column:owner;type:varchar(191);default:('a\\b');not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;default:(0 -- zero\n);not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;default:((a -- it's\n) || (b -- it's\n));not null" json:"owner"${'`'}`,
     ])
   })
 
