@@ -97,6 +97,14 @@ the tables Prisma Migrate makes, `utf8mb4` (a character counting 4 bytes) in Inn
 row format: `AutoMigrate` leaves a table in the database's default character set, and a
 `COMPACT` or `REDUNDANT` table keys at most 767 bytes.
 
+MySQL has no `RETURNING`, so after `Create` GORM reads back only `LastInsertId()`, and only into
+the key. A `@default(autoincrement())` column that is not the key is filled by MySQL but not read
+back: the struct's field stays 0 until the row is read again (the field's comment says so, and its
+tag leaves it out of `Save`). For the same reason a model whose key has a database default (a
+`dbgenerated()` or a literal `@default`) beside such a column fails generation: GORM would write
+the other column's id into the key, and a later `Save` would write another row. Set the key in
+the application, make the autoincrement column the key, or drop its `autoincrement()`.
+
 `hekireki-gorm` also gives a native type the column Prisma Migrate makes for it: `uuid` for a
 PostgreSQL or CockroachDB `@db.Uuid` (not `char(36)`), `int unsigned` and the like for MySQL's
 unsigned types, `decimal(65,30)` for a MySQL `Decimal`. On a database an earlier `AutoMigrate`
