@@ -4576,3 +4576,118 @@ model Account {
     ])
   })
 })
+
+// Django reads a db_default column back through INSERT ... RETURNING, which skips select_format:
+// a plain column takes db_default, one read through a custom select_format or from_db_value (or a
+// list psycopg cannot load) keeps Python's default only.
+describe('a literal default on a column read back through RETURNING', () => {
+  const defaultLines = (source: string, provider = 'postgresql') => {
+    const { models, enums } = datamodelOf(getDMMF({ datamodel: [['schema.prisma', source]] }))
+    return djangoCode(models, enums, undefined, provider)
+      .split('\n')
+      .filter((line) => /[( ]default=/u.test(line))
+  }
+
+  it('writes the DEFAULT of a plain column and its list', () => {
+    expect(
+      defaultLines(`datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  ADMIN
+  USER
+}
+
+model Plain {
+  id     Int       @id
+  text   String    @default("a")
+  name   String    @default("b") @db.VarChar(10)
+  code   String    @default("c") @db.Char(2)
+  small  Int       @default(1) @db.SmallInt
+  count  Int       @default(2)
+  big    BigInt    @default(3)
+  ratio  Float     @default(1.5)
+  price  Decimal   @default(2.5) @db.Decimal(10, 2)
+  ok     Boolean   @default(true)
+  role   Role      @default(USER)
+  texts  String[]  @default([])
+  names  String[]  @default([]) @db.VarChar(10)
+  counts Int[]     @default([])
+  ratios Float[]   @default([])
+  prices Decimal[] @default([])
+  oks    Boolean[] @default([])
+}`),
+    ).toStrictEqual([
+      '    text = models.TextField(default="a", db_default="a")',
+      '    name = models.CharField(max_length=10, default="b", db_default="b")',
+      '    code = NativeCharField(max_length=2, db_column_type="char(2)", default="c", db_default="c")',
+      '    small = models.SmallIntegerField(default=1, db_default=1)',
+      '    count = models.IntegerField(default=2, db_default=2)',
+      '    big = models.BigIntegerField(default=3, db_default=3)',
+      '    ratio = models.FloatField(default=1.5, db_default=1.5)',
+      '    price = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("2.5"), db_default=Decimal("2.5"))',
+      '    ok = models.BooleanField(default=True, db_default=True)',
+      '    role = models.TextField(choices=Role.choices, default=Role.USER, db_default=Role.USER)',
+      '    texts = ArrayField(models.TextField(), default=list, db_default=[])',
+      '    names = ArrayField(models.CharField(max_length=10), default=list, db_default=[])',
+      '    counts = ArrayField(models.IntegerField(), default=list, db_default=[])',
+      '    ratios = ArrayField(models.FloatField(), default=list, db_default=[])',
+      '    prices = ArrayField(models.DecimalField(max_digits=65, decimal_places=30), default=list, db_default=[])',
+      '    oks = ArrayField(models.BooleanField(), default=list, db_default=[])',
+    ])
+  })
+
+  it('keeps default= only on citext, bit, varbit, xml and money columns and their lists', () => {
+    expect(
+      defaultLines(`datasource db {
+  provider = "postgresql"
+}
+
+model Custom {
+  id      Int       @id
+  handle  String    @default("a") @db.Citext
+  flag    String    @default("1") @db.Bit(1)
+  bits    String    @default("10") @db.VarBit
+  doc     String    @default("<a/>") @db.Xml
+  balance Decimal   @default(0) @db.Money
+  handles String[]  @default([]) @db.Citext
+  flags   String[]  @default([]) @db.Bit(1)
+  varbits String[]  @default([]) @db.VarBit
+  docs    String[]  @default([]) @db.Xml
+  wallets Decimal[] @default([]) @db.Money
+}`),
+    ).toStrictEqual([
+      '    handle = NativeTextField(db_column_type="citext", default="a")',
+      '    flag = NativeTextField(db_column_type="bit(1)", default="1")',
+      '    bits = NativeTextField(db_column_type="varbit", default="10")',
+      '    doc = NativeTextField(db_column_type="xml", default="<a/>")',
+      '    balance = MoneyField(max_digits=65, decimal_places=30, default=Decimal("0"))',
+      '    handles = ArrayField(NativeTextField(db_column_type="citext"), default=list)',
+      '    flags = ArrayField(NativeTextField(db_column_type="bit(1)"), default=list)',
+      '    varbits = ArrayField(NativeTextField(db_column_type="varbit"), default=list)',
+      '    docs = ArrayField(NativeTextField(db_column_type="xml"), default=list)',
+      '    wallets = ArrayField(models.DecimalField(max_digits=65, decimal_places=30), default=list)',
+    ])
+  })
+
+  it('keeps default= only on a MySQL Boolean @db.Bit(1)', () => {
+    expect(
+      defaultLines(
+        `datasource db {
+  provider = "mysql"
+}
+
+model Flag {
+  id     Int     @id
+  active Boolean @default(true) @db.Bit(1)
+  ok     Boolean @default(false)
+}`,
+        'mysql',
+      ),
+    ).toStrictEqual([
+      '    active = models.TextField(default=True)',
+      '    ok = models.BooleanField(default=False, db_default=False)',
+    ])
+  })
+})

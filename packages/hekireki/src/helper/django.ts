@@ -1162,8 +1162,8 @@ function generatedDefaultArgs(field: DMMF.Field) {
 // strings, and Json defaults as JSON text; each needs its Python shape,
 // not a bare quoted string.
 function stringDefaultArgs(model: DMMF.Model, field: DMMF.Field, def: string, names: Names) {
-  if (field.type === 'BigInt') return tableDefault(def)
-  if (field.type === 'Decimal') return tableDefault(`Decimal("${def}")`)
+  if (field.type === 'BigInt') return tableDefault(field, def)
+  if (field.type === 'Decimal') return tableDefault(field, `Decimal("${def}")`)
   if (field.type === 'DateTime') return [`default=${dateTimeLiteral(field, def)}`]
   // A Bytes default is base64 text; the column holds the bytes it encodes.
   if (field.type === 'Bytes') return [`default=${pythonBytesLiteral(def)}`]
@@ -1173,14 +1173,37 @@ function stringDefaultArgs(model: DMMF.Model, field: DMMF.Field, def: string, na
     if (isEmptyObject(parsed)) return ['default=dict']
     return [`default=${helperNameOf(names, model, field)}`]
   }
-  return tableDefault(toPythonString(def))
+  return tableDefault(field, toPythonString(def))
+}
+
+// Native types whose column is read through a select_format or from_db_value of its own (money), or
+// whose array psycopg has no loader for (citext, bit, varbit, xml). Bit also covers a MySQL
+// `Boolean @db.Bit(1)`, which is declared as a TextField.
+const CUSTOM_READ_NATIVE_TYPES: ReadonlySet<string> = new Set([
+  'Citext',
+  'Bit',
+  'VarBit',
+  'Xml',
+  'Money',
+])
+
+// Whether a field's column may carry a db_default. Django adds every field with one to
+// INSERT ... RETURNING, which skips select_format, so the instance gets what the driver loads: the
+// text of a money, of an enum list (which select_format casts to text[]), or of a citext, bit,
+// varbit or xml list. Those keep Python's `default=` only; plain columns and their lists take both.
+function takesDbDefault(field: DMMF.Field) {
+  if (field.isList && field.kind === 'enum') return false
+  const nativeName = field.nativeType?.[0]
+  return nativeName === undefined || !CUSTOM_READ_NATIVE_TYPES.has(nativeName)
 }
 
 // A literal default Prisma Migrate writes as the column's DEFAULT: `default=` fills the instance in
 // Python, and `db_default=` (Django 5.0+) writes the DEFAULT clause, which `default=` alone leaves out
-// of the table `migrate` creates.
-function tableDefault(value: string) {
-  return [`default=${value}`, `db_default=${value}`]
+// of the table `migrate` creates. A column takesDbDefault refuses keeps `default=` only.
+function tableDefault(field: DMMF.Field, value: string, dbValue = value) {
+  return takesDbDefault(field)
+    ? [`default=${value}`, `db_default=${dbValue}`]
+    : [`default=${value}`]
 }
 
 function formatDefaultArgs(model: DMMF.Model, field: DMMF.Field, names: Names) {
@@ -1195,18 +1218,16 @@ function formatDefaultArgs(model: DMMF.Model, field: DMMF.Field, names: Names) {
 
   if (Array.isArray(def)) {
     if (def.length > 0) return [`default=${helperNameOf(names, model, field)}`]
-    // An enum list is read back through select_format's text cast, which the RETURNING of a
-    // db_default skips: psycopg would hand the instance the array's text.
-    return field.kind === 'enum' ? ['default=list'] : ['default=list', 'db_default=[]']
+    return tableDefault(field, 'list', '[]')
   }
   // An enum default arrives as the Prisma-level value name; the TextChoices
   // member carries the @map-ped database value.
   if (field.kind === 'enum' && typeof def === 'string') {
-    return tableDefault(`${makePascalCase(field.type)}.${enumMemberName(def)}`)
+    return tableDefault(field, `${makePascalCase(field.type)}.${enumMemberName(def)}`)
   }
-  if (typeof def === 'boolean') return tableDefault(def ? 'True' : 'False')
+  if (typeof def === 'boolean') return tableDefault(field, def ? 'True' : 'False')
   if (typeof def === 'number') {
-    return tableDefault(field.type === 'Decimal' ? `Decimal("${def}")` : `${def}`)
+    return tableDefault(field, field.type === 'Decimal' ? `Decimal("${def}")` : `${def}`)
   }
   if (typeof def === 'string') return stringDefaultArgs(model, field, def, names)
   return []
