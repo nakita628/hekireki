@@ -1666,12 +1666,20 @@ function valueGenerationCalls(
   return []
 }
 
-// EF Core generates a value on insert for a lone numeric or Guid key by convention.
-function isGeneratedByConvention(field: DMMF.Field, clr: ClrMapping, key: readonly string[]) {
+// EF Core generates a value on insert for a lone numeric or Guid key by convention, unless the key
+// is also a foreign key (a one-to-one that shares the key), which its ValueGenerationConvention
+// leaves out.
+function isGeneratedByConvention(
+  model: DMMF.Model,
+  field: DMMF.Field,
+  clr: ClrMapping,
+  key: readonly string[],
+) {
   return (
     key.length === 1 &&
     key[0] === field.name &&
     !field.isList &&
+    !model.fields.some((f) => (f.relationFromFields ?? []).includes(field.name)) &&
     // A byte key is not: EF Core makes no byte column AUTO_INCREMENT.
     ['int', 'long', 'short', 'uint', 'sbyte', 'ushort', 'ulong', typeRef(CS.Guid)].includes(clr.clr)
   )
@@ -1728,7 +1736,11 @@ function propertyConfig(
 ) {
   const { clr, column: columnClr, def } = fieldPlan(plan, field)
   const name = propertyName(plan.names, model, field.name)
-  const valueGeneration = valueGenerationCalls(plan, def, isGeneratedByConvention(field, clr, key))
+  const valueGeneration = valueGenerationCalls(
+    plan,
+    def,
+    isGeneratedByConvention(model, field, clr, key),
+  )
   const facets = columnFacets(field, clr)
   const column = columnName(field)
   const calls = [

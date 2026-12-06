@@ -4623,3 +4623,34 @@ model P {
     )
   })
 })
+
+// EF Core's ValueGenerationConvention leaves out a key that is also a foreign key.
+describe('an autoincrement key that is also a foreign key', () => {
+  it('is generated on add, which EF Core does not do by convention for it', () => {
+    const schema = `
+datasource db {
+  provider = "mysql"
+}
+
+model Account {
+  id      Int      @id
+  profile Profile?
+}
+
+model Profile {
+  id      Int     @id @default(autoincrement())
+  account Account @relation(fields: [id], references: [id])
+}
+`
+    const { plan } = fixture(schema, { ...DEFAULT_OPTIONS, provider: 'mysql' })
+    expect(contextFile(plan).code).toContain(`        modelBuilder.Entity<Profile>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Profile_pkey");
+
+            entity.ToTable("Profile");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedOnAdd()
+                .HasColumnName("id");`)
+  })
+})
