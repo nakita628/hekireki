@@ -1126,10 +1126,11 @@ function nanoidDefaultArg(length: number | null) {
 }
 
 // The DEFAULT Prisma Migrate writes for now(): CURRENT_TIMESTAMP, or on MySQL CURRENT_TIMESTAMP(n)
-// at the column's precision, which MySQL insists on, and none on a DATE or a TIME, where it refuses
-// one (as sea-orm's nowSql). The column `migrate` creates on MySQL is Django's own, datetime(6) for
-// a DateTimeField whatever the native type, where Prisma's is datetime(3) for a DateTime without
-// one, so n is 6. Null too for a field that is not now() or whose column takes no db_default.
+// at the column's precision and none on a DATE or a TIME, as sea-orm's nowSql (MySQL requires both
+// of the bare DEFAULT; Django writes it in parentheses, where keeping to them is still safe). The
+// column `migrate` creates on MySQL is Django's own, datetime(6) for a DateTimeField whatever the
+// native type, where Prisma's is datetime(3) for a DateTime without one, so n is 6. Null too for a
+// field that is not now() or whose column takes no db_default.
 function nowDbDefault(field: DMMF.Field, provider: string | undefined) {
   if (!isNowDefault(field) || field.isUpdatedAt === true || !takesDbDefault(field)) return null
   if (provider !== 'mysql') return 'CURRENT_TIMESTAMP'
