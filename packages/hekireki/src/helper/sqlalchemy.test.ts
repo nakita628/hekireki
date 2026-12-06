@@ -5,7 +5,12 @@ import { describe, expect, it } from 'vite-plus/test'
 import { generateSingleFile } from '../generator/sqlalchemy.js'
 import { partialIndexWhere } from '../prisma/partial-index.js'
 import { prismaBlocks, relationMaps } from '../prisma/schema-text.js'
-import { prismaTypeToPythonType, prismaTypeToSQLAlchemyType, pythonAttrName } from './sqlalchemy.js'
+import {
+  generateAssociationTable,
+  prismaTypeToPythonType,
+  prismaTypeToSQLAlchemyType,
+  pythonAttrName,
+} from './sqlalchemy.js'
 
 /** The datamodel of a schema the test expects Prisma to parse. */
 function datamodelOf(result: ReturnType<typeof getDMMF>) {
@@ -1126,6 +1131,36 @@ class Base(DeclarativeBase):
 
 `,
     )
+  })
+
+  // A mariadb:// URL names the dialect mariadb, whose DDL compiler reads only mariadb_ options.
+  it('gives a MySQL join table its charset and collation under both dialect names', () => {
+    expect(
+      generateAssociationTable(
+        {
+          tableName: '_PostToTag',
+          varName: 'post_to_tag',
+          leftModel: 'Post',
+          leftTable: 'Post',
+          leftPkField: makeField({ name: 'id', type: 'Int', isId: true }),
+          rightModel: 'Tag',
+          rightTable: 'Tag',
+          rightPkField: makeField({ name: 'id', type: 'Int', isId: true }),
+        },
+        'mysql',
+      ),
+    ).toBe(`post_to_tag = Table(
+    "_PostToTag",
+    Base.metadata,
+    Column("A", Integer, ForeignKey("Post.id", ondelete="CASCADE", onupdate="CASCADE", name="_PostToTag_A_fkey"), nullable=False),
+    Column("B", Integer, ForeignKey("Tag.id", ondelete="CASCADE", onupdate="CASCADE", name="_PostToTag_B_fkey"), nullable=False),
+    Index("_PostToTag_AB_unique", "A", "B", unique=True),
+    Index("_PostToTag_B_index", "B"),
+    mysql_charset="utf8mb4",
+    mysql_collate="utf8mb4_unicode_ci",
+    mariadb_charset="utf8mb4",
+    mariadb_collate="utf8mb4_unicode_ci",
+)`)
   })
 
   it('handles many-to-many relations', () => {
@@ -2682,7 +2717,7 @@ class T(Base):
     ratio: Mapped[float] = mapped_column(Float)
 
     __table_args__ = (
-        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci"},
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
     )
 `)
   })
@@ -2744,7 +2779,7 @@ class Row(Base):
     dt6: Mapped[datetime] = mapped_column(UtcDateTime(fsp=6))
 
     __table_args__ = (
-        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci"},
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
     )
 `)
   })
@@ -2781,7 +2816,7 @@ class Shift(Base):
     ends: Mapped[Optional[time_type]] = mapped_column(Time)
 
     __table_args__ = (
-        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci"},
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
     )
 `)
   })
@@ -3658,7 +3693,7 @@ model LogEntry {
         Index("LogEntry_short_idx", "short"),
         Index("LogEntry_data_idx", literal_column("\`data\`(200)")),
         Index("LogEntry_bin_idx", "bin"),
-        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci"},
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
     )
 `)
   })
@@ -3743,7 +3778,7 @@ class LogEntry(Base):
         Index("log_entry_uuid_idx", "uuid", "action", literal_column("\`logged_at\`").desc()),
         Index("LogEntry_rank_idx", "rank"),
         Index("LogEntry_action_rank_key", "action", literal_column("\`rank\`").desc(), unique=True),
-        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci"},
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
     )
 `)
   })
@@ -3852,7 +3887,7 @@ class Pairs(Base):
     __table_args__ = (
         PrimaryKeyConstraint("user_id", "org_id"),
         Index("Membership_role_org_id_idx", "role", "org_id"),
-        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci"},
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
     )
 `)
   })
@@ -4105,7 +4140,7 @@ def _prefixed_primary_key(constraint: PrefixedPrimaryKey, compiler: Any, **kw: A
 
     __table_args__ = (
         PrefixedPrimaryKey("key", mysql_length={"key": 100}),
-        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci"},
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
     )`)
     expect(code).toContain('        PrefixedPrimaryKey("a", "b", mysql_length={"a": 50}),\n')
   })
