@@ -746,10 +746,12 @@ export function buildSeaOrmAttributes(
 
 /**
  * The referential actions of the foreign key `field` holds, as `ForeignKeyAction` variants (Prisma
- * names them alike): the ones its `@relation` states, else the ones Prisma Migrate gives the key —
- * `Cascade` on update, and on delete `SetNull` when every column of the key is nullable, else
- * `Restrict` (`NoAction` on SQL Server, which has no RESTRICT). Prisma reads the columns, not the
- * relation field: an optional relation over a required column is `Restrict`.
+ * names them alike): the ones its `@relation` states, else Prisma's defaults — `Cascade` on update,
+ * and on delete `SetNull` when every column of the key is nullable, else `Restrict`. Prisma reads
+ * the columns, not the relation field: an optional relation over a required column is `Restrict`.
+ * SQL Server has no RESTRICT: Prisma Migrate makes such a key `NoAction` there, and so is the one
+ * SeaORM 1.1 creates for every `belongs_to` under `relationMode = "prisma"`, where Prisma makes none
+ * and Prisma Client emulates `Restrict`.
  *
  * @example
  * ```rust
