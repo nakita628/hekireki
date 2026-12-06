@@ -1268,13 +1268,15 @@ function isComparedKeyPart(
 
 // NpgsqlInet and a List<T> are not comparable: in a key or a unique index an inet is the text of
 // the address, converted to the NpgsqlInet the column takes and compared as that address (so
-// `10.0.0.1` is `10.0.0.1/32`), and a list is an array, which is. A list of DateTime (held through
-// its list converters) or of inet is left as it is.
+// `10.0.0.1` is `10.0.0.1/32`), and a list of strings or of comparable values is an array, which
+// is. A list of DateTime (held through its list converters), of inet or of bits is left as it is.
 function comparableMapping(plan: EfCorePlan, field: DMMF.Field, clr: ClrMapping): ClrMapping {
   if (plan.provider !== 'postgresql' || !isComparedKeyPart(plan, field)) return clr
   const inet = typeRef(CS.NpgsqlInet)
   if (field.isList) {
-    return clr.temporal === null && clr.clr !== inet ? { ...clr, isArray: true } : clr
+    const isComparable =
+      clr.temporal === null && ((clr.isValueType && clr.clr !== inet) || clr.clr === 'string')
+    return isComparable ? { ...clr, isArray: true } : clr
   }
   if (clr.clr !== inet) return clr
   const comparer = `new ${typeRef(CS.ValueComparer)}<string>((a, b) => a == null ? b == null : b != null && new ${inet}(a).Equals(new ${inet}(b)), v => v == null ? 0 : new ${inet}(v).GetHashCode())`

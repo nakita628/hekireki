@@ -4703,6 +4703,24 @@ model Board {
     )
   })
 
+  it('leaves a list of bits in a unique index a List, as a BitArray cannot be compared', () => {
+    const { datamodel, plan } = fixture(`
+datasource db {
+  provider = "postgresql"
+}
+
+model Mask {
+  id   Int     @id
+  bits String[] @db.Bit(8)
+
+  @@unique([bits])
+}
+`)
+    expect(entityFile(plan, model(datamodel, 'Mask')).code).toContain(
+      '    public List<BitArray>? Bits { get; set; }\n',
+    )
+  })
+
   it('holds a list of the index in an array, and leaves another list a List', () => {
     const { datamodel, plan } = fixture(schema)
     expect(entityFile(plan, model(datamodel, 'Conversation')).code).toContain(
