@@ -2379,9 +2379,9 @@ export function generateNativeTypes(models: readonly DMMF.Model[], provider?: st
 /**
  * The type a MySQL `Boolean @db.Bit(1)` is held in: go-sql-driver returns a BIT(1) as a byte (or
  * the text "0"/"1", or an integer), which Scan reads (other text as strconv.ParseBool reads it, so
- * "false" is false), and Value writes the bit as the integer 0 or
- * 1, which MySQL compares with a BIT as its number (a byte would be compared as a string). Its
- * GORM data type is bool, so a `default:true` is read as the bool GORM fills in on create.
+ * "false" is false), and Value writes the bit as the integer 0 or 1, which MySQL compares with a
+ * BIT as its number (a byte would be compared as a string). Its GORM data type is bool, so a
+ * `default:true` is read as the bool GORM fills in on create.
  */
 export function generateBitBoolType(models: readonly DMMF.Model[], provider?: string) {
   if (!usesBitBool(models, provider)) return []
@@ -2413,7 +2413,7 @@ export function generateBitBoolType(models: readonly DMMF.Model[], provider?: st
     '\t\treturn b.Scan(string(value))',
     '\tcase string:',
     '\t\tswitch value {',
-    '\t\tcase "\\x00", "0":',
+    '\t\tcase "", "\\x00", "0":',
     '\t\t\t*b = false',
     '\t\tcase "\\x01", "1":',
     '\t\t\t*b = true',

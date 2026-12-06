@@ -2440,7 +2440,7 @@ func (b *BitBool) Scan(src any) error {
 		return b.Scan(string(value))
 	case string:
 		switch value {
-		case "\\x00", "0":
+		case "", "\\x00", "0":
 			*b = false
 		case "\\x01", "1":
 			*b = true
