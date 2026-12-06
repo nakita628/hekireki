@@ -5,7 +5,12 @@ import { describe, expect, it } from 'vite-plus/test'
 import { generateSingleFile } from '../generator/sqlalchemy.js'
 import { partialIndexWhere } from '../prisma/partial-index.js'
 import { prismaBlocks, relationMaps } from '../prisma/schema-text.js'
-import { prismaTypeToPythonType, prismaTypeToSQLAlchemyType, pythonAttrName } from './sqlalchemy.js'
+import {
+  generateAssociationTable,
+  prismaTypeToPythonType,
+  prismaTypeToSQLAlchemyType,
+  pythonAttrName,
+} from './sqlalchemy.js'
 
 /** The datamodel of a schema the test expects Prisma to parse. */
 function datamodelOf(result: ReturnType<typeof getDMMF>) {
@@ -1128,6 +1133,36 @@ class Base(DeclarativeBase):
     )
   })
 
+  // A mariadb:// URL names the dialect mariadb, whose DDL compiler reads only mariadb_ options.
+  it('gives a MySQL join table its charset and collation under both dialect names', () => {
+    expect(
+      generateAssociationTable(
+        {
+          tableName: '_PostToTag',
+          varName: 'post_to_tag',
+          leftModel: 'Post',
+          leftTable: 'Post',
+          leftPkField: makeField({ name: 'id', type: 'Int', isId: true }),
+          rightModel: 'Tag',
+          rightTable: 'Tag',
+          rightPkField: makeField({ name: 'id', type: 'Int', isId: true }),
+        },
+        'mysql',
+      ),
+    ).toBe(`post_to_tag = Table(
+    "_PostToTag",
+    Base.metadata,
+    Column("A", Integer, ForeignKey("Post.id", ondelete="CASCADE", onupdate="CASCADE", name="_PostToTag_A_fkey"), nullable=False),
+    Column("B", Integer, ForeignKey("Tag.id", ondelete="CASCADE", onupdate="CASCADE", name="_PostToTag_B_fkey"), nullable=False),
+    Index("_PostToTag_AB_unique", "A", "B", unique=True),
+    Index("_PostToTag_B_index", "B"),
+    mysql_charset="utf8mb4",
+    mysql_collate="utf8mb4_unicode_ci",
+    mariadb_charset="utf8mb4",
+    mariadb_collate="utf8mb4_unicode_ci",
+)`)
+  })
+
   it('handles many-to-many relations', () => {
     const postModel = makeModel('Post', [
       makeField({ name: 'id', type: 'Int', isId: true }),
@@ -1357,8 +1392,8 @@ class Follow(Base):
     follower_id: Mapped[str] = mapped_column("followerId", ForeignKey("User.id", ondelete="RESTRICT", onupdate="CASCADE", name="Follow_followerId_fkey"))
     following_id: Mapped[str] = mapped_column("followingId", ForeignKey("User.id", ondelete="RESTRICT", onupdate="CASCADE", name="Follow_followingId_fkey"))
 
-    follower: Mapped["User"] = relationship(foreign_keys=[follower_id], back_populates="following")
-    following: Mapped["User"] = relationship(foreign_keys=[following_id], back_populates="followers")
+    follower: Mapped["User"] = relationship(foreign_keys="Follow.follower_id", back_populates="following")
+    following: Mapped["User"] = relationship(foreign_keys="Follow.following_id", back_populates="followers")
 `,
     )
   })
@@ -1547,6 +1582,172 @@ class Article(Base):
     )
 `,
     )
+  })
+})
+
+// The module for a schema with one datasource, as Prisma parses it.
+function generateFor(provider: string, schema: string, views: ReadonlySet<string> = new Set()) {
+  const { models, enums, indexes } = datamodelOf(
+    getDMMF({
+      datamodel: [['schema.prisma', `datasource db {\n  provider = "${provider}"\n}\n${schema}`]],
+    }),
+  )
+  return generateSingleFile(models, enums, indexes, provider, views)
+}
+
+describe('autoincrement() on a column that is not the key', () => {
+  it("is PostgreSQL's SERIAL: the next value of the sequence the column's DEFAULT reads", () => {
+    const code = generateFor(
+      'postgresql',
+      `model Counter {
+  id       Int    @id
+  metricId Int    @unique @default(autoincrement()) @map("metric_id")
+  total    BigInt @unique @default(autoincrement())
+}
+model TableNameThatIsQuiteLongForTheSequenceToFit1234 {
+  id                                    Int @id
+  column_name_that_is_also_long_for_it_abc Int @unique @default(autoincrement())
+}`,
+    )
+
+    expect(code).toContain('from sqlalchemy import BigInteger, Index, MetaData, Sequence\n')
+    expect(code).toContain(
+      `    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    metric_id: Mapped[int] = mapped_column(server_default=Sequence("Counter_metric_id_seq", metadata=Base.metadata).next_value())
+    total: Mapped[int] = mapped_column(BigInteger, server_default=Sequence("Counter_total_seq", metadata=Base.metadata).next_value())
+`,
+    )
+    // PostgreSQL shortens the longer of the two names until the sequence's fits in 63.
+    expect(code).toContain(
+      'server_default=Sequence("TableNameThatIsQuiteLongForTh_column_name_that_is_also_long_seq", metadata=Base.metadata).next_value())',
+    )
+  })
+
+  it('names the sequence in UTF-8 bytes, as PostgreSQL cuts it', () => {
+    const code = generateFor(
+      'postgresql',
+      `model Counter {
+  id       Int @id
+  metricId Int @unique @default(autoincrement()) @map("metric_id")
+
+  @@map("${'カウンター'.repeat(4)}")
+}`,
+    )
+
+    expect(code).toContain(
+      'server_default=Sequence("カウンターカウンターカウンターカ_metric_id_seq", metadata=Base.metadata).next_value())',
+    )
+  })
+
+  it('keeps a model named Sequence or FetchedValue from shadowing the import', () => {
+    const postgres = generateFor(
+      'postgresql',
+      `model Sequence {
+  id    Int @id
+  total Int @unique @default(autoincrement())
+}`,
+    )
+    const mysql = generateFor(
+      'mysql',
+      `model FetchedValue {
+  id    Int @id
+  total Int @unique @default(autoincrement())
+}`,
+    )
+
+    expect(postgres).toContain(
+      `class Sequence_(Base):
+    __tablename__ = "Sequence"
+`,
+    )
+    expect(postgres).toContain(
+      'server_default=Sequence("Sequence_total_seq", metadata=Base.metadata)',
+    )
+    expect(mysql).toContain(
+      `class FetchedValue_(Base):
+    __tablename__ = "FetchedValue"
+`,
+    )
+  })
+
+  it("is CockroachDB's unique_rowid(), on the BigInt it allows", () => {
+    const code = generateFor(
+      'cockroachdb',
+      `model Counter {
+  id    Int    @id
+  total BigInt @unique @default(autoincrement())
+}`,
+    )
+
+    expect(code).toContain('from sqlalchemy import BigInteger, Index, MetaData, text\n')
+    expect(code).toContain(
+      '    total: Mapped[int] = mapped_column(BigInteger, server_default=text("unique_rowid()"))\n',
+    )
+  })
+
+  it('makes a non-key sequence() on CockroachDB the identity column Prisma makes', () => {
+    const code = generateFor(
+      'cockroachdb',
+      `model Counter {
+  id    BigInt @id @default(sequence())
+  total BigInt @unique @default(sequence())
+}`,
+    )
+
+    expect(code).toContain('from sqlalchemy import BigInteger, Identity, Index, MetaData\n')
+    expect(code).toContain('    total: Mapped[int] = mapped_column(BigInteger, Identity())\n')
+  })
+
+  it("is MySQL's AUTO_INCREMENT, which the model leaves to the database", () => {
+    const code = generateFor(
+      'mysql',
+      `model Counter {
+  id       Int @id
+  metricId Int @unique @default(autoincrement()) @map("metric_id")
+}`,
+    )
+
+    expect(code).toContain('from sqlalchemy import FetchedValue, Index\n')
+    expect(code).toContain(
+      '    metric_id: Mapped[int] = mapped_column(server_default=FetchedValue())\n',
+    )
+  })
+
+  it("is SQL Server's IDENTITY, which the model leaves to the database", () => {
+    const code = generateFor(
+      'sqlserver',
+      `model Counter {
+  id       Int @id
+  metricId Int @unique @default(autoincrement()) @map("metric_id")
+}`,
+    )
+
+    expect(code).toContain(
+      '    metric_id: Mapped[int] = mapped_column(server_default=FetchedValue())\n',
+    )
+    expect(code).not.toContain('Sequence')
+  })
+
+  it("leaves a view's column as it is: the table's alone takes a sequence", () => {
+    const code = generateFor(
+      'postgresql',
+      `generator client {
+  provider        = "prisma-client"
+  previewFeatures = ["views"]
+}
+model Counter {
+  id       Int @id
+  metricId Int @unique @default(autoincrement()) @map("metric_id")
+}
+view CounterView {
+  id       Int @unique
+  metricId Int @default(autoincrement()) @map("metric_id")
+}`,
+      new Set(['CounterView']),
+    )
+
+    expect(code.split('Sequence(')).toHaveLength(2)
+    expect(code).toContain('Sequence("Counter_metric_id_seq", metadata=Base.metadata)')
   })
 })
 
@@ -2280,8 +2481,8 @@ class Transfer(Base):
     from_id: Mapped[int] = mapped_column("fromId", ForeignKey("accounts.id", ondelete="NO ACTION", onupdate="CASCADE", name="Transfer_fromId_fkey"))
     to_id: Mapped[int] = mapped_column("toId", ForeignKey("accounts.id", ondelete="CASCADE", onupdate="CASCADE", name="Transfer_toId_fkey"))
 
-    from_: Mapped["Account"] = relationship(foreign_keys=[from_id], back_populates="sent")
-    to: Mapped["Account"] = relationship(foreign_keys=[to_id], back_populates="received")
+    from_: Mapped["Account"] = relationship(foreign_keys="Transfer.from_id", back_populates="sent")
+    to: Mapped["Account"] = relationship(foreign_keys="Transfer.to_id", back_populates="received")
 `)
   })
 
@@ -2529,7 +2730,7 @@ class T(Base):
     ratio: Mapped[float] = mapped_column(Float)
 
     __table_args__ = (
-        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci"},
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
     )
 `)
   })
@@ -2591,7 +2792,7 @@ class Row(Base):
     dt6: Mapped[datetime] = mapped_column(UtcDateTime(fsp=6))
 
     __table_args__ = (
-        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci"},
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
     )
 `)
   })
@@ -2628,7 +2829,7 @@ class Shift(Base):
     ends: Mapped[Optional[time_type]] = mapped_column(Time)
 
     __table_args__ = (
-        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci"},
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
     )
 `)
   })
@@ -2921,7 +3122,7 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     moved_to_profile_id: Mapped[Optional[int]] = mapped_column("movedToProfileId", ForeignKey("Profile.id", ondelete="SET NULL", onupdate="CASCADE", name="users_movedToProfileId_fkey"))
 
-    moved_to_profile: Mapped[Optional["Profile"]] = relationship(foreign_keys=[moved_to_profile_id], back_populates="moved_from_user")
+    moved_to_profile: Mapped[Optional["Profile"]] = relationship(foreign_keys="User.moved_to_profile_id", back_populates="moved_from_user")
     profiles: Mapped[list["Profile"]] = relationship(foreign_keys="Profile.user_id", cascade="all, delete", passive_deletes=True, back_populates="user")
 
 class Profile(Base):
@@ -2930,7 +3131,7 @@ class Profile(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     user_id: Mapped[int] = mapped_column("userId", ForeignKey("users.id", ondelete="CASCADE", onupdate="CASCADE", name="Profile_userId_fkey"))
 
-    user: Mapped["User"] = relationship(foreign_keys=[user_id], back_populates="profiles")
+    user: Mapped["User"] = relationship(foreign_keys="Profile.user_id", back_populates="profiles")
     moved_from_user: Mapped[Optional["User"]] = relationship(foreign_keys="User.moved_to_profile_id", back_populates="moved_to_profile")
 `)
   })
@@ -3257,6 +3458,81 @@ model Row {
   })
 })
 
+// Two relations over one foreign key column, each with a constraint of its own: both are created
+// by Prisma Migrate, and the column held only the first. (#316)
+describe('two foreign keys on one column', () => {
+  it('writes the second relation over a column as a ForeignKeyConstraint', () => {
+    const schema = `datasource db {
+  provider = "postgresql"
+}
+model Account {
+  id    Int    @id
+  owned Item[] @relation("owner")
+  held  Item[] @relation("holder")
+}
+model Item {
+  id      Int     @id
+  ref     Int
+  owner   Account @relation("owner", fields: [ref], references: [id], map: "item_owner_fk")
+  holder  Account @relation("holder", fields: [ref], references: [id], map: "item_holder_fk")
+}
+`
+    const result = datamodelOf(getDMMF({ datamodel: [['schema.prisma', schema]] }))
+    const code = generateSingleFile(
+      result.models,
+      result.enums,
+      result.indexes,
+      'postgresql',
+      new Set(),
+      () => undefined,
+      relationMaps(prismaBlocks(schema)),
+    )
+    expect(code).toContain(
+      'ForeignKey("Account.id", ondelete="RESTRICT", onupdate="CASCADE", name="item_owner_fk")',
+    )
+    expect(code).toContain(
+      'ForeignKeyConstraint(["ref"], ["Account.id"], ondelete="RESTRICT", onupdate="CASCADE", name="item_holder_fk")',
+    )
+  })
+
+  it('gives the column the foreign key of the relation to a table, not one to a view', () => {
+    const schema = `datasource db {
+  provider = "postgresql"
+}
+generator client {
+  provider        = "prisma-client"
+  previewFeatures = ["views"]
+}
+view Summary {
+  id    Int    @unique
+  items Item[]
+}
+model Account {
+  id    Int    @id
+  items Item[]
+}
+model Item {
+  id      Int     @id
+  ref     Int
+  summary Summary @relation(fields: [ref], references: [id])
+  account Account @relation(fields: [ref], references: [id], map: "item_account_fk")
+}
+`
+    const result = datamodelOf(getDMMF({ datamodel: [['schema.prisma', schema]] }))
+    const code = generateSingleFile(
+      result.models,
+      result.enums,
+      result.indexes,
+      'postgresql',
+      new Set(['Summary']),
+      () => undefined,
+      relationMaps(prismaBlocks(schema)),
+    )
+    expect(code).not.toContain('ForeignKey("Summary.id"')
+    expect(code).toContain('name="item_account_fk"')
+  })
+})
+
 // A partial index (the `partialIndexes` preview feature) keeps its condition, which DMMF drops, as
 // the dialect's keyword to Index(): a partial unique is no plain unique index.
 describe('partial indexes', () => {
@@ -3430,7 +3706,7 @@ model LogEntry {
         Index("LogEntry_short_idx", "short"),
         Index("LogEntry_data_idx", literal_column("\`data\`(200)")),
         Index("LogEntry_bin_idx", "bin"),
-        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci"},
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
     )
 `)
   })
@@ -3515,7 +3791,7 @@ class LogEntry(Base):
         Index("log_entry_uuid_idx", "uuid", "action", literal_column("\`logged_at\`").desc()),
         Index("LogEntry_rank_idx", "rank"),
         Index("LogEntry_action_rank_key", "action", literal_column("\`rank\`").desc(), unique=True),
-        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci"},
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
     )
 `)
   })
@@ -3624,7 +3900,7 @@ class Pairs(Base):
     __table_args__ = (
         PrimaryKeyConstraint("user_id", "org_id"),
         Index("Membership_role_org_id_idx", "role", "org_id"),
-        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci"},
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
     )
 `)
   })
@@ -3829,5 +4105,111 @@ model auth_group_permissions {
   group    auth_group @relation(fields: [group_id], references: [id])
 }`),
     ).toContain('name="auth_group_permissions_group_id_fkey"')
+  })
+})
+
+// SQLAlchemy's PrimaryKeyConstraint takes plain columns: a MySQL key on a column prefix is the
+// module's PrefixedPrimaryKey, whose DDL writes the prefix for MySQL and MariaDB.
+describe('a MySQL primary key on a column prefix', () => {
+  const prefixed = `model Doc {
+  key  String @id(length: 100) @db.Text
+  body String
+}
+model Pair {
+  a String @db.Text
+  b Int
+
+  @@id([a(length: 50), b])
+}`
+
+  it('declares PrefixedPrimaryKey once and keys each model on it', () => {
+    const code = generateFor('mysql', prefixed)
+    expect(code).toContain(`from sqlalchemy import PrimaryKeyConstraint, String, Text
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from typing import Any
+
+
+class PrefixedPrimaryKey(PrimaryKeyConstraint):
+    """A primary key MySQL keys on a prefix of a column, as Prisma Migrate writes \`@id(length: N)\`."""
+
+
+PrefixedPrimaryKey.argument_for("mysql", "length", None)
+
+
+@compiles(PrefixedPrimaryKey, "mysql", "mariadb")
+def _prefixed_primary_key(constraint: PrefixedPrimaryKey, compiler: Any, **kw: Any) -> str:
+    lengths = constraint.dialect_options["mysql"]["length"] or {}
+    columns = ", ".join(
+        f"{compiler.preparer.quote(column.name)}({lengths[column.name]})"
+        if column.name in lengths
+        else compiler.preparer.quote(column.name)
+        for column in constraint.columns
+    )
+    return f"PRIMARY KEY ({columns})"
+`)
+    expect(code).toContain(`    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    body: Mapped[str]
+
+    __table_args__ = (
+        PrefixedPrimaryKey("key", mysql_length={"key": 100}),
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
+    )`)
+    expect(code).toContain('        PrefixedPrimaryKey("a", "b", mysql_length={"a": 50}),\n')
+  })
+
+  it('leaves a length that covers the column, and every other provider, a plain key', () => {
+    const whole = generateFor(
+      'mysql',
+      'model Whole {\n  code String @id(length: 20) @db.VarChar(20)\n}',
+    )
+    expect(whole).not.toContain('PrefixedPrimaryKey')
+    expect(whole).toContain('    code: Mapped[str] = mapped_column(String(20), primary_key=True)\n')
+    // The same key, with its length, written for PostgreSQL, which keys no prefix.
+    const { models, enums, indexes } = datamodelOf(
+      getDMMF({
+        datamodel: [['schema.prisma', `datasource db {\n  provider = "mysql"\n}\n${prefixed}`]],
+      }),
+    )
+    expect(generateSingleFile(models, enums, indexes, 'postgresql')).not.toContain(
+      'PrefixedPrimaryKey',
+    )
+  })
+
+  it('renames a model named after the class', () => {
+    const code = generateFor(
+      'mysql',
+      'model PrefixedPrimaryKey {\n  id String @id(length: 50) @db.Text\n}',
+    )
+    expect(code).toContain('class PrefixedPrimaryKey_(Base):')
+    expect(code).toContain('        PrefixedPrimaryKey("id", mysql_length={"id": 50}),\n')
+  })
+})
+
+// A column that only a ForeignKeyConstraint in __table_args__ names keeps a bare annotation, which
+// binds no name in the class body: the many-to-one side names its columns as strings.
+describe('foreign_keys of a many-to-one', () => {
+  it('names columns as strings, where a column of two foreign keys binds no name', () => {
+    const code = generateFor(
+      'postgresql',
+      `model groups {
+  id             Int      @id @default(autoincrement())
+  is_root        Boolean?
+  parent_id      Int?
+  parent_is_root Boolean?
+  single_level   groups?  @relation("single_level", fields: [parent_id, parent_is_root], references: [id, is_root], map: "fk_groups_single_level_subgroup")
+  subgroups      groups[] @relation("single_level")
+  parent         groups?  @relation("parent", fields: [parent_id], references: [id], map: "fk_rails_parent")
+  children       groups[] @relation("parent")
+
+  @@unique([id, is_root])
+}`,
+    )
+    expect(code.split('\n').filter((line) => line.includes('relationship('))).toStrictEqual([
+      '    single_level: Mapped[Optional["Groups"]] = relationship(remote_side="[Groups.id, Groups.is_root]", foreign_keys="[Groups.parent_id, Groups.parent_is_root]", overlaps="children,parent", back_populates="subgroups")',
+      '    parent: Mapped[Optional["Groups"]] = relationship(remote_side=[id], foreign_keys="Groups.parent_id", overlaps="single_level,subgroups", back_populates="children")',
+      '    subgroups: Mapped[list["Groups"]] = relationship(foreign_keys="[Groups.parent_id, Groups.parent_is_root]", overlaps="children,parent", back_populates="single_level")',
+      '    children: Mapped[list["Groups"]] = relationship(foreign_keys="Groups.parent_id", overlaps="single_level,subgroups", back_populates="parent")',
+    ])
   })
 })

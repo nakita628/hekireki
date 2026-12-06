@@ -74,6 +74,12 @@ export function isAutoincrement(field: DMMF.Field) {
   return isFunctionDefault(field.default) && field.default.name === 'autoincrement'
 }
 
+// `@default(sequence())`, CockroachDB's: the database fills the column from a sequence, as it does
+// an autoincrement() one.
+export function isSequenceDefault(field: DMMF.Field) {
+  return isFunctionDefault(field.default) && field.default.name === 'sequence'
+}
+
 // `@default(now())` on a DateTime: the time of the insert, which Prisma Client writes.
 export function isNowDefault(field: DMMF.Field) {
   return (

@@ -7,6 +7,7 @@ import {
   generateDateTypes,
   generateModelStruct,
   generateNamingStrategy,
+  generateNativeTypes,
   generateScalarListType,
 } from '../helper/gorm.js'
 import { partialIndexWhere, withPlainUniques } from '../prisma/partial-index.js'
@@ -41,6 +42,7 @@ export function generateGormModels(
     ...generateDateTypes(models, provider),
     ...generateScalarListType(models, provider),
     ...generateBitBoolType(models, provider),
+    ...generateNativeTypes(models, provider),
     '',
   ].join('\n')
 }
