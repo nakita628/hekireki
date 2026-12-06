@@ -15,7 +15,8 @@ import { prismaConstraintName } from '../prisma/postgres.js'
 /**
  * The Ecto type of a scalar Prisma type. A DateTime and a Json are not of Ecto's own: a DateTime is
  * kept in one of the types `ectoDateTypes` writes beside the schemas, which `dateTimeModule` names,
- * and a Json in the `PrismaJson` that `ectoJsonType` writes.
+ * and a Json in the `PrismaJson` that `ectoJsonType` writes (as a `String @db.Inet` is kept in the
+ * `PrismaInet` of `ectoInetType`).
  */
 export function prismaTypeToEctoType(
   type: string,
@@ -328,6 +329,7 @@ function getBelongsToFkType(
   if (pkConfig?.line.includes(':id, autogenerate') === true) return null
 
   if (isUniqueIdentifierColumn(referenced)) return 'binary_id'
+  if (isInetColumn(referenced)) return `${appName}.PrismaInet`
   if (referenced.type === 'String') return isUuidColumn(referenced) ? 'Ecto.UUID' : 'string'
   if (referenced.type === 'DateTime') return `${appName}.${dateTimeModule(referenced)}`
 
@@ -626,9 +628,9 @@ function foreignKeyOf(model: DMMF.Model, field: DMMF.Field, allModels: readonly 
  * not cast, a function that does not take the field first, a `unique_constraint` on a field that
  * is not `@unique`, a `foreign_key_constraint` on a field that is not a foreign key, and on a
  * relation field anything but the `assoc_constraint` of the side with the key or the
- * `no_assoc_constraint` of the other, and a model named after a type a DateTime or a Json is kept
- * in (`PrismaDateTime`, `PrismaDate`, `PrismaTime`, `PrismaJson`, or its file `prisma_json.ex`)
- * where the schema has one. Each names the model or field it is on.
+ * `no_assoc_constraint` of the other, and a model named after a type a DateTime, a Json or an inet
+ * address is kept in (`PrismaDateTime`, `PrismaDate`, `PrismaTime`, `PrismaJson` or its file
+ * `prisma_json.ex`, `PrismaInet` or its file `prisma_inet.ex`) where the schema has one. Each names the model or field it is on.
  */
 // What is wrong with an @ecto. call on a relation field, given the side of the key it is on.
 function relationCallProblems(name: string, side: 'owner' | 'inverse' | undefined) {
@@ -1643,8 +1645,10 @@ function mysqlJsonLoad(json: string, flavor: 'mysql' | 'mariadb' | undefined) {
 /**
  * The type a `String @db.Inet` field is kept in: the address as the text Prisma Client reads and
  * writes (`10.0.0.1`, `10.0.0.0/8`), sent to Postgrex as the `%Postgrex.INET{}` it takes for an inet
- * column, and read back as that text, with no netmask for a single host as PostgreSQL prints it.
- * The struct is written as a map, so the module compiles without Postgrex.
+ * column, and read back as that text, with no netmask for a single host as PostgreSQL prints it. A
+ * cast holds the text as it will read back, and refuses what PostgreSQL's inet refuses: a netmask
+ * past the address's bits, or an IPv6 zone. The struct is written as a map, so the module compiles
+ * without Postgrex.
  *
  * @param app - The module the schemas are under.
  * @returns The Elixir source of the type.
@@ -1668,10 +1672,7 @@ export function ectoInetType(app: string) {
     '',
     '  @impl true',
     '  def cast(value) when is_binary(value) do',
-    '    case parse(value) do',
-    '      {:ok, _} -> {:ok, value}',
-    '      :error -> :error',
-    '    end',
+    '    with {:ok, inet} <- parse(value), do: load(inet)',
     '  end',
     '',
     '  def cast(%{__struct__: Postgrex.INET} = inet), do: load(inet)',
@@ -1703,9 +1704,12 @@ export function ectoInetType(app: string) {
     '  end',
     '',
     '  defp address(text, netmask) do',
-    '    case :inet.parse_strict_address(String.to_charlist(text)) do',
-    '      {:ok, address} -> {:ok, %{__struct__: Postgrex.INET, address: address, netmask: netmask}}',
-    '      {:error, _} -> :error',
+    '    with false <- String.contains?(text, "%"),',
+    '         {:ok, address} <- :inet.parse_strict_address(String.to_charlist(text)),',
+    '         true <- netmask == nil or netmask in 0..host_bits(address) do',
+    '      {:ok, %{__struct__: Postgrex.INET, address: address, netmask: netmask}}',
+    '    else',
+    '      _ -> :error',
     '    end',
     '  end',
     '',

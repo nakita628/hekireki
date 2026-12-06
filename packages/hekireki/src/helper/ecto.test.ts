@@ -4224,10 +4224,7 @@ end`)
 
   @impl true
   def cast(value) when is_binary(value) do
-    case parse(value) do
-      {:ok, _} -> {:ok, value}
-      :error -> :error
-    end
+    with {:ok, inet} <- parse(value), do: load(inet)
   end
 
   def cast(%{__struct__: Postgrex.INET} = inet), do: load(inet)
@@ -4259,14 +4256,64 @@ end`)
   end
 
   defp address(text, netmask) do
-    case :inet.parse_strict_address(String.to_charlist(text)) do
-      {:ok, address} -> {:ok, %{__struct__: Postgrex.INET, address: address, netmask: netmask}}
-      {:error, _} -> :error
+    with false <- String.contains?(text, "%"),
+         {:ok, address} <- :inet.parse_strict_address(String.to_charlist(text)),
+         true <- netmask == nil or netmask in 0..host_bits(address) do
+      {:ok, %{__struct__: Postgrex.INET, address: address, netmask: netmask}}
+    else
+      _ -> :error
     end
   end
 
   defp host_bits(address) when tuple_size(address) == 4, do: 32
   defp host_bits(_), do: 128
+end`)
+  })
+
+  it('types a foreign key to an inet column as PrismaInet', () => {
+    const device = makeModel({
+      name: 'Device',
+      fields: [
+        makeField({ name: 'ip', type: 'String', isId: true, nativeType: ['Inet', []] }),
+        makeField({
+          name: 'pings',
+          type: 'Ping',
+          kind: 'object',
+          isList: true,
+          relationName: 'DeviceToPing',
+        }),
+      ],
+    })
+    const ping = makeModel({
+      name: 'Ping',
+      fields: [
+        makeField({ name: 'id', type: 'Int', isId: true }),
+        makeField({ name: 'deviceIp', type: 'String', nativeType: ['Inet', []], isReadOnly: true }),
+        makeField({
+          name: 'device',
+          type: 'Device',
+          kind: 'object',
+          relationName: 'DeviceToPing',
+          relationFromFields: ['deviceIp'],
+          relationToFields: ['ip'],
+        }),
+      ],
+    })
+    expect(ectoSchemas([ping], 'App', [device, ping])).toBe(`defmodule App.Ping do
+  use Ecto.Schema
+
+  @primary_key false
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          device: App.Device.t() | nil
+        }
+
+  schema "Ping" do
+    field(:id, :integer, primary_key: true)
+    field(:device_ip, App.PrismaInet, source: :deviceIp)
+    belongs_to(:device, App.Device, foreign_key: :device_ip, define_field: false, type: App.PrismaInet, references: :ip)
+  end
 end`)
   })
 
