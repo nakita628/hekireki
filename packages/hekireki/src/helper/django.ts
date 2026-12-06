@@ -977,7 +977,9 @@ const ENUM_ARRAY_FIELD = `class EnumArrayField(ArrayField):  # type: ignore[type
 // binds psycopg's Jsonb, which PostgreSQL normalises before the cast to json, losing key order),
 // and the column is compared as jsonb, since json has none of the operators JSONField's lookups
 // and transforms use: so is the right-hand side of a lookup when it is another @db.Json column
-// (filter(metadata=F("other"))), as PostgreSQL has no jsonb = json.
+// (filter(metadata=F("other"))), or each such column in the list `in` takes, as PostgreSQL has no
+// jsonb = json. A QuerySet on the right-hand side is a Query, not an Expression, and is left as it
+// is, as is a subquery given to `in`, which Django handles on its own.
 const PLAIN_JSON_FIELD = `class PlainJSONField(models.JSONField):
     def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
         return "json" if connection.vendor == "postgresql" else super().db_type(connection)
@@ -998,6 +1000,8 @@ const PLAIN_JSON_FIELD = `class PlainJSONField(models.JSONField):
         lookup = super().get_lookup(lookup_name)
         if lookup is None:
             return None
+        if lookup_name == "in":
+            return lambda lhs, rhs: lookup(db_functions.Cast(lhs, models.JSONField()), self.as_jsonb_list(rhs))
         return lambda lhs, rhs: lookup(db_functions.Cast(lhs, models.JSONField()), PlainJSONField.as_jsonb(rhs))
 
     def get_transform(self, lookup_name: str) -> Any:
@@ -1005,16 +1009,37 @@ const PLAIN_JSON_FIELD = `class PlainJSONField(models.JSONField):
         return None if transform is None else lambda lhs: transform(db_functions.Cast(lhs, models.JSONField()))
 
     @staticmethod
+    def output_field_of(value: Any) -> Any:
+        if not isinstance(value, (models.Expression, models.Subquery)):
+            return None
+        try:
+            return value.output_field
+        except FieldError:
+            return None
+
+    @staticmethod
     def as_jsonb(value: Any) -> Any:
-        if isinstance(getattr(value, "_output_field_or_none", None), PlainJSONField):
+        if isinstance(PlainJSONField.output_field_of(value), PlainJSONField):
             return db_functions.Cast(value, models.JSONField())
-        return value`
+        return value
+
+    def as_jsonb_list(self, value: Any) -> Any:
+        if not isinstance(value, (list, tuple)) or not any(hasattr(v, "resolve_expression") for v in value):
+            return value
+        return [
+            PlainJSONField.as_jsonb(v)
+            if hasattr(v, "resolve_expression")
+            else db_functions.Cast(models.Value(v, output_field=self), models.JSONField())
+            for v in value
+        ]`
 
 // A Json[] @db.Json list is json[]. ArrayField's lookups bind each element of a list on the
 // right-hand side with get_prep_value, which hands psycopg a dict it cannot adapt, and json has no
 // equality for the array's: so a list is bound as the field binds a value, each element as JSON
-// text, and both sides are compared as jsonb[]. The right-hand side of `in` is a list of such
-// lists, each bound the same way.
+// text, and both sides are compared as jsonb[]; a list that holds an expression is built as an
+// ARRAY of jsonb values. The right-hand side of `in` is a list of such lists, each bound the same
+// way. A QuerySet (a Query, not an Expression), and a subquery given to `in`, are left as they
+// are, for Django's own handling of them.
 const PLAIN_JSON_ARRAY_FIELD = `class PlainJSONArrayField(ArrayField):  # type: ignore[type-arg]
     def get_lookup(self, lookup_name: str) -> Any:
         lookup = super().get_lookup(lookup_name)
@@ -1023,14 +1048,26 @@ const PLAIN_JSON_ARRAY_FIELD = `class PlainJSONArrayField(ArrayField):  # type: 
         if lookup_name == "in":
             return lambda lhs, rhs: lookup(
                 self.as_jsonb(lhs),
-                [self.as_jsonb(v) for v in rhs] if isinstance(rhs, (list, tuple)) else self.as_jsonb(rhs),
+                [self.as_jsonb(v) for v in rhs] if isinstance(rhs, (list, tuple)) else rhs,
             )
         return lambda lhs, rhs: lookup(self.as_jsonb(lhs), self.as_jsonb(rhs))
 
     def as_jsonb(self, value: Any) -> Any:
         if isinstance(value, (list, tuple)):
-            return db_functions.Cast(models.Value(list(value), output_field=self), ArrayField(models.JSONField()))
-        if isinstance(getattr(value, "_output_field_or_none", None), PlainJSONArrayField):
+            if not any(hasattr(v, "resolve_expression") for v in value):
+                return db_functions.Cast(models.Value(list(value), output_field=self), ArrayField(models.JSONField()))
+            return models.Func(
+                *(
+                    PlainJSONField.as_jsonb(v)
+                    if hasattr(v, "resolve_expression")
+                    else db_functions.Cast(models.Value(v, output_field=self.base_field), models.JSONField())
+                    for v in value
+                ),
+                function="ARRAY",
+                template="%(function)s[%(expressions)s]",
+                output_field=ArrayField(models.JSONField()),
+            )
+        if isinstance(PlainJSONField.output_field_of(value), PlainJSONArrayField):
             return db_functions.Cast(value, ArrayField(models.JSONField()))
         return value`
 
@@ -2235,6 +2272,7 @@ function djangoImports(needs: ImportNeeds) {
     needs.indexClasses.length > 0
       ? `from django.contrib.postgres.indexes import ${needs.indexClasses.join(', ')}`
       : null,
+    needs.plainJson ? 'from django.core.exceptions import FieldError' : null,
     needs.validators
       ? 'from django.core.validators import MaxValueValidator, MinValueValidator'
       : null,

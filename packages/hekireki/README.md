@@ -143,7 +143,7 @@ goes in as compact JSON text, which a `json` column keeps as given, key order in
 key lookups on the column compare it as `jsonb`, and cast another `@db.Json` column given with
 `F()` on the right-hand side to `jsonb` too (`filter(metadata=F("other"))`). The right-hand side
 is not cast when the left-hand side is not a `@db.Json` column (a `jsonb` column or a key lookup),
-or when it is an `OuterRef()`. A `Json[] @db.Json` list is declared with `PlainJSONArrayField`,
+or when it is an `OuterRef()` or a `QuerySet` (wrap it in `Subquery()`, except for `__in`). A `Json[] @db.Json` list is declared with `PlainJSONArrayField`,
 which binds each element as JSON text and compares the list as `jsonb[]`, so `tags=[...]`,
 `tags__contains`, `tags__overlap` and `tags__in` work. `distinct()`, `order_by()` or grouping
 on the whole column still fail, since `json` has no equality or ordering.

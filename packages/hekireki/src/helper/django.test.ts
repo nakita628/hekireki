@@ -4004,6 +4004,7 @@ model Note {
 from typing import Any
 
 from django.contrib.postgres.fields import ArrayField
+from django.core.exceptions import FieldError
 from django.db import models
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models import functions as db_functions
@@ -4029,6 +4030,8 @@ class PlainJSONField(models.JSONField):
         lookup = super().get_lookup(lookup_name)
         if lookup is None:
             return None
+        if lookup_name == "in":
+            return lambda lhs, rhs: lookup(db_functions.Cast(lhs, models.JSONField()), self.as_jsonb_list(rhs))
         return lambda lhs, rhs: lookup(db_functions.Cast(lhs, models.JSONField()), PlainJSONField.as_jsonb(rhs))
 
     def get_transform(self, lookup_name: str) -> Any:
@@ -4036,10 +4039,29 @@ class PlainJSONField(models.JSONField):
         return None if transform is None else lambda lhs: transform(db_functions.Cast(lhs, models.JSONField()))
 
     @staticmethod
+    def output_field_of(value: Any) -> Any:
+        if not isinstance(value, (models.Expression, models.Subquery)):
+            return None
+        try:
+            return value.output_field
+        except FieldError:
+            return None
+
+    @staticmethod
     def as_jsonb(value: Any) -> Any:
-        if isinstance(getattr(value, "_output_field_or_none", None), PlainJSONField):
+        if isinstance(PlainJSONField.output_field_of(value), PlainJSONField):
             return db_functions.Cast(value, models.JSONField())
         return value
+
+    def as_jsonb_list(self, value: Any) -> Any:
+        if not isinstance(value, (list, tuple)) or not any(hasattr(v, "resolve_expression") for v in value):
+            return value
+        return [
+            PlainJSONField.as_jsonb(v)
+            if hasattr(v, "resolve_expression")
+            else db_functions.Cast(models.Value(v, output_field=self), models.JSONField())
+            for v in value
+        ]
 
 
 class PlainJSONArrayField(ArrayField):  # type: ignore[type-arg]
@@ -4050,14 +4072,26 @@ class PlainJSONArrayField(ArrayField):  # type: ignore[type-arg]
         if lookup_name == "in":
             return lambda lhs, rhs: lookup(
                 self.as_jsonb(lhs),
-                [self.as_jsonb(v) for v in rhs] if isinstance(rhs, (list, tuple)) else self.as_jsonb(rhs),
+                [self.as_jsonb(v) for v in rhs] if isinstance(rhs, (list, tuple)) else rhs,
             )
         return lambda lhs, rhs: lookup(self.as_jsonb(lhs), self.as_jsonb(rhs))
 
     def as_jsonb(self, value: Any) -> Any:
         if isinstance(value, (list, tuple)):
-            return db_functions.Cast(models.Value(list(value), output_field=self), ArrayField(models.JSONField()))
-        if isinstance(getattr(value, "_output_field_or_none", None), PlainJSONArrayField):
+            if not any(hasattr(v, "resolve_expression") for v in value):
+                return db_functions.Cast(models.Value(list(value), output_field=self), ArrayField(models.JSONField()))
+            return models.Func(
+                *(
+                    PlainJSONField.as_jsonb(v)
+                    if hasattr(v, "resolve_expression")
+                    else db_functions.Cast(models.Value(v, output_field=self.base_field), models.JSONField())
+                    for v in value
+                ),
+                function="ARRAY",
+                template="%(function)s[%(expressions)s]",
+                output_field=ArrayField(models.JSONField()),
+            )
+        if isinstance(PlainJSONField.output_field_of(value), PlainJSONArrayField):
             return db_functions.Cast(value, ArrayField(models.JSONField()))
         return value
 
