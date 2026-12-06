@@ -100,9 +100,11 @@ const PROVIDER_NATIVE_TYPES: {
 function providerNativeType(field: DMMF.Field, provider: string | undefined) {
   if (!field.nativeType) return undefined
   const [nativeName, nativeArgs] = field.nativeType
-  // A MySQL Boolean is given no type, whatever its native type: GORM makes a bool BOOLEAN, which
-  // is what Prisma Migrate makes of @db.TinyInt (a @db.Bit(1) is BIT(1) there).
-  if (provider === 'mysql' && field.type === 'Boolean') return null
+  // A MySQL Boolean is given no type but for a @db.Bit(1): GORM makes a bool BOOLEAN, which is what
+  // Prisma Migrate makes of @db.TinyInt, and a @db.Bit(1) is BIT(1) there, held in a BitBool.
+  if (provider === 'mysql' && field.type === 'Boolean') {
+    return isBitBool(field, provider) ? 'bit(1)' : null
+  }
   const type = PROVIDER_NATIVE_TYPES[provider ?? '']?.[nativeName]
   if (type === undefined) return undefined
   const args = nativeArgs ?? []
@@ -1160,6 +1162,34 @@ function hasNonZeroDefault(field: DMMF.Field, isPk: boolean) {
   )
 }
 
+/**
+ * Whether a field is a MySQL `Boolean @db.Bit(1)`: a BIT(1) column, which go-sql-driver returns as
+ * a byte (`[]byte{0x01}`) that does not scan into a Go bool, so it is held in a BitBool.
+ */
+function isBitBool(field: DMMF.Field, provider: string | undefined) {
+  return (
+    provider === 'mysql' &&
+    field.type === 'Boolean' &&
+    !field.isList &&
+    field.nativeType?.[0] === 'Bit'
+  )
+}
+
+function usesBitBool(models: readonly DMMF.Model[], provider: string | undefined) {
+  return models.some((m) => m.fields.some((f) => isBitBool(f, provider)))
+}
+
+/**
+ * The type written beside the models that holds a scalar field, if any: a MySQL BIT(1) Boolean's
+ * BitBool or a PostgreSQL money column's Money. Like a Go scalar, it is a pointer where the field
+ * is optional or has a default other than the zero value.
+ */
+function heldScalarType(field: DMMF.Field, provider: string | undefined) {
+  if (isBitBool(field, provider)) return 'BitBool'
+  if (isMoney(field, provider)) return 'Money'
+  return null
+}
+
 function structFieldGoType(field: DMMF.Field, isPk: boolean, provider: string | undefined) {
   if (isDateTimeList(field)) return dateTimeGoType(field)
   // A scalar list (e.g. `tags String[]`) is a collection, not a scalar; collapse
@@ -1172,10 +1202,10 @@ function structFieldGoType(field: DMMF.Field, isPk: boolean, provider: string | 
   if (isDateTimeScalar(field)) return `${field.isRequired ? '' : '*'}${dateTimeGoType(field)}`
   if (field.kind === 'enum') return field.isRequired ? 'string' : '*string'
   if (isPlainJson(field, provider)) return 'PlainJSON'
-  if (isMoney(field, provider)) {
-    return field.isRequired && !hasNonZeroDefault(field, isPk) ? 'Money' : '*Money'
-  }
-  return prismaTypeToGoType(field.type, field.isRequired && !hasNonZeroDefault(field, isPk))
+  const held = heldScalarType(field, provider)
+  const value = field.isRequired && !hasNonZeroDefault(field, isPk)
+  if (held !== null) return `${value ? '' : '*'}${held}`
+  return prismaTypeToGoType(field.type, value)
 }
 
 function generateStructField(
@@ -1856,6 +1886,10 @@ export function gormProblems(
       name,
       'what the models hold a scalar list in',
     ]),
+    ...(usesBitBool(models, provider) ? ['BitBool'] : []).map((name): [string, string] => [
+      name,
+      'what the models hold a MySQL BIT(1) Boolean in',
+    ]),
     ...(usesMoney(models, provider) ? ['Money'] : []).map((name): [string, string] => [
       name,
       'what the models hold a @db.Money in',
@@ -2097,7 +2131,12 @@ function standardImports(
   types: readonly string[],
   generators: ReadonlySet<string>,
   needsTime: boolean,
-  held: { readonly scalarList: boolean; readonly money: boolean; readonly plainJson: boolean },
+  held: {
+    readonly scalarList: boolean
+    readonly money: boolean
+    readonly plainJson: boolean
+    readonly bitBool: boolean
+  },
 ) {
   const lists = types.some((name) => name.endsWith('List'))
   const uses = typeImportUses(types, lists, held)
@@ -2116,14 +2155,19 @@ function standardImports(
 }
 
 // What the types written beside the models use of the standard library: each is a Valuer and a
-// Scanner that reports with fmt; the date types, ScalarList and Money parse numbers, and split
-// text where they read a time of day, a list or an amount.
+// Scanner that reports with fmt; the date types, ScalarList and Money parse numbers (BitBool a
+// bool's text), and split text where they read a time of day, a list or an amount.
 function typeImportUses(
   types: readonly string[],
   lists: boolean,
-  held: { readonly scalarList: boolean; readonly money: boolean; readonly plainJson: boolean },
+  held: {
+    readonly scalarList: boolean
+    readonly money: boolean
+    readonly plainJson: boolean
+    readonly bitBool: boolean
+  },
 ) {
-  const parses = types.length > 0 || held.scalarList || held.money
+  const parses = types.length > 0 || held.scalarList || held.money || held.bitBool
   return {
     valuers: parses || held.plainJson,
     parses,
@@ -2161,6 +2205,7 @@ export function collectImports(models: readonly DMMF.Model[], provider?: string)
     scalarList: usesScalarList(models, provider),
     money,
     plainJson,
+    bitBool: usesBitBool(models, provider),
   })
   const modules = [
     generators.has('uuid') ? '"github.com/google/uuid"' : null,
@@ -2328,6 +2373,68 @@ export function generateNativeTypes(models: readonly DMMF.Model[], provider?: st
   return [
     ...(usesMoney(models, provider) ? MONEY_TYPE : []),
     ...(usesPlainJson(models, provider) ? PLAIN_JSON_TYPE : []),
+  ]
+}
+
+/**
+ * The type a MySQL `Boolean @db.Bit(1)` is held in: go-sql-driver returns a BIT(1) as a byte (or
+ * the text "0"/"1", or an integer), which Scan reads (other text as strconv.ParseBool reads it, so
+ * "false" is false), and Value writes the bit as the integer 0 or 1, which MySQL compares with a
+ * BIT as its number (a byte would be compared as a string). Its GORM data type is bool, so a
+ * `default:true` is read as the bool GORM fills in on create.
+ */
+export function generateBitBoolType(models: readonly DMMF.Model[], provider?: string) {
+  if (!usesBitBool(models, provider)) return []
+  return [
+    '',
+    '// BitBool holds a MySQL BIT(1) column (Boolean @db.Bit(1)), which go-sql-driver returns as a',
+    '// byte that a Go bool does not scan. It writes the integer 0 or 1.',
+    '//',
+    "// Limitation: MySQL reports a BIT(1) default as b'1', which GORM's migrator does not read as",
+    '// true, so AutoMigrate alters a column with default:true on every run (to the same default).',
+    'type BitBool bool',
+    '',
+    'func (BitBool) GormDataType() string {',
+    '\treturn "bool"',
+    '}',
+    '',
+    'func (b BitBool) Value() (driver.Value, error) {',
+    '\tif b {',
+    '\t\treturn int64(1), nil',
+    '\t}',
+    '\treturn int64(0), nil',
+    '}',
+    '',
+    'func (b *BitBool) Scan(src any) error {',
+    '\tswitch value := src.(type) {',
+    '\tcase nil:',
+    '\t\t*b = false',
+    '\tcase []byte:',
+    '\t\treturn b.Scan(string(value))',
+    '\tcase string:',
+    '\t\tswitch value {',
+    '\t\tcase "", "\\x00", "0":',
+    '\t\t\t*b = false',
+    '\t\tcase "\\x01", "1":',
+    '\t\t\t*b = true',
+    '\t\tdefault:',
+    '\t\t\tparsed, err := strconv.ParseBool(value)',
+    '\t\t\tif err != nil {',
+    '\t\t\t\treturn fmt.Errorf("a BIT(1) column held %q", value)',
+    '\t\t\t}',
+    '\t\t\t*b = BitBool(parsed)',
+    '\t\t}',
+    '\tcase int64:',
+    '\t\t*b = value != 0',
+    '\tcase uint64:',
+    '\t\t*b = value != 0',
+    '\tcase bool:',
+    '\t\t*b = BitBool(value)',
+    '\tdefault:',
+    '\t\treturn fmt.Errorf("a BIT(1) column held %T", src)',
+    '\t}',
+    '\treturn nil',
+    '}',
   ]
 }
 

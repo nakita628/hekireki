@@ -119,6 +119,17 @@ which keeps two decimal places. These fields were a `float64` and a
 `float64(field)` and `datatypes.JSON(field)` convert back. A `Decimal[] @db.Money` cannot be read
 at all and fails generation; make it a list of `@db.Decimal`.
 
+On MySQL, `hekireki-gorm` makes a `Boolean @db.Bit(1)` the `bit(1)` Prisma Migrate makes, held in
+`BitBool`, a named `bool` written beside the models: go-sql-driver returns a BIT(1) as a byte, which
+a Go `bool` cannot scan. Releases before `BitBool` made these fields a `bool` (or `*bool`), so code
+that assigns one a `bool` variable converts it: `BitBool(v)`, or `b := BitBool(v)` and `&b` for a
+`*BitBool` (an optional field, or one with `@default(true)`). On a database an earlier `AutoMigrate`
+made, the next one alters the column from `tinyint(1)` to `bit(1)`, which fails in strict mode on a
+stored value other than 0 or 1. One limitation: MySQL reports a BIT(1) default as `b'1'`, which
+GORM's migrator does not read as `true`, so every `AutoMigrate` alters a column with
+`@default(true)` to the same default (`ALTER TABLE ... MODIFY ... DEFAULT true`). The ALTER changes
+nothing; a `@default(false)` column is left alone.
+
 `hekireki-sqlalchemy` and `hekireki-django` give a `uuid()`, `cuid()`, `ulid()` or `nanoid()`
 default the value Prisma Client would make, with a package from PyPI where Python's standard
 library has none: `uuid6` for `uuid(7)`, `python-ulid` for `ulid()`, `cuid` for `cuid()`, `cuid2`
