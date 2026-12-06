@@ -1176,9 +1176,11 @@ function stringDefaultArgs(model: DMMF.Model, field: DMMF.Field, def: string, na
   return tableDefault(field, toPythonString(def))
 }
 
-// Native types whose column is read through a select_format or from_db_value of its own (money), or
-// whose array psycopg has no loader for (citext, bit, varbit, xml). Bit also covers a MySQL
-// `Boolean @db.Bit(1)`, which is declared as a TextField.
+// Native types whose column is not read as a plain value, scalar or list alike: a money is selected
+// as numeric, and what RETURNING hands back is money text in the server's lc_monetary, which
+// MoneyField.from_db_value can only parse in a dot-decimal locale; psycopg has no array loader for
+// citext, bit, varbit or xml. Bit also covers a MySQL `Boolean @db.Bit(1)`, which is declared as a
+// TextField and would get the text 'True' as its DEFAULT.
 const CUSTOM_READ_NATIVE_TYPES: ReadonlySet<string> = new Set([
   'Citext',
   'Bit',
@@ -1189,17 +1191,20 @@ const CUSTOM_READ_NATIVE_TYPES: ReadonlySet<string> = new Set([
 
 // Whether a field's column may carry a db_default. Django adds every field with one to
 // INSERT ... RETURNING, which skips select_format, so the instance gets what the driver loads: the
-// text of a money, of an enum list (which select_format casts to text[]), or of a citext, bit,
-// varbit or xml list. Those keep Python's `default=` only; plain columns and their lists take both.
+// text of an enum list (which select_format casts to text[]), or of a column of a
+// CUSTOM_READ_NATIVE_TYPES type. Those keep Python's `default=` only; plain columns (text, char,
+// integers, float, numeric, boolean, enum) and their lists take both.
 function takesDbDefault(field: DMMF.Field) {
   if (field.isList && field.kind === 'enum') return false
   const nativeName = field.nativeType?.[0]
   return nativeName === undefined || !CUSTOM_READ_NATIVE_TYPES.has(nativeName)
 }
 
-// A literal default Prisma Migrate writes as the column's DEFAULT: `default=` fills the instance in
-// Python, and `db_default=` (Django 5.0+) writes the DEFAULT clause, which `default=` alone leaves out
-// of the table `migrate` creates. A column takesDbDefault refuses keeps `default=` only.
+// A string, number, boolean, enum or empty-list default, which Prisma Migrate writes as the column's
+// DEFAULT: `default=` fills the instance in Python, and `db_default=` (Django 5.0+) writes the DEFAULT
+// clause, which `default=` alone leaves out of the table `migrate` creates. A column takesDbDefault
+// refuses keeps `default=` only. DateTime, Bytes, Json and non-empty list literals are not routed
+// here (each needs its own DEFAULT spelling), and neither is now() (#417).
 function tableDefault(field: DMMF.Field, value: string, dbValue = value) {
   return takesDbDefault(field)
     ? [`default=${value}`, `db_default=${dbValue}`]
