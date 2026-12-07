@@ -201,11 +201,16 @@ a `Boolean @db.Bit(1)` a `BitBooleanField`, which makes a `bit(1)` and reads it 
 A `DateTime` that `save()`, `bulk_create()` or `update()` writes is cut to its column's
 precision, as Prisma Client cuts it to milliseconds, where MySQL would round it (a `time` past
 `23:59:59` to `24:00:00`); a lookup's value is left whole, and the instance keeps its own until it
-is read again. The `tinyint unsigned` and `mediumint unsigned` columns get no `CHECK`, as Prisma's.
+is read again. An unsigned column (`NativePositiveSmallIntegerField`, `NativePositiveIntegerField`,
+`NativePositiveBigIntegerField`) gets no `CHECK`, as Prisma's has none.
 An unsigned `@id @default(autoincrement())` (`@db.UnsignedInt`, `@db.UnsignedSmallInt`,
-`@db.UnsignedBigInt`) is a `PositiveAutoField`, `PositiveSmallAutoField` or `PositiveBigAutoField`:
+`@db.UnsignedBigInt`, and `@db.UnsignedTinyInt` / `@db.UnsignedMediumInt` with
+`db_column_type`) is a `PositiveAutoField`, `PositiveSmallAutoField` or `PositiveBigAutoField`:
 Django's auto field, read back after an insert, made `int unsigned AUTO_INCREMENT` with no `CHECK`,
-followed by a foreign key's `int unsigned`, and holding the whole unsigned range. MySQL converts a
+followed by a foreign key's `int unsigned`, and holding the whole unsigned range. A signed
+`@db.TinyInt` or `@db.MediumInt` key is a `NativeAutoField(db_column_type="tinyint")`, and a
+non-key autoincrement column of those types takes `db_column_type` too, so each is Prisma's
+`tinyint` or `mediumint AUTO_INCREMENT`, validates its range, and is followed by a foreign key. MySQL converts a
 `timestamp` from the session's time zone, which Django leaves at the server's, so keep the instant
 Prisma reads by setting it to UTC, as Prisma does: `"OPTIONS": {"init_command": "SET time_zone =
 '+00:00'"}` in `DATABASES`. On a database
