@@ -1454,6 +1454,7 @@ class NativeTimeField(models.TimeField):  # type: ignore[type-arg]
         return super().db_type(connection)
 
     def get_db_prep_save(self, value: Any, connection: BaseDatabaseWrapper) -> Any:
+        value = self.get_prep_value(value)
         if connection.vendor == "mysql" and self.db_column_type is not None and hasattr(value, "microsecond"):
             value = value.replace(microsecond=_truncated_microsecond(value.microsecond, self.db_column_type))
         return super().get_db_prep_save(value, connection)
@@ -1495,6 +1496,7 @@ class UtcDateTimeField(models.DateTimeField):  # type: ignore[type-arg]
         return value if settings.USE_TZ else timezone.make_naive(value, timezone.get_default_timezone())
 
     def get_db_prep_save(self, value: Any, connection: BaseDatabaseWrapper) -> Any:
+        value = self.get_prep_value(value)
         if connection.vendor == "mysql" and self.db_column_type is not None and hasattr(value, "microsecond"):
             value = value.replace(microsecond=_truncated_microsecond(value.microsecond, self.db_column_type))
         return super().get_db_prep_save(value, connection)

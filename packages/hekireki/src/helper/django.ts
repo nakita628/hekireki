@@ -800,6 +800,7 @@ const MYSQL_TRUNCATED_FRACTION = `def _truncated_microsecond(microsecond: int, c
 const MYSQL_TRUNCATE_ON_SAVE = `
 
     def get_db_prep_save(self, value: Any, connection: BaseDatabaseWrapper) -> Any:
+        value = self.get_prep_value(value)
         if connection.vendor == "mysql" and self.db_column_type is not None and hasattr(value, "microsecond"):
             value = value.replace(microsecond=_truncated_microsecond(value.microsecond, self.db_column_type))
         return super().get_db_prep_save(value, connection)`
