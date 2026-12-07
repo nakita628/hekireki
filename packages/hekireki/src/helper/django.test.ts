@@ -1245,6 +1245,13 @@ model V {
     ub = models.PositiveBigIntegerField()
     ch = NativeCharField(max_length=1, db_column_type="char(1)")
 `)
+    // Prisma's tinyint unsigned has no CHECK, which Django's positive field adds on MySQL.
+    expect(djangoCode(models, undefined, undefined, 'mysql'))
+      .toContain(`        return super().db_type(connection)
+
+    def db_check(self, connection: BaseDatabaseWrapper) -> str | None:
+        return None if connection.vendor == "mysql" else super().db_check(connection)
+`)
   })
 
   it('renames Python keywords with db_column and keeps soft keywords', () => {
@@ -1446,12 +1453,10 @@ class NativeTimeField(models.TimeField):  # type: ignore[type-arg]
             return self.db_column_type
         return super().db_type(connection)
 
-    def get_db_prep_value(self, value: Any, connection: BaseDatabaseWrapper, prepared: bool = False) -> Any:
-        if not prepared:
-            value = self.get_prep_value(value)
+    def get_db_prep_save(self, value: Any, connection: BaseDatabaseWrapper) -> Any:
         if connection.vendor == "mysql" and self.db_column_type is not None and hasattr(value, "microsecond"):
             value = value.replace(microsecond=_truncated_microsecond(value.microsecond, self.db_column_type))
-        return super().get_db_prep_value(value, connection, prepared=True)
+        return super().get_db_prep_save(value, connection)
 
 
 class UtcDateTimeField(models.DateTimeField):  # type: ignore[type-arg]
@@ -1478,8 +1483,6 @@ class UtcDateTimeField(models.DateTimeField):  # type: ignore[type-arg]
         if timezone.is_naive(value):
             value = timezone.make_aware(value, timezone.get_default_timezone())
         value = value.astimezone(dt_timezone.utc)
-        if connection.vendor == "mysql" and self.db_column_type is not None and hasattr(value, "microsecond"):
-            value = value.replace(microsecond=_truncated_microsecond(value.microsecond, self.db_column_type))
         if connection.vendor == "sqlite":
             return value.isoformat(timespec="milliseconds")
         return connection.ops.adapt_datetimefield_value(value.replace(tzinfo=None))
@@ -1490,6 +1493,11 @@ class UtcDateTimeField(models.DateTimeField):  # type: ignore[type-arg]
         if timezone.is_naive(value):
             value = value.replace(tzinfo=dt_timezone.utc)
         return value if settings.USE_TZ else timezone.make_naive(value, timezone.get_default_timezone())
+
+    def get_db_prep_save(self, value: Any, connection: BaseDatabaseWrapper) -> Any:
+        if connection.vendor == "mysql" and self.db_column_type is not None and hasattr(value, "microsecond"):
+            value = value.replace(microsecond=_truncated_microsecond(value.microsecond, self.db_column_type))
+        return super().get_db_prep_save(value, connection)
 
 
 def now_milliseconds() -> datetime:
