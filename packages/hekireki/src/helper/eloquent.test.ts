@@ -1478,58 +1478,53 @@ class PrismaKeyBuilder extends Builder
   // the text the driver hands over, and the foreign key a Carbon. getKey() is the date as the model
   // writes it, and whereKey() binds a date as PrismaQueryBuilder does, through PrismaKeyBuilder,
   // where Eloquent's would cast it with (string) to `Y-m-d H:i:s` in its own time zone.
-  // A many-to-many of a DateTime key matches the join table's rows by the key as the model writes
-  // it, and the model on the other side queries through PrismaQueryBuilder, which binds the key as
-  // Prisma writes it.
-  it('matches and binds a DateTime key in a many-to-many as Prisma writes it', () => {
-    const event = makeModel({
-      name: 'Event',
-      fields: [
-        makeField({ name: 'at', type: 'DateTime', isId: true }),
+  // A DateTime key of a model with a many-to-many is left to Eloquent, as is a @db.Date or @db.Time
+  // one: a join table hands the key over in each driver's own form, and a date or a time of day is
+  // no instant to write in Prisma's form.
+  it.each([
+    [
+      'of a model with a many-to-many',
+      makeField({ name: 'at', type: 'DateTime', isId: true }),
+      [
         makeField({
           name: 'tags',
           type: 'Tag',
           kind: 'object',
           isList: true,
-          relationName: 'EventToTag',
+          relationName: 'SlotToTag',
         }),
       ],
-    })
+    ],
+    [
+      'on a @db.Date',
+      makeField({ name: 'at', type: 'DateTime', isId: true, nativeType: ['Date', []] }),
+      [],
+    ],
+    [
+      'on a @db.Time',
+      makeField({ name: 'at', type: 'DateTime', isId: true, nativeType: ['Time', ['3']] }),
+      [],
+    ],
+  ])('leaves a DateTime key %s to Eloquent', (_, key, relations) => {
+    const slot = makeModel({ name: 'Slot', fields: [key, ...relations] })
     const tag = makeModel({
       name: 'Tag',
       fields: [
         makeField({ name: 'id', type: 'Int', isId: true }),
         makeField({
-          name: 'events',
-          type: 'Event',
+          name: 'slots',
+          type: 'Slot',
           kind: 'object',
           isList: true,
-          relationName: 'EventToTag',
+          relationName: 'SlotToTag',
         }),
       ],
     })
-    const code = eloquentModels([event, tag], 'App\\Models')
-    expect(code).toContain(`use DateTimeInterface;
-use Illuminate\\Database\\Eloquent\\Builder;
-use Illuminate\\Database\\Eloquent\\Model;
-use Illuminate\\Database\\Eloquent\\Relations\\BelongsToMany;
-`)
-    expect(code)
-      .toContain(`    protected function newBelongsToMany(Builder $query, Model $parent, $table, $foreignPivotKey, $relatedPivotKey, $parentKey, $relatedKey, $relationName = null)
-    {
-        return new class($query, $parent, $table, $foreignPivotKey, $relatedPivotKey, $parentKey, $relatedKey, $relationName) extends BelongsToMany
-        {
-            protected function getDictionaryKey($attribute)
-            {
-                return $attribute instanceof DateTimeInterface ? $this->parent->fromDateTime($attribute) : parent::getDictionaryKey($attribute);
-            }
-        };
-    }
-`)
-    expect(code).toContain(`class Tag extends Model
-{
-    use PrismaDates;
-`)
+    const code = eloquentModels([slot, tag], 'App\\Models')
+    expect(code).not.toContain("protected $keyType = 'string';")
+    expect(code).not.toContain('getRouteKey')
+    expect(code).not.toContain('PrismaKeyBuilder')
+    expect(code).not.toContain("'at' => 'datetime'")
   })
 
   it('declares a DateTime key a string, casts it, and queries it through PrismaKeyBuilder', () => {

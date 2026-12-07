@@ -349,16 +349,15 @@ and casts the key as it casts any other column of its type, so that eager loadin
 it is (Eloquent's default `'int'` binds `(int) $key`) and matches it with the foreign keys that name
 it. A model keyed by a `DateTime` or an enum queries through `PrismaKeyBuilder`, which binds a date
 given to `find()` or `whereKey()` as Prisma writes it and a case as its value, and a `DateTime` key's
-`getKey()` and `getRouteKey()` are the date in Prisma's form. A many-to-many of a `DateTime` key
-matches the join table's rows by that form, and the model on its other side reads and writes its
-dates through `PrismaDates`, so `attach()`, `detach()` and `sync()` write the key as Prisma does.
-Eloquent matches a one-to-many on a date by Carbon's string, to the second, so two keys less than a
-second apart share their related rows. Earlier versions read these keys as the driver hands them
-over: a `DateTime` key is now a Carbon and a `Decimal` key the string `AsDecimal` reads, in the model and in
-`toArray()`. `PrismaKeyBuilder` was `EnumKeyBuilder`, whose file a regenerated output leaves behind
-unused. A `Bytes` or `Float` key keeps Eloquent's `'int'`, and eager loading on it loads nothing:
-PHP makes a float an `int` as an array key, so Eloquent's relation dictionaries would put the rows of
-`1.25` and `1.5` under one parent.
+`getKey()` and `getRouteKey()` are the date in Prisma's form. Eloquent matches a relation on a date
+by Carbon's string, to the second, so two keys less than a second apart share their related rows.
+Earlier versions read these keys as the driver hands them over: a `DateTime` key is now a Carbon and
+a `Decimal` key the string `AsDecimal` reads, in the model and in `toArray()`. `PrismaKeyBuilder` was
+`EnumKeyBuilder`, whose file a regenerated output leaves behind unused. A `DateTime` key of a model
+with a many-to-many, whose join table hands the key over in each driver's own form, and a
+`@db.Date` or `@db.Time` key are left to Eloquent, as are a `Bytes` and a `Float` key (PHP makes a
+float an `int` as an array key, so Eloquent's relation dictionaries would put the rows of `1.25` and
+`1.5` under one parent): they keep `'int'`, and eager loading on them loads nothing.
 
 A Prisma `view` is the database's own, which Prisma Migrate never creates. `hekireki-django`
 marks its model `managed = False` and a `ForeignKey` to or from it `db_constraint=False` (one from it also `on_delete=DO_NOTHING`), so `migrate`

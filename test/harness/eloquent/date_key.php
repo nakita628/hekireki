@@ -6,6 +6,7 @@
 declare(strict_types=1);
 
 use App\Keys\Event;
+use App\Keys\Slot;
 use App\Keys\Tag;
 use App\Keys\Ticket;
 use Carbon\CarbonInterface;
@@ -16,7 +17,8 @@ date_default_timezone_set('Asia/Tokyo');
 $db->statement('CREATE TABLE "Event" ("at" DATETIME NOT NULL PRIMARY KEY, "label" TEXT NOT NULL)');
 $db->statement('CREATE TABLE "Ticket" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "eventAt" DATETIME NOT NULL REFERENCES "Event" ("at"))');
 $db->statement('CREATE TABLE "Tag" ("id" INTEGER NOT NULL PRIMARY KEY, "name" TEXT NOT NULL)');
-$db->statement('CREATE TABLE "_EventToTag" ("A" DATETIME NOT NULL REFERENCES "Event" ("at"), "B" INTEGER NOT NULL REFERENCES "Tag" ("id"))');
+$db->statement('CREATE TABLE "Slot" ("at" DATETIME NOT NULL PRIMARY KEY, "label" TEXT NOT NULL)');
+$db->statement('CREATE TABLE "_SlotToTag" ("A" DATETIME NOT NULL REFERENCES "Slot" ("at"), "B" INTEGER NOT NULL REFERENCES "Tag" ("id"))');
 $db->table('Event')->insert([
     ['at' => '2030-01-02T03:04:05.678+00:00', 'label' => 'Opening'],
     ['at' => '2030-01-02T03:04:06.000+00:00', 'label' => 'Closing'],
@@ -63,24 +65,21 @@ check($labels === ['Opening', 'Closing', 'Closing'], 'Ticket::with(\'event\') lo
 check($event->getRouteKey() === '2030-01-02T03:04:05.678+00:00', 'getRouteKey() is not the date as the model writes it');
 check((new Event())->resolveRouteBinding($event->getRouteKey())?->label === 'Opening', 'resolveRouteBinding() did not find the row');
 
-// The join table of a many-to-many holds the key as Prisma writes it, from either side.
+// A model keyed by a DateTime with a many-to-many is left to Eloquent: its key is the text the
+// column holds, which the join table's rows are found and written by, from either side.
+$db->table('Slot')->insert([['at' => '2030-01-02T03:04:05.678+00:00', 'label' => 'Morning']]);
 $db->table('Tag')->insert([['id' => 1, 'name' => 'a'], ['id' => 2, 'name' => 'b']]);
-$db->table('_EventToTag')->insert([['A' => '2030-01-02T03:04:05.678+00:00', 'B' => 1]]);
-$event->tags()->attach(2);
+$db->table('_SlotToTag')->insert([['A' => '2030-01-02T03:04:05.678+00:00', 'B' => 1]]);
+$slot = Slot::query()->first();
+check($slot->getKey() === '2030-01-02T03:04:05.678+00:00', 'the key of a Slot is not the text the column holds');
+$slot->tags()->attach(2);
+check($slot->tags()->count() === 2, 'the tags of a slot did not load lazily');
+Tag::find(1)->slots()->sync([$slot->getKey()]);
 check(
-    $db->table('_EventToTag')->where('B', 2)->value('A') === '2030-01-02T03:04:05.678+00:00',
-    'attach() did not write the key as Prisma writes it',
+    $db->table('_SlotToTag')->where('B', 1)->value('A') === '2030-01-02T03:04:05.678+00:00',
+    'sync() from the tag did not write the key as the column holds it',
 );
-check($event->tags()->count() === 2, 'the tags of an event did not load lazily');
-check(Event::with('tags')->find($opening)->tags->count() === 2, 'Event::with(\'tags\') did not load both tags');
-check(Tag::with('events')->find(2)->events->count() === 1, 'Tag::with(\'events\') did not load the event');
-Tag::find(1)->events()->detach($event);
-Tag::find(1)->events()->attach(Event::find($closing));
-check(
-    $db->table('_EventToTag')->where('B', 1)->value('A') === '2030-01-02T03:04:06.000+00:00',
-    'detach() and attach() from the tag did not write the key as Prisma writes it',
-);
-check(Event::whereHas('tags')->count() === 2, 'whereHas() of the tags did not find both events');
+check(Tag::with('slots')->find(2)->slots->count() === 1, 'Tag::with(\'slots\') did not load the slot');
 
 // A key given as a date is written as Prisma writes it, and the row is found by it to be saved again.
 $added = Event::create(['at' => Carbon::parse('2030-03-04 05:06:07.089', 'UTC'), 'label' => 'Added']);

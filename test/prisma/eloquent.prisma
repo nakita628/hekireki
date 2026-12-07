@@ -1,4 +1,5 @@
-// Models keyed by an enum, a DateTime and a Decimal, and a Tag joined to the last two many-to-many.
+// Models keyed by an enum, a DateTime and a Decimal, and a Tag joined many-to-many to the Decimal
+// one and to a Slot keyed by a DateTime, which is left to Eloquent.
 // Only Hekireki-Eloquent reads it; the eloquent language check finds a row by each key and loads the
 // relations on it, on SQLite.
 
@@ -33,7 +34,12 @@ model Event {
   at      DateTime @id
   label   String
   tickets Ticket[]
-  tags    Tag[]
+}
+
+model Slot {
+  at    DateTime @id
+  label String
+  tags  Tag[]
 }
 
 model Ticket {
@@ -52,7 +58,7 @@ model Price {
 model Tag {
   id     Int     @id
   name   String
-  events Event[]
+  slots  Slot[]
   prices Price[]
 }
 

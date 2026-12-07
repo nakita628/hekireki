@@ -21,7 +21,6 @@ const RELATIONS = 'Illuminate\\Database\\Eloquent\\Relations\\'
 const CONCERNS = 'Illuminate\\Database\\Eloquent\\Concerns\\'
 const STR = 'Illuminate\\Support\\Str'
 const BUILDER = 'Illuminate\\Database\\Eloquent\\Builder'
-const DATE_TIME_INTERFACE = 'DateTimeInterface'
 
 // A PHP single-quoted string: a backslash and a quote are the only characters it escapes.
 function phpString(value: string) {
@@ -110,16 +109,48 @@ function modelKey(model: DMMF.Model) {
 // A key cast like any other column of its type, as the foreign keys that name it are: a relation
 // matches the key with each foreign key as Eloquent reads them, and with no cast the key is what
 // the driver hands over (a date's text, a decimal padded to its scale), which no cast value equals.
-// Bytes is left out: eager loading binds a key in the related model's query, as text, which SQLite
-// never finds equal to a BLOB and PostgreSQL reads as a bytea's text form.
-function isCastKey(field: DMMF.Field | undefined): field is DMMF.Field {
-  return field?.kind === 'scalar' && (field.type === 'DateTime' || field.type === 'Decimal')
+// Bytes and Float are left out: eager loading binds a Bytes key in the related model's query, as
+// text, which SQLite never finds equal to a BLOB and PostgreSQL reads as a bytea's text form, and
+// PHP makes a float an int as an array key, so Eloquent's relation dictionaries would put the rows
+// of 1.25 and 1.5 under one parent. So is a DateTime key of a model with a many-to-many, whose join
+// table hands the key over in each driver's own form, and a `@db.Date` or `@db.Time` one, which
+// holds no instant.
+function isCastKey(
+  field: DMMF.Field | undefined,
+  model: DMMF.Model,
+  models: readonly DMMF.Model[],
+): field is DMMF.Field {
+  if (field?.kind !== 'scalar') return false
+  if (field.type === 'Decimal') return true
+  return (
+    field.type === 'DateTime' &&
+    !isDateOrTimeColumn(field) &&
+    !relationEnds(model, models).some((end) => end.kind === 'manyToMany')
+  )
+}
+
+/** A `@db.Date`, `@db.Time` or `@db.Timetz` column, which holds a date or a time of day. */
+function isDateOrTimeColumn(field: DMMF.Field) {
+  return ['Date', 'Time', 'Timetz'].includes(field.nativeType?.[0] ?? '')
+}
+
+/** A cast DateTime key: read as a Carbon, written in Prisma's form. */
+function isDateKey(
+  field: DMMF.Field | undefined,
+  model: DMMF.Model,
+  models: readonly DMMF.Model[],
+) {
+  return isCastKey(field, model, models) && field.type === 'DateTime'
 }
 
 // A key that Eloquent's `whereKey()` cannot cast with `(string)`: a case of an enum, which refuses,
-// and a date, which becomes other text than the column holds.
-function queriesThroughKeyBuilder(field: DMMF.Field | undefined) {
-  return field?.kind === 'enum' || (field?.kind === 'scalar' && field.type === 'DateTime')
+// and a cast date, which becomes other text than the column holds.
+function queriesThroughKeyBuilder(
+  field: DMMF.Field | undefined,
+  model: DMMF.Model,
+  models: readonly DMMF.Model[],
+) {
+  return field?.kind === 'enum' || isDateKey(field, model, models)
 }
 
 // Eloquent has no composite-key relations: emitting one would silently
@@ -1045,7 +1076,7 @@ function supportClasses(models: readonly DMMF.Model[], provider: string | undefi
           },
         ]
       : []),
-    ...(models.some((model) => queriesThroughKeyBuilder(modelKey(model).field))
+    ...(models.some((model) => queriesThroughKeyBuilder(modelKey(model).field, model, models))
       ? [
           {
             name: 'PrismaKeyBuilder',
@@ -1295,25 +1326,6 @@ const DATE_KEY_METHOD: readonly string[] = [
   '    }',
 ]
 
-// A belongsToMany of a model keyed by a DateTime matches the join table's rows by the key as the
-// model writes it (fromDateTime()), as the join table holds it: Eloquent matches by the Carbon's
-// string, to the second. The related model queries through PrismaQueryBuilder, which binds the key
-// as Prisma writes it.
-function dateKeyBelongsToManyMethod(ref: Ref): readonly string[] {
-  return [
-    `    protected function newBelongsToMany(${ref(BUILDER)} $query, ${ref(MODEL)} $parent, $table, $foreignPivotKey, $relatedPivotKey, $parentKey, $relatedKey, $relationName = null)`,
-    '    {',
-    `        return new class($query, $parent, $table, $foreignPivotKey, $relatedPivotKey, $parentKey, $relatedKey, $relationName) extends ${ref(`${RELATIONS}BelongsToMany`)}`,
-    '        {',
-    '            protected function getDictionaryKey($attribute)',
-    '            {',
-    `                return $attribute instanceof ${ref(DATE_TIME_INTERFACE)} ? $this->parent->fromDateTime($attribute) : parent::getDictionaryKey($attribute);`,
-    '            }',
-    '        };',
-    '    }',
-  ]
-}
-
 type Ref = (fqcn: string) => string
 type Timestamps = ReturnType<typeof findTimestamps>
 type EloquentAssociations = ReturnType<typeof getAssociations>
@@ -1499,6 +1511,7 @@ type ModelKeyInfo = {
   readonly isReturned: boolean
   readonly isTextReturned: boolean
   readonly compositeColumns: readonly string[]
+  readonly castsKey: boolean
 }
 
 function keyPropertyBlocks(key: ModelKeyInfo) {
@@ -1507,9 +1520,9 @@ function keyPropertyBlocks(key: ModelKeyInfo) {
       ? [[`    protected $primaryKey = ${phpString(key.pkColumn)};`]]
       : []),
     ...(key.compositeColumns.length > 0 ? [['    protected $primaryKey = null;']] : []),
-    // An enum, DateTime or Decimal key is 'string' too: with 'int', eager loading binds each key
-    // through `(int)`, and `(int) 'ADMIN'` is 0, `(int) '1.5'` is 1.
-    ...(key.idField?.type === 'String' || key.idField?.kind === 'enum' || isCastKey(key.idField)
+    // An enum, cast DateTime or Decimal key is 'string' too: with 'int', eager loading binds each
+    // key through `(int)`, and `(int) 'ADMIN'` is 0, `(int) '1.5'` is 1.
+    ...(key.idField?.type === 'String' || key.idField?.kind === 'enum' || key.castsKey
       ? [["    protected $keyType = 'string';"]]
       : []),
     ...(key.isAutoincrement || key.isReturned || key.isTextReturned
@@ -1525,35 +1538,6 @@ function traitLines(pkUuidTrait: string | null, writesDates: boolean, ref: Ref) 
   ]
 }
 
-/** A DateTime key, which a model reads as a Carbon and writes in Prisma's form. */
-function isDateKey(field: DMMF.Field | undefined) {
-  return field?.kind === 'scalar' && field.type === 'DateTime'
-}
-
-/** Whether a model is joined many-to-many to a model keyed by a DateTime. */
-function joinsDateKey(model: DMMF.Model, contextModels: readonly DMMF.Model[]) {
-  const dateKeyed = new Set(
-    contextModels.filter((m) => isDateKey(modelKey(m).field)).map((m) => m.name),
-  )
-  return getAssociations(model, contextModels).belongsToMany.some((a) =>
-    dateKeyed.has(a.targetModel),
-  )
-}
-
-// The methods of a model keyed by a DateTime: its key in Prisma's form, and a belongsToMany that
-// matches the join table's rows by it.
-function dateKeyMethods(
-  idField: DMMF.Field | undefined,
-  associations: EloquentAssociations,
-  ref: Ref,
-) {
-  if (!isDateKey(idField)) return []
-  return [
-    DATE_KEY_METHOD,
-    ...(associations.belongsToMany.length > 0 ? [dateKeyBelongsToManyMethod(ref)] : []),
-  ]
-}
-
 function propertyBlocks(
   model: DMMF.Model,
   ctx: EloquentContext,
@@ -1561,12 +1545,8 @@ function propertyBlocks(
   timestamps: Timestamps,
   attributeFields: readonly DMMF.Field[],
 ) {
-  // A model with a DateTime reads and writes it as Prisma Client does, through PrismaDates. So does
-  // one joined many-to-many to a model keyed by a DateTime: its queries write that key to the join
-  // table and read the join table's rows by it, and PrismaQueryBuilder binds a date as Prisma does.
-  const writesDates =
-    model.fields.some((f) => f.type === 'DateTime' && !f.isList) ||
-    joinsDateKey(model, ctx.contextModels)
+  // A model with a DateTime reads and writes it as Prisma Client does, through PrismaDates.
+  const writesDates = model.fields.some((f) => f.type === 'DateTime' && !f.isList)
   const traits = traitLines(key.pkUuidTrait, writesDates, ctx.ref)
   const constLines = [
     ...timestampConstLines(timestamps),
@@ -1593,7 +1573,10 @@ function propertyBlocks(
     return value === null ? [] : [`        ${phpString(f.dbName ?? f.name)} => ${value},`]
   })
   const timestampsDisabled = timestamps.createdColumn === null && timestamps.updatedColumn === null
-  const castFields = [...(isCastKey(key.idField) ? [key.idField] : []), ...attributeFields]
+  const castFields = [
+    ...(key.castsKey && key.idField !== undefined ? [key.idField] : []),
+    ...attributeFields,
+  ]
   return [
     ...(traits.length > 0 ? [traits] : []),
     ...(constLines.length > 0 ? [constLines] : []),
@@ -1736,12 +1719,10 @@ function classImports(
   pkUuidTrait: string | null,
   makesIds: boolean,
   readsKey: boolean,
-  dateKeyPivot: boolean,
   ref: Ref,
 ) {
   return [
-    ...(dateKeyPivot ? [DATE_TIME_INTERFACE] : []),
-    ...(readsKey || dateKeyPivot ? [BUILDER] : []),
+    ...(readsKey ? [BUILDER] : []),
     ...(pkUuidTrait !== null ? [`${CONCERNS}${pkUuidTrait}`] : []),
     MODEL,
     ...(associations.belongsTo.length > 0 ? [`${RELATIONS}BelongsTo`] : []),
@@ -1798,6 +1779,7 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
     isReturned: isReturnedKey(idField, ctx.provider),
     isTextReturned: isTextReturnedKey(idField, ctx.provider),
     compositeColumns: idField === undefined ? modelKeyOf.columns : [],
+    castsKey: isCastKey(idField, model, ctx.contextModels),
   }
 
   const attributeFields = model.fields.filter(
@@ -1828,8 +1810,8 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
     ...(pkUuidTrait === 'HasUlids' ? [ulidMethod(ref)] : []),
     ...(key.isTextReturned ? [insertAndSetIdMethod(ref)] : []),
     ...(key.compositeColumns.length > 0 ? COMPOSITE_KEY_METHODS : []),
-    ...dateKeyMethods(idField, associations, ref),
-    ...(queriesThroughKeyBuilder(idField) ? [KEY_BUILDER_METHOD] : []),
+    ...(isDateKey(idField, model, ctx.contextModels) ? [DATE_KEY_METHOD] : []),
+    ...(queriesThroughKeyBuilder(idField, model, ctx.contextModels) ? [KEY_BUILDER_METHOD] : []),
     ...relationMethods(associations, relationDoc, ref),
   ]
 
@@ -1844,14 +1826,9 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
     '',
     `namespace ${ctx.namespace};`,
     '',
-    ...classImports(
-      associations,
-      pkUuidTrait,
-      madeIds.length > 0,
-      key.isTextReturned,
-      isDateKey(idField) && associations.belongsToMany.length > 0,
-      ref,
-    ).map((fqcn) => `use ${fqcn};`),
+    ...classImports(associations, pkUuidTrait, madeIds.length > 0, key.isTextReturned, ref).map(
+      (fqcn) => `use ${fqcn};`,
+    ),
     '',
     ...docBlockLines(classDoc === '' ? undefined : classDoc, ''),
     `class ${makePascalCase(model.name)} extends ${ref(MODEL)}`,
