@@ -1070,8 +1070,8 @@ model Book {
     // The foreign key takes its column type from the key it points at (Django's rel_db_type), so
     // shelfId is an int4 too.
     expect(cockroach).toContain(`class Shelf(models.Model):
-    id = NativeIntegerField(db_column_type="int4", primary_key=True)
-    slot = models.SmallIntegerField(unique=True)
+    id = AutoIncrementField(identity=True, primary_key=True)
+    slot = SmallAutoIncrementField(identity=True, unique=True)
     plain = NativeIntegerField(db_column_type="int4")
     sized = NativeIntegerField(db_column_type="int4")
     small = models.SmallIntegerField()
@@ -1096,6 +1096,313 @@ class Book(models.Model):
 `)
   })
 
+  it("makes Prisma's MySQL columns for the types Django has no field for", () => {
+    const source = `datasource db {
+  provider = "mysql"
+}
+model T {
+  id   Int      @id @default(autoincrement())
+  b    Boolean  @db.TinyInt
+  bit1 Boolean  @db.Bit(1)
+  bits Bytes    @db.Bit(8)
+  dt   DateTime @default(now())
+  dt0  DateTime @db.DateTime
+  dt6  DateTime @db.DateTime(6)
+  ts   DateTime @db.Timestamp @default(now())
+  ts3  DateTime @db.Timestamp(3)
+  t0   DateTime @db.Time
+  t6   DateTime @db.Time(6)
+  y    Int      @db.Year
+  ti   Int      @db.TinyInt
+  mi   Int      @db.MediumInt
+  f    Float    @db.Float
+  c    String   @db.Char(10)
+  tt   String   @db.TinyText
+  tx   String   @db.Text
+  mt   String   @db.MediumText
+  lt   String   @db.LongText
+  vb   Bytes    @db.VarBinary(10)
+  bn   Bytes    @db.Binary(4)
+  bl   Bytes    @db.Blob
+  tb   Bytes    @db.TinyBlob
+  mb   Bytes    @db.MediumBlob
+}
+model U {
+  id Int @id @default(autoincrement()) @db.UnsignedInt
+  vs V[]
+}
+model V {
+  id  Int @id @default(autoincrement())
+  uId Int @db.UnsignedInt
+  u   U   @relation(fields: [uId], references: [id])
+}`
+    const { models } = datamodelOf(getDMMF({ datamodel: [['schema.prisma', source]] }))
+    const code = djangoCode(models, [], [], 'mysql', source)
+    // Each column as `prisma migrate diff` writes it (8.1.0-dev.9): BOOLEAN, BIT(1), BIT(8),
+    // DATETIME(3), DATETIME, DATETIME(6), TIMESTAMP, TIMESTAMP(3), TIME, TIME(6), YEAR, TINYINT,
+    // MEDIUMINT, FLOAT, CHAR(10), TINYTEXT, TEXT, MEDIUMTEXT, LONGTEXT, VARBINARY(10), BINARY(4),
+    // BLOB, TINYBLOB, MEDIUMBLOB; the ones Django makes as Prisma does keep Django's own field.
+    expect(code).toContain(`class T(models.Model):
+    id = models.AutoField(primary_key=True)
+    b = models.BooleanField()
+    bit1 = BitBooleanField()
+    bits = NativeBinaryField(db_column_type="bit(8)")
+    dt = UtcDateTimeField(db_column_type="datetime(3)", default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP(3)", []))
+    dt0 = UtcDateTimeField(db_column_type="datetime")
+    dt6 = UtcDateTimeField()
+    ts = UtcDateTimeField(db_column_type="timestamp", default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP", []))
+    ts3 = UtcDateTimeField(db_column_type="timestamp(3)")
+    t0 = NativeTimeField(db_column_type="time")
+    t6 = models.TimeField()
+    y = NativeIntegerField(db_column_type="year", validators=[MinValueValidator(1901), MaxValueValidator(2155)])
+    ti = NativeSmallIntegerField(db_column_type="tinyint", validators=[MinValueValidator(-128), MaxValueValidator(127)])
+    mi = NativeIntegerField(db_column_type="mediumint", validators=[MinValueValidator(-8388608), MaxValueValidator(8388607)])
+    f = NativeFloatField(db_column_type="float")
+    c = NativeCharField(max_length=10, db_column_type="char(10)")
+    tt = NativeTextField(db_column_type="tinytext")
+    tx = NativeTextField(db_column_type="text")
+    mt = NativeTextField(db_column_type="mediumtext")
+    lt = models.TextField()
+    vb = NativeBinaryField(db_column_type="varbinary(10)")
+    bn = NativeBinaryField(db_column_type="binary(4)")
+    bl = NativeBinaryField(db_column_type="blob")
+    tb = NativeBinaryField(db_column_type="tinyblob")
+    mb = NativeBinaryField(db_column_type="mediumblob")
+`)
+    expect(code).toContain(`class NativeBinaryField(models.BinaryField):  # type: ignore[type-arg]
+    def __init__(self, *args: Any, db_column_type: str | None = None, **kwargs: Any) -> None:
+        self.db_column_type = db_column_type
+        super().__init__(*args, **kwargs)
+
+    def deconstruct(self) -> Any:
+        name, path, args, kwargs = super().deconstruct()
+        if self.db_column_type is not None:
+            kwargs["db_column_type"] = self.db_column_type
+        return name, path, args, kwargs
+
+    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        if self.db_column_type is not None and connection.vendor == "mysql":
+            return self.db_column_type
+        return super().db_type(connection)
+`)
+    // mysqlclient reads a bit(1) as bytes, which Django's boolean converter leaves as they are.
+    expect(code).toContain(`class BitBooleanField(models.BooleanField):  # type: ignore[type-arg]
+    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        return "bit(1)" if connection.vendor == "mysql" else super().db_type(connection)
+
+    def from_db_value(self, value: Any, expression: Any, connection: BaseDatabaseWrapper) -> Any:
+        return int.from_bytes(value, "big") != 0 if isinstance(value, bytes) else value
+`)
+    // An unsigned key is INTEGER UNSIGNED NOT NULL AUTO_INCREMENT, and so is the foreign key to it
+    // (without AUTO_INCREMENT). Django reads a key back after an insert on MySQL only for an
+    // AutoField, and finds no row past the signed range for one with AutoField's internal type.
+    expect(code).toContain(`class PositiveAutoField(models.AutoField):  # type: ignore[type-arg]
+    def get_internal_type(self) -> str:
+        return "PositiveIntegerField"
+
+    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        if connection.vendor == "mysql":
+            return f"{models.PositiveIntegerField().db_type(connection)} AUTO_INCREMENT"
+        return models.AutoField().db_type(connection)
+
+    def db_type_suffix(self, connection: BaseDatabaseWrapper) -> str | None:
+        return connection.data_types_suffix.get("AutoField")
+
+    def rel_db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        if connection.vendor == "mysql":
+            return models.PositiveIntegerField().db_type(connection)
+        return models.IntegerField().db_type(connection)
+
+    def db_check(self, connection: BaseDatabaseWrapper) -> str | None:
+        return None
+`)
+    expect(code).toContain(`class U(models.Model):
+    id = PositiveAutoField(primary_key=True)
+`)
+    expect(code)
+      .toContain(`    u = models.ForeignKey("U", on_delete=models.RESTRICT, related_name="vs", db_column="uId", db_index=False)
+`)
+  })
+
+  it("declares a CockroachDB sequence() column, a key or not, with an auto field that makes Prisma's identity", () => {
+    const source = `datasource db {
+  provider = "cockroachdb"
+}
+model Ledger {
+  id      Int     @id @default(sequence())
+  serial  Int     @unique @default(sequence())
+  total   BigInt  @default(sequence())
+  slot    Int     @db.Int2 @default(sequence())
+  ticket  BigInt  @unique @default(autoincrement())
+  spare   Int?    @default(sequence())
+  entries Entry[]
+}
+model Entry {
+  line     Int    @default(sequence())
+  ledgerId Int
+  ledger   Ledger @relation(fields: [ledgerId], references: [id])
+
+  @@id([line, ledgerId])
+}`
+    const { models } = datamodelOf(getDMMF({ datamodel: [['schema.prisma', source]] }))
+    const autoField = (
+      name: string,
+      base: string,
+      internal: string,
+      identity: string,
+    ) => `class ${name}(models.${base}):  # type: ignore[type-arg]
+    db_returning = True
+
+    def __init__(self, *args: Any, identity: bool = False, **kwargs: Any) -> None:
+        self.identity = identity
+        kwargs["blank"] = True
+        kwargs["default"] = None
+        super().__init__(*args, **kwargs)
+
+    def deconstruct(self) -> Any:
+        name, path, args, kwargs = super().deconstruct()
+        del kwargs["blank"]
+        kwargs.pop("default", None)
+        if self.identity:
+            kwargs["identity"] = True
+        return name, path, args, kwargs
+
+    def get_internal_type(self) -> str:
+        return "${internal}"
+
+    def get_db_prep_value(self, value: Any, connection: BaseDatabaseWrapper, prepared: bool = False) -> Any:
+        return value if prepared else self.get_prep_value(value)
+
+    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        if self.identity and connection.vendor == "cockroachdb":
+            return "${identity}"
+        return super().db_type(connection)
+
+    def db_type_suffix(self, connection: BaseDatabaseWrapper) -> str | None:
+        if self.identity and connection.vendor == "cockroachdb":
+            return "GENERATED BY DEFAULT AS IDENTITY"
+        return None if connection.vendor == "sqlite" else connection.data_types_suffix.get(self.get_internal_type())
+
+    def pre_save(self, model_instance: models.Model, add: bool) -> Any:
+        value = super().pre_save(model_instance, add)
+        if value is not None and not isinstance(value, DatabaseDefault):
+            return value
+        if add:
+            return DatabaseDefault(models.Value(None), output_field=self)
+        return models.F(self.attname)`
+    // Prisma makes each sequence() column INT4 / INT8 / INT2 NOT NULL GENERATED BY DEFAULT AS
+    // IDENTITY, where Django's auto field is DEFAULT unique_rowid(), as autoincrement() is on a
+    // BigInt. An optional one stays a nullable field, as an optional autoincrement() one does.
+    expect(djangoCode(models, [], [], 'cockroachdb', source)).toBe(`from typing import Any
+
+from django.db import models
+from django.db.backends.base.base import BaseDatabaseWrapper
+from django.db.models.expressions import DatabaseDefault
+
+
+class NativeIntegerField(models.IntegerField):  # type: ignore[type-arg]
+    def __init__(self, *args: Any, db_column_type: str | None = None, **kwargs: Any) -> None:
+        self.db_column_type = db_column_type
+        super().__init__(*args, **kwargs)
+
+    def deconstruct(self) -> Any:
+        name, path, args, kwargs = super().deconstruct()
+        if self.db_column_type is not None:
+            kwargs["db_column_type"] = self.db_column_type
+        return name, path, args, kwargs
+
+    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        if self.db_column_type is not None and connection.vendor == "cockroachdb":
+            return self.db_column_type
+        return super().db_type(connection)
+
+
+${autoField('AutoIncrementField', 'IntegerField', 'AutoField', 'int4')}
+
+
+${autoField('BigAutoIncrementField', 'BigIntegerField', 'BigAutoField', 'int8')}
+
+
+${autoField('SmallAutoIncrementField', 'SmallIntegerField', 'SmallAutoField', 'int2')}
+
+
+class Ledger(models.Model):
+    id = AutoIncrementField(identity=True, primary_key=True)
+    serial = AutoIncrementField(identity=True, unique=True)
+    total = BigAutoIncrementField(identity=True)
+    slot = SmallAutoIncrementField(identity=True)
+    ticket = BigAutoIncrementField(unique=True)
+    spare = NativeIntegerField(db_column_type="int4", null=True)
+
+    class Meta:
+        db_table = "Ledger"
+
+
+class Entry(models.Model):
+    pk = models.CompositePrimaryKey("line", "ledger_id")
+    line = AutoIncrementField(identity=True)
+    ledger = models.ForeignKey("Ledger", on_delete=models.RESTRICT, related_name="entries", db_column="ledgerId", db_index=False)
+
+    class Meta:
+        db_table = "Entry"
+`)
+  })
+
+  it('leaves a CockroachDB sequence() list out of the identity', () => {
+    const models = [
+      makeModel('Ledger', [
+        makeField({ name: 'id', type: 'Int', isId: true }),
+        makeField({
+          name: 'marks',
+          type: 'Int',
+          isList: true,
+          default: { name: 'sequence', args: [] },
+        }),
+      ]),
+    ]
+    const code = djangoCode(models, [], [], 'cockroachdb')
+    expect(code).not.toContain('identity=True')
+    expect(code).toContain('    marks = ArrayField(')
+  })
+
+  it('keeps loading the migrations an earlier CockroachDB schema made of a sequence() or autoincrement() column', () => {
+    const code = (body: string) => {
+      const source = `datasource db {\n  provider = "cockroachdb"\n}\n${body}`
+      const { models } = datamodelOf(getDMMF({ datamodel: [['schema.prisma', source]] }))
+      return djangoCode(models, [], [], 'cockroachdb', source)
+    }
+    // Before its identity, a sequence() key was a NativeIntegerField, which the migration that made
+    // it names, so the class stays declared beside the key's own.
+    const ledger = code(`model Ledger {
+  id   Int    @id @default(sequence())
+  name String
+}`)
+    expect(ledger).toContain('class NativeIntegerField(models.IntegerField):')
+    expect(ledger).toContain(`class Ledger(models.Model):
+    id = AutoIncrementField(identity=True, primary_key=True)
+    name = models.TextField()
+`)
+    // A migration made while a sequence() column was there passes identity=True, so every
+    // auto-increment class takes it, whether or not a column of the schema uses it now.
+    const ticket = code(`model Ticket {
+  id     Int    @id
+  number BigInt @unique @default(autoincrement())
+}`)
+    expect(ticket).toContain(
+      '    def __init__(self, *args: Any, identity: bool = False, **kwargs: Any) -> None:',
+    )
+    expect(ticket).toContain('    number = BigAutoIncrementField(unique=True)\n')
+    // An oid is no integer identity: it keeps its column type and its range.
+    expect(
+      code(`model Handle {
+  id  Int @id
+  oid Int @db.Oid @default(sequence())
+}`),
+    ).toContain(
+      '    oid = NativeBigIntegerField(db_column_type="oid", validators=[MinValueValidator(0), MaxValueValidator(4294967295)])\n',
+    )
+  })
+
   it("makes MySQL's unsigned integers Django's positive fields", () => {
     const models = [
       makeModel('Counter', [
@@ -1110,12 +1417,19 @@ class Book(models.Model):
     ]
 
     expect(djangoCode(models, undefined, undefined, 'mysql')).toContain(`
-    ut = models.PositiveSmallIntegerField()
+    ut = NativePositiveSmallIntegerField(db_column_type="tinyint unsigned", validators=[MinValueValidator(0), MaxValueValidator(255)])
     us = models.PositiveSmallIntegerField()
-    um = models.PositiveIntegerField()
+    um = NativePositiveIntegerField(db_column_type="mediumint unsigned", validators=[MinValueValidator(0), MaxValueValidator(16777215)])
     ui = models.PositiveIntegerField()
     ub = models.PositiveBigIntegerField()
-    ch = models.CharField(max_length=1)
+    ch = NativeCharField(max_length=1, db_column_type="char(1)")
+`)
+    // Prisma's tinyint unsigned has no CHECK, which Django's positive field adds on MySQL.
+    expect(djangoCode(models, undefined, undefined, 'mysql'))
+      .toContain(`        return super().db_type(connection)
+
+    def db_check(self, connection: BaseDatabaseWrapper) -> str | None:
+        return None if connection.vendor == "mysql" else super().db_check(connection)
 `)
   })
 
@@ -1283,8 +1597,8 @@ class Computed(models.Model):
       ]),
     ]
 
-    // Django declares a DateTimeField datetime(6) on MySQL, whatever the native type, and MySQL
-    // takes CURRENT_TIMESTAMP only at the column's own precision.
+    // Prisma's column is datetime(3) for a DateTime, timestamp(0) here, and MySQL takes
+    // CURRENT_TIMESTAMP only at the column's own precision.
     expect(djangoCode(models, [], [], 'mysql')).toBe(
       `from datetime import date, datetime, time
 from datetime import timezone as dt_timezone
@@ -1297,7 +1611,50 @@ from django.db.models.expressions import RawSQL
 from django.utils import timezone
 
 
+def _truncated_microsecond(microsecond: int, column_type: str) -> int:
+    step: int = 10 ** (6 - int(column_type.partition("(")[2].rstrip(")") or 0))
+    return microsecond // step * step
+
+
+class NativeTimeField(models.TimeField):  # type: ignore[type-arg]
+    def __init__(self, *args: Any, db_column_type: str | None = None, **kwargs: Any) -> None:
+        self.db_column_type = db_column_type
+        super().__init__(*args, **kwargs)
+
+    def deconstruct(self) -> Any:
+        name, path, args, kwargs = super().deconstruct()
+        if self.db_column_type is not None:
+            kwargs["db_column_type"] = self.db_column_type
+        return name, path, args, kwargs
+
+    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        if self.db_column_type is not None and connection.vendor == "mysql":
+            return self.db_column_type
+        return super().db_type(connection)
+
+    def get_db_prep_save(self, value: Any, connection: BaseDatabaseWrapper) -> Any:
+        value = self.get_prep_value(value)
+        if connection.vendor == "mysql" and self.db_column_type is not None and hasattr(value, "microsecond"):
+            value = value.replace(microsecond=_truncated_microsecond(value.microsecond, self.db_column_type))
+        return super().get_db_prep_save(value, connection)
+
+
 class UtcDateTimeField(models.DateTimeField):  # type: ignore[type-arg]
+    def __init__(self, *args: Any, db_column_type: str | None = None, **kwargs: Any) -> None:
+        self.db_column_type = db_column_type
+        super().__init__(*args, **kwargs)
+
+    def deconstruct(self) -> Any:
+        name, path, args, kwargs = super().deconstruct()
+        if self.db_column_type is not None:
+            kwargs["db_column_type"] = self.db_column_type
+        return name, path, args, kwargs
+
+    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        if self.db_column_type is not None and connection.vendor == "mysql":
+            return self.db_column_type
+        return super().db_type(connection)
+
     def get_db_prep_value(self, value: Any, connection: BaseDatabaseWrapper, prepared: bool = False) -> Any:
         if not prepared:
             value = self.get_prep_value(value)
@@ -1317,6 +1674,12 @@ class UtcDateTimeField(models.DateTimeField):  # type: ignore[type-arg]
             value = value.replace(tzinfo=dt_timezone.utc)
         return value if settings.USE_TZ else timezone.make_naive(value, timezone.get_default_timezone())
 
+    def get_db_prep_save(self, value: Any, connection: BaseDatabaseWrapper) -> Any:
+        value = self.get_prep_value(value)
+        if connection.vendor == "mysql" and self.db_column_type is not None and hasattr(value, "microsecond"):
+            value = value.replace(microsecond=_truncated_microsecond(value.microsecond, self.db_column_type))
+        return super().get_db_prep_save(value, connection)
+
 
 def now_milliseconds() -> datetime:
     now = timezone.now()
@@ -1334,10 +1697,10 @@ def utc_time() -> time:
 
 class Clock(models.Model):
     id = models.AutoField(primary_key=True)
-    at = UtcDateTimeField(default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP(6)", []))
-    stamp = UtcDateTimeField(default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP(6)", []))
+    at = UtcDateTimeField(db_column_type="datetime(3)", default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP(3)", []))
+    stamp = UtcDateTimeField(db_column_type="timestamp(0)", default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP(0)", []))
     day = models.DateField(default=utc_today)
-    opens = models.TimeField(default=utc_time)
+    opens = NativeTimeField(db_column_type="time(3)", default=utc_time)
 
     class Meta:
         db_table = "Clock"
@@ -1590,8 +1953,8 @@ class Clock(models.Model):
       makeField({ name: 'stamped', type: 'DateTime', nativeType: ['Timestamp', ['3']] }),
     ]
     expect(djangoCode([makeModel('Clock', mysql)], [], [], 'mysql')).toContain(
-      `    plain = UtcDateTimeField()
-    stamped = UtcDateTimeField()
+      `    plain = UtcDateTimeField(db_column_type="datetime(3)")
+    stamped = UtcDateTimeField(db_column_type="timestamp(3)")
 `,
     )
   })
@@ -1607,7 +1970,7 @@ class Clock(models.Model):
     ]
     const body = `    id = models.CharField(max_length=191, primary_key=True, default=None)
     email = models.CharField(max_length=191, null=True, unique=True)
-    bio = models.TextField()
+    bio = NativeTextField(db_column_type="text")
     code = models.CharField(max_length=8)
 `
     expect(djangoCode([makeModel('User', fields)], [], [], 'mysql')).toContain(body)
@@ -4920,7 +5283,7 @@ model Flag {
         'mysql',
       ),
     ).toStrictEqual([
-      '    active = models.TextField(default=True)',
+      '    active = BitBooleanField(default=True)',
       '    ok = models.BooleanField(default=False, db_default=False)',
     ])
   })

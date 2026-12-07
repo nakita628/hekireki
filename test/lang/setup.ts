@@ -71,6 +71,7 @@ const VARIANT_TARGETS = [
   ['sqlalchemy', (provider: string) => `sqlalchemy/variants/${provider}`],
   ['drizzle', (provider: string) => `drizzle/variants/${provider}/schema.ts`],
   ['kysely', (provider: string) => `kysely/variants/${provider}/types.ts`],
+  ['django', (provider: string) => `django/variants/${provider}`],
 ] as const
 
 const VARIANT_OUTPUT = [
@@ -80,6 +81,8 @@ const VARIANT_OUTPUT = [
   'sqlalchemy/variants',
   'drizzle/variants',
   'kysely/variants',
+  'django/variants/sqlite/models.py',
+  'django/variants/mysql/models.py',
 ]
 
 /**

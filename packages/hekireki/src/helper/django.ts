@@ -16,6 +16,7 @@ import {
   isAutoincrement,
   isFunctionDefault,
   isNowDefault,
+  isSequenceDefault,
   isUlidDefault,
   nanoidDefault,
   primaryKeyFields,
@@ -202,7 +203,9 @@ function resolveDjangoField(field: DMMF.Field) {
     base === 'DecimalField'
       ? { ctor: base, typeArgs: ['max_digits=65', 'decimal_places=30'] }
       : { ctor: base, typeArgs: [] }
-  if (!field.nativeType) return baseResolved
+  // A Boolean or Bytes column holds its own Python value whatever its native type: MySQL's
+  // `Boolean @db.TinyInt` and `@db.Bit(1)`, and `Bytes @db.Bit(n)`.
+  if (!field.nativeType || field.type === 'Boolean' || field.type === 'Bytes') return baseResolved
 
   const [nativeName, nativeArgs] = field.nativeType
   const args = nativeArgs ?? []
@@ -321,15 +324,80 @@ function nativeColumnType(field: DMMF.Field, provider: string) {
   }
 }
 
+// Prisma's column of a MySQL date-time field, when Django's own differs: a DateTime is datetime(3)
+// where Django makes datetime(6), a bare @db.DateTime, @db.Timestamp or @db.Time has precision 0,
+// and Django has no timestamp.
+function mysqlDateTimeColumnType(field: DMMF.Field) {
+  if (!field.nativeType) return 'datetime(3)'
+  const precision = precisionOf(field)
+  const sized = (type: string) => (precision === undefined ? type : `${type}(${precision})`)
+  switch (field.nativeType[0]) {
+    case 'Timestamp':
+      return sized('timestamp')
+    case 'DateTime':
+      return precision === '6' ? null : sized('datetime')
+    case 'Time':
+      return precision === '6' ? null : sized('time')
+    default:
+      return null
+  }
+}
+
+// The MySQL native types whose column is named for them alone, and those with a length (one when
+// none is given), where Django's own field makes another column (a TextField is a longtext, a
+// BinaryField a longblob, a FloatField a double, a CharField a varchar).
+const MYSQL_COLUMN_TYPES: { readonly [nativeType: string]: string } = {
+  TinyText: 'tinytext',
+  Text: 'text',
+  MediumText: 'mediumtext',
+  TinyBlob: 'tinyblob',
+  Blob: 'blob',
+  MediumBlob: 'mediumblob',
+  TinyInt: 'tinyint',
+  UnsignedTinyInt: 'tinyint unsigned',
+  MediumInt: 'mediumint',
+  UnsignedMediumInt: 'mediumint unsigned',
+  Year: 'year',
+  Float: 'float',
+}
+const MYSQL_SIZED_COLUMN_TYPES: { readonly [nativeType: string]: string } = {
+  Char: 'char',
+  VarBinary: 'varbinary',
+  Binary: 'binary',
+  Bit: 'bit',
+}
+
+// Prisma's column of a MySQL native type Django has no field for, by the native type's name.
+function mysqlNativeColumnType(field: DMMF.Field) {
+  // A `Boolean @db.TinyInt` is Prisma's BOOLEAN, which Django's BooleanField makes too.
+  if (field.type === 'Boolean' || !field.nativeType) return null
+  const [name, args] = field.nativeType
+  const sized = MYSQL_SIZED_COLUMN_TYPES[name]
+  if (sized !== undefined) return `${sized}(${args[0] ?? 1})`
+  return MYSQL_COLUMN_TYPES[name] ?? null
+}
+
 /**
  * The column Prisma makes for a field, where Django's own field would make another: what its field
- * class is given as `db_column_type`. PostgreSQL and CockroachDB only, for now.
+ * class is given as `db_column_type`. PostgreSQL, CockroachDB and MySQL.
  */
 function columnTypeOf(field: DMMF.Field, provider: string) {
-  if (!hasEnumTypes(provider) || field.kind !== 'scalar') return null
+  // An identity's class makes its column itself.
+  return isIdentity(field, provider) ? null : declaredColumnTypeOf(field, provider)
+}
+
+// The column type of a field as columnTypeOf gives it, an identity's included: the Native class an
+// identity was declared with before it had one of its own, which the migrations that made it name.
+function declaredColumnTypeOf(field: DMMF.Field, provider: string) {
+  if (!hasColumnTypes(provider) || field.kind !== 'scalar') return null
   // An autoincrement key is one of Django's auto fields, which make the column themselves, and a key
   // can be a @unique standing in for a missing @id.
   if (isAutoincrement(field)) return null
+  // A MySQL `Boolean @db.Bit(1)` is a BitBooleanField, which makes its column itself.
+  if (isBitBoolean(field, provider)) return null
+  if (provider === 'mysql') {
+    return field.type === 'DateTime' ? mysqlDateTimeColumnType(field) : mysqlNativeColumnType(field)
+  }
   // CockroachDB's integer is an INT8, where Prisma's Int, with or without @db.Int4, is an INT4.
   const integer = field.type === 'Int' && (field.nativeType?.[0] ?? 'Int4') === 'Int4'
   if (provider === 'cockroachdb' && integer) return 'int4'
@@ -686,7 +754,7 @@ export function collectDefaultHelpers(
 
 // The connection vendor of a provider's database: django-cockroachdb's backend is its own.
 function vendorOf(provider: string) {
-  return provider === 'cockroachdb' ? 'cockroachdb' : 'postgresql'
+  return provider === 'cockroachdb' || provider === 'mysql' ? provider : 'postgresql'
 }
 
 // What a field class that can make Prisma's column holds: an optional `db_column_type`, written
@@ -713,19 +781,50 @@ function columnTypeMethods(provider: string) {
 const NATIVE_FIELD_BASES = [
   'CharField',
   'TextField',
+  'SmallIntegerField',
   'IntegerField',
+  'PositiveSmallIntegerField',
+  'PositiveIntegerField',
   'FloatField',
   'BigIntegerField',
   'DecimalField',
+  'BinaryField',
   'TimeField',
   'DateTimeField',
 ] as const
 
 type NativeFieldBase = (typeof NATIVE_FIELD_BASES)[number]
 
+// MySQL rounds a fraction of a second to its column's precision, up to the next second (or past a
+// time's 23:59:59, to a 24:00:00 Django cannot read back): a value written by save(), bulk_create()
+// or update() is cut to it first, as Prisma Client's milliseconds are. A lookup's value is left
+// whole, so a range keeps its bounds; the instance keeps its own value until it is read again. A
+// column of Django's own precision, 6, is left alone.
+const MYSQL_TRUNCATED_FRACTION = `def _truncated_microsecond(microsecond: int, column_type: str) -> int:
+    step: int = 10 ** (6 - int(column_type.partition("(")[2].rstrip(")") or 0))
+    return microsecond // step * step`
+
+// A time or a DateTime on MySQL is cut to its column's precision when written (MYSQL_TRUNCATED_FRACTION).
+const MYSQL_TRUNCATE_ON_SAVE = `
+
+    def get_db_prep_save(self, value: Any, connection: BaseDatabaseWrapper) -> Any:
+        value = self.get_prep_value(value)
+        if connection.vendor == "mysql" and self.db_column_type is not None and hasattr(value, "microsecond"):
+            value = value.replace(microsecond=_truncated_microsecond(value.microsecond, self.db_column_type))
+        return super().get_db_prep_save(value, connection)`
+
+// Prisma's unsigned columns on MySQL have no CHECK, where Django's positive fields add `col >= 0`.
+const MYSQL_NO_CHECK = `
+
+    def db_check(self, connection: BaseDatabaseWrapper) -> str | None:
+        return None if connection.vendor == "mysql" else super().db_check(connection)`
+
 function nativeFieldClass(base: NativeFieldBase, provider: string) {
+  const mysql = provider === 'mysql'
+  const truncated = mysql && base === 'TimeField' ? MYSQL_TRUNCATE_ON_SAVE : ''
+  const unchecked = mysql && base.startsWith('Positive') ? MYSQL_NO_CHECK : ''
   return `class Native${base}(models.${base}):  # type: ignore[type-arg]
-${columnTypeMethods(provider)}`
+${columnTypeMethods(provider)}${truncated}${unchecked}`
 }
 
 // Django's PostgreSQL date and time transforms (__date, __hour, Trunc*, Extract*) take a column to
@@ -746,7 +845,7 @@ const UTC_TRANSFORMS = `
         transform = super().get_transform(lookup_name)
         return None if transform is None else lambda lhs: transform(_UtcInstant(lhs))`
 
-// The auto field class of each integer field a non-key autoincrement column can be declared on.
+// The auto field class of each integer field a column the database fills can be declared on.
 const AUTO_INCREMENT_BASES: { readonly [base: string]: { name: string; internal: string } } = {
   IntegerField: { name: 'AutoIncrementField', internal: 'AutoField' },
   BigIntegerField: { name: 'BigAutoIncrementField', internal: 'BigAutoField' },
@@ -760,14 +859,27 @@ const AUTO_INCREMENT_BASES: { readonly [base: string]: { name: string; internal:
   },
 }
 
+// The type of the identity a column of each of those fields is on CockroachDB, where Django's
+// integer is an INT8: Prisma's INT4, INT8 or INT2.
+const IDENTITY_TYPES: { readonly [base: string]: string } = {
+  IntegerField: 'int4',
+  BigIntegerField: 'int8',
+  SmallIntegerField: 'int2',
+}
+
 // What every auto-increment class shares: the column is the database's to fill, so an unset value
 // is inserted as DEFAULT and read back with RETURNING, and an update writes the stored value back.
 // It is never required in a form, and its default is None, so that adding it to a table writes no
-// DEFAULT beside the identity; both stay out of the migration.
-const AUTO_INCREMENT_COMMON = `    db_returning = True
+// DEFAULT beside the identity; both stay out of the migration. A class an identity is declared with
+// takes `identity`, which the migration keeps.
+function autoIncrementCommon(identity: boolean) {
+  const parameter = identity ? 'identity: bool = False, ' : ''
+  const assigned = identity ? '        self.identity = identity\n' : ''
+  const kept = identity ? '        if self.identity:\n            kwargs["identity"] = True\n' : ''
+  return `    db_returning = True
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        kwargs["blank"] = True
+    def __init__(self, *args: Any, ${parameter}**kwargs: Any) -> None:
+${assigned}        kwargs["blank"] = True
         kwargs["default"] = None
         super().__init__(*args, **kwargs)
 
@@ -775,7 +887,8 @@ const AUTO_INCREMENT_COMMON = `    db_returning = True
         name, path, args, kwargs = super().deconstruct()
         del kwargs["blank"]
         kwargs.pop("default", None)
-        return name, path, args, kwargs`
+${kept}        return name, path, args, kwargs`
+}
 
 const AUTO_INCREMENT_PRE_SAVE = `    def pre_save(self, model_instance: models.Model, add: bool) -> Any:
         value = super().pre_save(model_instance, add)
@@ -785,16 +898,38 @@ const AUTO_INCREMENT_PRE_SAVE = `    def pre_save(self, model_instance: models.M
             return DatabaseDefault(models.Value(None), output_field=self)
         return models.F(self.attname)`
 
-// A non-key autoincrement column. Django has no auto field that is not the key: on PostgreSQL and
+// The methods that make an identity of `type` on CockroachDB, the column Prisma makes for sequence()
+// where Django's auto field would make unique_rowid().
+function identityMethods(type: string) {
+  return `    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        if self.identity and connection.vendor == "cockroachdb":
+            return "${type}"
+        return super().db_type(connection)
+
+    def db_type_suffix(self, connection: BaseDatabaseWrapper) -> str | None:
+        if self.identity and connection.vendor == "cockroachdb":
+            return "GENERATED BY DEFAULT AS IDENTITY"
+        return None if connection.vendor == "sqlite" else connection.data_types_suffix.get(self.get_internal_type())`
+}
+
+// A column the database fills. Django has no auto field that is not the key: on PostgreSQL and
 // CockroachDB the field takes the internal type of Django's auto field, so the schema editor makes
 // and alters it as one (an identity column, or unique_rowid() on CockroachDB, which Prisma reads as
-// autoincrement); SQLite takes no AUTOINCREMENT on a column that is not the key. On MySQL it keeps
-// its own type, unsigned included, and is AUTO_INCREMENT.
+// autoincrement); SQLite takes no AUTOINCREMENT on a column that is not the key. One an identity is
+// declared with makes that column as Prisma does on CockroachDB. On MySQL it keeps its own type,
+// unsigned included, and is AUTO_INCREMENT.
 function autoIncrementField(
   base: string,
   { name, internal }: { name: string; internal: string },
   provider: string,
+  identity: boolean,
 ) {
+  const identityType = identity ? IDENTITY_TYPES[base] : undefined
+  const suffix =
+    identityType === undefined
+      ? `    def db_type_suffix(self, connection: BaseDatabaseWrapper) -> str | None:
+        return None if connection.vendor == "sqlite" else connection.data_types_suffix.get(self.get_internal_type())`
+      : identityMethods(identityType)
   const own =
     provider === 'mysql'
       ? `    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
@@ -813,10 +948,9 @@ function autoIncrementField(
     def get_db_prep_value(self, value: Any, connection: BaseDatabaseWrapper, prepared: bool = False) -> Any:
         return value if prepared else self.get_prep_value(value)
 
-    def db_type_suffix(self, connection: BaseDatabaseWrapper) -> str | None:
-        return None if connection.vendor == "sqlite" else connection.data_types_suffix.get(self.get_internal_type())`
+${suffix}`
   return `class ${name}(models.${base}):  # type: ignore[type-arg]
-${AUTO_INCREMENT_COMMON}
+${autoIncrementCommon(identityType !== undefined)}
 
 ${own}
 
@@ -824,16 +958,98 @@ ${AUTO_INCREMENT_PRE_SAVE}`
 }
 
 /**
- * The class a non-key autoincrement column is declared with, or null for any other field. An
- * optional one is left a plain nullable field: an identity cannot be NULL.
+ * A required CockroachDB `@default(sequence())` integer, which Prisma makes an identity of its own
+ * width (`INT4 NOT NULL GENERATED BY DEFAULT AS IDENTITY`). An optional one is left a plain nullable
+ * field, as an optional autoincrement one is.
+ */
+function isIdentity(field: DMMF.Field, provider: string) {
+  return (
+    provider === 'cockroachdb' &&
+    isSequenceDefault(field) &&
+    field.isRequired &&
+    !field.isList &&
+    (field.type === 'Int' || field.type === 'BigInt') &&
+    ['Int2', 'Int4', 'Int8'].includes(field.nativeType?.[0] ?? 'Int4')
+  )
+}
+
+/**
+ * The class a column the database fills is declared with, or null for any other field: a non-key
+ * autoincrement column, and an identity, the key too, which Django's auto field would make
+ * unique_rowid(). An optional autoincrement column is left a plain nullable field: an identity
+ * cannot be NULL.
  */
 function autoIncrementClass(field: DMMF.Field, isPk: boolean, provider: string) {
-  if (isPk || !isAutoincrement(field) || !field.isRequired) return null
+  const autoIncrement = !isPk && isAutoincrement(field) && field.isRequired
+  if (!autoIncrement && !isIdentity(field, provider)) return null
   return AUTO_INCREMENT_BASES[columnDjangoField(field, provider).ctor]?.name ?? null
 }
 
-// The non-key autoincrement columns of a model: not the single-field key, which is Django's own
-// auto field, nor a foreign key's scalar.
+// The auto field of a MySQL unsigned autoincrement key, by the positive field of its column.
+const UNSIGNED_KEYS: {
+  readonly [base: string]: { name: string; auto: string; signed: string }
+} = {
+  PositiveIntegerField: { name: 'PositiveAutoField', auto: 'AutoField', signed: 'IntegerField' },
+  PositiveBigIntegerField: {
+    name: 'PositiveBigAutoField',
+    auto: 'BigAutoField',
+    signed: 'BigIntegerField',
+  },
+  PositiveSmallIntegerField: {
+    name: 'PositiveSmallAutoField',
+    auto: 'SmallAutoField',
+    signed: 'SmallIntegerField',
+  },
+}
+
+/** The base of a MySQL unsigned autoincrement key (`Int @id @default(autoincrement()) @db.UnsignedInt`), or null. */
+function unsignedKeyBase(field: DMMF.Field, isPk: boolean, provider: string) {
+  if (!isPk || provider !== 'mysql' || !isAutoincrement(field)) return null
+  const base = columnDjangoField(field, provider).ctor
+  return UNSIGNED_KEYS[base] === undefined ? null : base
+}
+
+// A MySQL unsigned autoincrement key: one of Django's auto fields, which Django reads back after an
+// insert with LAST_INSERT_ID(), with the internal type of the positive field, so its range is the
+// unsigned one (Django finds no row for a key past the signed range otherwise). On MySQL it makes
+// Prisma's `int unsigned AUTO_INCREMENT`, which a foreign key to it follows, and no CHECK, as
+// Prisma's column has none; elsewhere (a test database on SQLite) it makes Django's auto field.
+function unsignedKeyField(base: string) {
+  const { name, auto, signed } = UNSIGNED_KEYS[base] ?? { name: '', auto: '', signed: '' }
+  return `class ${name}(models.${auto}):  # type: ignore[type-arg]
+    def get_internal_type(self) -> str:
+        return "${base}"
+
+    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        if connection.vendor == "mysql":
+            return f"{models.${base}().db_type(connection)} AUTO_INCREMENT"
+        return models.${auto}().db_type(connection)
+
+    def db_type_suffix(self, connection: BaseDatabaseWrapper) -> str | None:
+        return connection.data_types_suffix.get("${auto}")
+
+    def rel_db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        if connection.vendor == "mysql":
+            return models.${base}().db_type(connection)
+        return models.${signed}().db_type(connection)
+
+    def db_check(self, connection: BaseDatabaseWrapper) -> str | None:
+        return None`
+}
+
+// The bases of the MySQL unsigned autoincrement keys of the models.
+function unsignedKeyBases(models: readonly DMMF.Model[], provider: string) {
+  return models.flatMap((model) => {
+    const pk = primaryKeyFields(model)
+    if (pk.length !== 1) return []
+    const key = model.fields.find((f) => f.name === pk[0])
+    const base = key === undefined ? null : unsignedKeyBase(key, true, provider)
+    return base === null ? [] : [base]
+  })
+}
+
+// The columns of a model declared with an auto-increment class: not a single-field autoincrement
+// key, which is Django's own auto field, nor a foreign key's scalar.
 function autoIncrementColumns(model: DMMF.Model, provider: string) {
   const pk = primaryKeyFields(model)
   const singlePk = pk.length === 1 ? pk[0] : undefined
@@ -843,7 +1059,7 @@ function autoIncrementColumns(model: DMMF.Model, provider: string) {
     .filter((f) => autoIncrementClass(f, f.name === singlePk, provider) !== null)
 }
 
-// The Django field each non-key autoincrement column of the models is declared on.
+// The Django field each column of the models declared with an auto-increment class is declared on.
 function autoIncrementBases(models: readonly DMMF.Model[], provider: string) {
   return models.flatMap((model) =>
     autoIncrementColumns(model, provider).map((f) => columnDjangoField(f, provider).ctor),
@@ -853,7 +1069,7 @@ function autoIncrementBases(models: readonly DMMF.Model[], provider: string) {
 // cspell:ignore datetimefield
 function utcDateTimeField(provider: string) {
   const zoneless = hasEnumTypes(provider)
-  const columnType = zoneless ? `${columnTypeMethods(provider)}\n\n` : ''
+  const columnType = hasColumnTypes(provider) ? `${columnTypeMethods(provider)}\n\n` : ''
   const instant = zoneless ? `${utcInstant(provider)}\n\n\n` : ''
   return `${instant}class UtcDateTimeField(models.DateTimeField):  # type: ignore[type-arg]
 ${columnType}    def get_db_prep_value(self, value: Any, connection: BaseDatabaseWrapper, prepared: bool = False) -> Any:
@@ -873,7 +1089,7 @@ ${columnType}    def get_db_prep_value(self, value: Any, connection: BaseDatabas
             return None
         if timezone.is_naive(value):
             value = value.replace(tzinfo=dt_timezone.utc)
-        return value if settings.USE_TZ else timezone.make_naive(value, timezone.get_default_timezone())${zoneless ? UTC_TRANSFORMS : ''}`
+        return value if settings.USE_TZ else timezone.make_naive(value, timezone.get_default_timezone())${provider === 'mysql' ? MYSQL_TRUNCATE_ON_SAVE : ''}${zoneless ? UTC_TRANSFORMS : ''}`
 }
 
 // PostgreSQL's money is read back as text in the session's currency format ('$1.50'), and has no
@@ -915,6 +1131,28 @@ class AutoNowQuerySet(models.QuerySet[_M]):
             if getattr(field, "auto_now", False):
                 kwargs.setdefault(field.name, getattr(field, "stamp", timezone.now)())
         return super().update(**kwargs)`
+
+/** The databases whose columns a field class can make as Prisma does, through `db_column_type`. */
+function hasColumnTypes(provider: string) {
+  return hasEnumTypes(provider) || provider === 'mysql'
+}
+
+/**
+ * A MySQL `Boolean @db.Bit(1)`: Prisma's bit(1), which mysqlclient reads as bytes, so
+ * BitBooleanField reads it back as a bool.
+ */
+function isBitBoolean(field: DMMF.Field, provider: string) {
+  return provider === 'mysql' && field.type === 'Boolean' && field.nativeType?.[0] === 'Bit'
+}
+
+// MySQL's bit(1) column of a Boolean: mysqlclient reads it as b"\x00" or b"\x01", which Django's
+// boolean converter leaves as they are; a bool is written as 0 or 1, which the column takes.
+const BIT_BOOLEAN_FIELD = `class BitBooleanField(models.BooleanField):  # type: ignore[type-arg]
+    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        return "bit(1)" if connection.vendor == "mysql" else super().db_type(connection)
+
+    def from_db_value(self, value: Any, expression: Any, connection: BaseDatabaseWrapper) -> Any:
+        return int.from_bytes(value, "big") != 0 if isinstance(value, bytes) else value`
 
 /** PostgreSQL and CockroachDB, where Prisma makes an enum a type of its own and a list an array. */
 function hasEnumTypes(provider: string) {
@@ -1104,10 +1342,10 @@ const STAMPED_FIELDS = [
 
 type StampedField = (typeof STAMPED_FIELDS)[number]
 
-// On PostgreSQL and CockroachDB a time or a timestamptz is declared on its Native class, which can
-// make Prisma's column.
+// On PostgreSQL, CockroachDB and MySQL a time or a timestamptz is declared on its Native class, which
+// can make Prisma's column.
 function stampedBase(stamped: StampedField, provider: string) {
-  if (!hasEnumTypes(provider)) return stamped.base
+  if (!hasColumnTypes(provider)) return stamped.base
   if (stamped.name === 'UtcTimeField') return 'NativeTimeField'
   return stamped.name === 'AutoNowDateTimeField' ? 'NativeDateTimeField' : stamped.base
 }
@@ -1138,8 +1376,9 @@ function ownColumnFields(models: readonly DMMF.Model[]) {
   })
 }
 
-// The Native classes a module declares: those its fields are declared with, and the bases of its
-// @updatedAt classes.
+// The Native classes a module declares: those its fields are declared with, the bases of its
+// @updatedAt classes, and the one each identity was declared with before, which earlier migrations
+// still load.
 function nativeClassesOf(scalarFields: readonly DMMF.Field[], provider: string) {
   const stamped = new Set(scalarFields.map((f) => stampedFieldClass(f, provider)))
   return new Set(
@@ -1147,6 +1386,9 @@ function nativeClassesOf(scalarFields: readonly DMMF.Field[], provider: string) 
       ...scalarFields.map((f) =>
         scalarFieldClass(f, provider, columnDjangoField(f, provider).ctor),
       ),
+      ...scalarFields
+        .filter((f) => isIdentity(f, provider) && declaredColumnTypeOf(f, provider) !== null)
+        .map((f) => `Native${columnDjangoField(f, provider).ctor}`),
       ...STAMPED_FIELDS.filter((f) => stamped.has(f.name)).map((f) => stampedBase(f, provider)),
     ].filter((name) => name.startsWith('Native')),
   )
@@ -1171,16 +1413,24 @@ export function collectFieldClasses(models: readonly DMMF.Model[], provider: str
   const columnFields = ownColumnFields(models)
   const declared = nativeClassesOf(columnFields, provider)
   const autoIncrementUsed = new Set(autoIncrementBases(models, provider))
+  const truncates =
+    provider === 'mysql' &&
+    (declared.has('NativeTimeField') || scalarFields.some((f) => holdsUtc(f, provider)))
   return [
+    truncates ? MYSQL_TRUNCATED_FRACTION : null,
     ...NATIVE_FIELD_BASES.filter((base) => declared.has(`Native${base}`)).map((base) =>
       nativeFieldClass(base, provider),
     ),
     scalarFields.some((f) => holdsUtc(f, provider)) ? utcDateTimeField(provider) : null,
     ...stampedClasses.map((f) => stampedField(f, provider)),
     columnFields.some((f) => isMoney(f, provider)) ? MONEY_FIELD : null,
+    columnFields.some((f) => isBitBoolean(f, provider)) ? BIT_BOOLEAN_FIELD : null,
+    ...Object.keys(UNSIGNED_KEYS)
+      .filter((base) => unsignedKeyBases(models, provider).includes(base))
+      .map(unsignedKeyField),
     ...Object.entries(AUTO_INCREMENT_BASES)
       .filter(([base]) => autoIncrementUsed.has(base))
-      .map(([base, auto]) => autoIncrementField(base, auto, provider)),
+      .map(([base, auto]) => autoIncrementField(base, auto, provider, provider === 'cockroachdb')),
     scalarFields.some((f) => isEnumArray(f, provider)) ? ENUM_ARRAY_FIELD : null,
     scalarFields.some((f) => isPlainJson(f, provider)) ? PLAIN_JSON_FIELD : null,
     scalarFields.some((f) => isPlainJson(f, provider) && f.isList) ? PLAIN_JSON_ARRAY_FIELD : null,
@@ -1213,14 +1463,15 @@ function nanoidDefaultArg(length: number | null) {
 
 // The DEFAULT Prisma Migrate writes for now(): CURRENT_TIMESTAMP, or on MySQL CURRENT_TIMESTAMP(n)
 // at the column's precision and none on a DATE or a TIME, as sea-orm's nowSql (MySQL requires both
-// of the bare DEFAULT; Django writes it in parentheses, where keeping to them is still safe). The
-// column `migrate` creates on MySQL is Django's own, datetime(6) for a DateTimeField whatever the
-// native type, where Prisma's is datetime(3) for a DateTime without one, so n is 6. Null too for a
-// field that is not now() or whose column takes no db_default.
+// of the bare DEFAULT; Django writes it in parentheses, where keeping to them is still safe): 3 for
+// a DateTime without a native type, and none for a bare @db.DateTime or @db.Timestamp, the column
+// UtcDateTimeField makes. Null too for a field that is not now() or whose column takes no db_default.
 function nowDbDefault(field: DMMF.Field, provider: string | undefined) {
   if (!isNowDefault(field) || field.isUpdatedAt === true || !takesDbDefault(field)) return null
   if (provider !== 'mysql') return 'CURRENT_TIMESTAMP'
-  return dateTimeKind(field) === 'datetime' ? 'CURRENT_TIMESTAMP(6)' : null
+  if (dateTimeKind(field) !== 'datetime') return null
+  const precision = field.nativeType ? precisionOf(field) : '3'
+  return precision === undefined ? 'CURRENT_TIMESTAMP' : `CURRENT_TIMESTAMP(${precision})`
 }
 
 // The default of a field the server or a generator fills, or null for one
@@ -1289,8 +1540,8 @@ function stringDefaultArgs(model: DMMF.Model, field: DMMF.Field, def: string, na
 // Native types whose column is not read as a plain value, scalar or list alike: a money is selected
 // as numeric, and what RETURNING hands back is money text in the server's lc_monetary, which
 // MoneyField.from_db_value can only parse in a dot-decimal locale; psycopg has no array loader for
-// citext, bit, varbit or xml. Bit also covers a MySQL `Boolean @db.Bit(1)`, which is declared as a
-// TextField and would get the text 'True' as its DEFAULT.
+// citext, bit, varbit or xml. Bit also covers MySQL's `Boolean @db.Bit(1)` and `Bytes @db.Bit(n)`,
+// which keep `default=` only.
 const CUSTOM_READ_NATIVE_TYPES: ReadonlySet<string> = new Set([
   'Citext',
   'Bit',
@@ -1363,6 +1614,7 @@ function scalarFieldClass(field: DMMF.Field, provider: string, ctor: string) {
   if (stamped !== null) return stamped
   if (holdsUtc(field, provider)) return 'UtcDateTimeField'
   if (isMoney(field, provider)) return 'MoneyField'
+  if (isBitBoolean(field, provider)) return 'BitBooleanField'
   if (isPlainJson(field, provider)) return 'PlainJSONField'
   return columnTypeOf(field, provider) === null ? `models.${ctor}` : `Native${ctor}`
 }
@@ -1370,19 +1622,35 @@ function scalarFieldClass(field: DMMF.Field, provider: string, ctor: string) {
 // The class a scalar column of a model is declared with: a non-key autoincrement column's own, or
 // the one its type takes.
 function columnFieldClass(field: DMMF.Field, isPk: boolean, provider: string, ctor: string) {
+  const unsignedKey = unsignedKeyBase(field, isPk, provider)
+  if (unsignedKey !== null) return UNSIGNED_KEYS[unsignedKey]?.name ?? ctor
   return autoIncrementClass(field, isPk, provider) ?? scalarFieldClass(field, provider, ctor)
 }
 
+// The range of an integer column Django holds in a wider field: PostgreSQL's oid in a bigint, and
+// MySQL's tinyint, mediumint and year (1901 to 2155; MySQL reads 1 to 99 as a year of this century or
+// the last) in a smallint or an integer.
+const INTEGER_RANGES: { readonly [nativeType: string]: readonly [number, number] } = {
+  Oid: [0, 4_294_967_295],
+  TinyInt: [-128, 127],
+  UnsignedTinyInt: [0, 255],
+  MediumInt: [-8_388_608, 8_388_607],
+  UnsignedMediumInt: [0, 16_777_215],
+  Year: [1901, 2155],
+}
+
 // What a field's class is given beyond Django's own arguments: the column Prisma makes, and for an
-// oid, which Django holds in a bigint, the range it takes.
+// integer Django holds in a wider field, the range it takes.
 function columnTypeArgs(field: DMMF.Field, provider: string) {
+  if (isIdentity(field, provider)) return ['identity=True']
   const columnType = columnTypeOf(field, provider)
   if (columnType === null) return []
+  const range = INTEGER_RANGES[field.nativeType?.[0] ?? '']
   return [
     `db_column_type=${toPythonString(columnType)}`,
-    ...(field.nativeType?.[0] === 'Oid'
-      ? ['validators=[MinValueValidator(0), MaxValueValidator(4294967295)]']
-      : []),
+    ...(range === undefined
+      ? []
+      : [`validators=[MinValueValidator(${range[0]}), MaxValueValidator(${range[1]})]`]),
   ]
 }
 
@@ -2350,7 +2618,8 @@ export function collectGlobalImports(
   const autoIncrement = autoIncrementBases(models, provider).length > 0
   const columnTypes =
     nativeClassesOf(columnFields, provider).size > 0 ||
-    columnFields.some((f) => isMoney(f, provider))
+    columnFields.some((f) => isMoney(f, provider) || isBitBoolean(f, provider)) ||
+    unsignedKeyBases(models, provider).length > 0
   const literalKinds = scalarFields
     .filter(
       (f) =>
