@@ -55,6 +55,7 @@ const STALE_OUTPUT = [
   'activerecord/models',
   'eloquent/models',
   'eloquent/enum-key',
+  'eloquent/keys',
   'atlas/schema.hcl',
   'efcore/Models',
   'efcore/Edge',

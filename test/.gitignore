@@ -14,6 +14,7 @@ harness/activerecord/models/
 harness/activerecord/config/
 harness/eloquent/models/
 harness/eloquent/enum-key/
+harness/eloquent/keys/
 harness/atlas/schema.hcl
 harness/efcore/Models/
 harness/efcore/Edge/

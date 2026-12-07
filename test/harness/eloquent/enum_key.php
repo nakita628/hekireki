@@ -1,41 +1,18 @@
 <?php
 
-// The models of test/prisma/eloquent.prisma on an in-memory SQLite database: a row found by an
-// enum case, and the relations on an enum key eager loaded both ways.
+// The models of test/prisma/eloquent.prisma keyed by an enum, on an in-memory SQLite database: a
+// row found by an enum case, and the relations on an enum key eager loaded both ways.
 declare(strict_types=1);
 
-require __DIR__ . '/vendor/autoload.php';
+use App\Keys\Role;
+use App\Keys\RoleCode;
+use App\Keys\User;
 
-use App\EnumKey\Role;
-use App\EnumKey\RoleCode;
-use App\EnumKey\User;
-use Illuminate\Database\Capsule\Manager as Capsule;
-
-spl_autoload_register(function (string $class): void {
-    $file = __DIR__ . '/enum-key/' . substr($class, strlen('App\\EnumKey\\')) . '.php';
-    if (str_starts_with($class, 'App\\EnumKey\\') && is_file($file)) {
-        require_once $file;
-    }
-});
-
-$capsule = new Capsule();
-$capsule->addConnection(['driver' => 'sqlite', 'database' => ':memory:']);
-$capsule->setAsGlobal();
-$capsule->bootEloquent();
-
-$db = $capsule->getConnection();
+$db = require __DIR__ . '/keys.php';
 $db->statement('CREATE TABLE "Role" ("code" TEXT NOT NULL PRIMARY KEY, "label" TEXT NOT NULL)');
 $db->statement('CREATE TABLE "User" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "roleCode" TEXT NOT NULL REFERENCES "Role" ("code"))');
 $db->table('Role')->insert([['code' => 'ADMIN', 'label' => 'Admin'], ['code' => 'MEMBER', 'label' => 'Member']]);
 $db->table('User')->insert([['roleCode' => 'ADMIN'], ['roleCode' => 'MEMBER'], ['roleCode' => 'MEMBER']]);
-
-function check(bool $ok, string $what): void
-{
-    if (!$ok) {
-        fwrite(STDERR, "{$what}\n");
-        exit(1);
-    }
-}
 
 check(Role::find(RoleCode::ADMIN)?->label === 'Admin', 'Role::find(RoleCode::ADMIN) did not find the row');
 check(Role::findOrFail(RoleCode::MEMBER)->label === 'Member', 'Role::findOrFail(RoleCode::MEMBER) did not find the row');
