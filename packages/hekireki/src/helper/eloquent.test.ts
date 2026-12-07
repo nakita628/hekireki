@@ -1598,7 +1598,7 @@ class Event extends Model
 
     public function getRouteKey()
     {
-        return $this->getKey();
+        return $this->getRouteKeyName() === $this->getKeyName() ? $this->getKey() : parent::getRouteKey();
     }
 
     public function newEloquentBuilder($query)
@@ -1685,8 +1685,8 @@ class K extends Model
 
   // An Int or BigInt key keeps Eloquent's 'int'. A Bytes key does too: eager loading binds it in
   // the related model's query, as text, which SQLite never finds equal to a BLOB. So does a Float
-  // key: PHP makes a float an int as an array key, so Eloquent's relation dictionaries would put the
-  // rows of 1.25 and 1.5 under one parent.
+  // key: Eloquent's collections key their models by getKey(), and PHP makes a float an int as an
+  // array key, so a collection would hold one of the models keyed 1.25 and 1.5.
   it.each([
     ['Int', []],
     ['BigInt', []],

@@ -355,9 +355,10 @@ Earlier versions read these keys as the driver hands them over: a `DateTime` key
 a `Decimal` key the string `AsDecimal` reads, in the model and in `toArray()`. `PrismaKeyBuilder` was
 `EnumKeyBuilder`, whose file a regenerated output leaves behind unused. A `DateTime` key of a model
 with a many-to-many, whose join table hands the key over in each driver's own form, and a
-`@db.Date` or `@db.Time` key are left to Eloquent, as are a `Bytes` and a `Float` key (PHP makes a
-float an `int` as an array key, so Eloquent's relation dictionaries would put the rows of `1.25` and
-`1.5` under one parent): they keep `'int'`, and eager loading on them loads nothing.
+`@db.Date` or `@db.Time` key are left to Eloquent, as are a `Bytes` and a `Float` key (Eloquent's
+collections key their models by `getKey()`, and PHP makes a float an `int` as an array key, so a
+collection would hold one of the models keyed `1.25` and `1.5`): they keep `'int'`, and eager loading
+on them loads nothing.
 
 A Prisma `view` is the database's own, which Prisma Migrate never creates. `hekireki-django`
 marks its model `managed = False` and a `ForeignKey` to or from it `db_constraint=False` (one from it also `on_delete=DO_NOTHING`), so `migrate`

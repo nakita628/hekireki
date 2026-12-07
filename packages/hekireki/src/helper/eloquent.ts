@@ -111,8 +111,8 @@ function modelKey(model: DMMF.Model) {
 // the driver hands over (a date's text, a decimal padded to its scale), which no cast value equals.
 // Bytes and Float are left out: eager loading binds a Bytes key in the related model's query, as
 // text, which SQLite never finds equal to a BLOB and PostgreSQL reads as a bytea's text form, and
-// PHP makes a float an int as an array key, so Eloquent's relation dictionaries would put the rows
-// of 1.25 and 1.5 under one parent. So is a DateTime key of a model with a many-to-many, whose join
+// Eloquent's collections key their models by getKey(), and PHP makes a float an int as an array
+// key, so a collection would hold one of the models keyed 1.25 and 1.5. So is a DateTime key of a model with a many-to-many, whose join
 // table hands the key over in each driver's own form, and a `@db.Date` or `@db.Time` one, which
 // holds no instant.
 function isCastKey(
@@ -1313,7 +1313,8 @@ const KEY_BUILDER_METHOD: readonly string[] = [
 // date as the model writes it: Eloquent looks a model up in a collection by getKey() and compares
 // it in is(), and no two Carbons are `===`, `Collection::fresh()` cannot take one for an array key,
 // and its string drops the milliseconds.
-// The route key is the same text, which route model binding looks the row up by.
+// The route key is the same text, which route model binding looks the row up by, unless a subclass
+// routes by another column.
 const DATE_KEY_METHOD: readonly string[] = [
   '    public function getKey()',
   '    {',
@@ -1322,7 +1323,7 @@ const DATE_KEY_METHOD: readonly string[] = [
   '',
   '    public function getRouteKey()',
   '    {',
-  '        return $this->getKey();',
+  '        return $this->getRouteKeyName() === $this->getKeyName() ? $this->getKey() : parent::getRouteKey();',
   '    }',
 ]
 
