@@ -29,6 +29,7 @@ const moneyDecimal = customType<{ data: string; driverData: string | number }>({
 
 const utcDate = customType<{ data: Date; driverData: string }>({
   dataType: () => 'date',
+  codec: 'date:string',
   toDriver: (value) => value.toISOString().slice(0, 10),
   fromDriver: (value) => new Date(value),
 })
@@ -82,7 +83,10 @@ export const moments = pgTable(
     opensAt: utcTime('opens_at', { precision: 3 }).notNull(),
     zonedTime: utcTimetz('zoned_time', { precision: 3 }).notNull(),
     moments: timestamp('moments', { precision: 3 }).array(),
+    stamps: timestamp('stamps', { precision: 6 }).array(),
+    stampsTz: timestamp('stamps_tz', { withTimezone: true, precision: 3 }).array(),
     days: utcDate('days').array(),
+    times: utcTime('times', { precision: 3 }).array(),
     today: utcDate('today')
       .notNull()
       .default(sql`CURRENT_TIMESTAMP`)

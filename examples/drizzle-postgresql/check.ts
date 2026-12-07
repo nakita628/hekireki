@@ -39,7 +39,10 @@ const moment = {
   opensAt: at,
   zonedTime: at,
   moments: [at, late],
+  stamps: [at, late],
+  stampsTz: [at, late],
   days: [at, late],
+  times: [at, late],
 }
 
 await prisma.moment.deleteMany()
@@ -58,7 +61,10 @@ const held = [
   ['opens_at', '03:04:05.678'],
   ['zoned_time', '03:04:05.678+00'],
   ['moments', '{"2030-01-02 03:04:05.678","2030-01-02 23:30:00"}'],
+  ['stamps', '{"2030-01-02 03:04:05.678","2030-01-02 23:30:00"}'],
+  ['stamps_tz', '{"2030-01-02 03:04:05.678+00","2030-01-02 23:30:00+00"}'],
   ['days', '{2030-01-02,2030-01-02}'],
+  ['times', '{03:04:05.678,23:30:00}'],
   ['launch', '2024-01-15'],
   ['bell', '10:30:00'],
 ] as const
@@ -91,7 +97,10 @@ const read = [
   '1970-01-01T03:04:05.678Z',
   '1970-01-01T03:04:05.678Z',
   '2030-01-02T03:04:05.678Z|2030-01-02T23:30:00.000Z',
+  '2030-01-02T03:04:05.678Z|2030-01-02T23:30:00.000Z',
+  '2030-01-02T03:04:05.678Z|2030-01-02T23:30:00.000Z',
   '2030-01-02T00:00:00.000Z|2030-01-02T00:00:00.000Z',
+  '1970-01-01T03:04:05.678Z|1970-01-01T23:30:00.000Z',
   '2024-01-15T00:00:00.000Z',
   '1970-01-01T10:30:00.000Z',
 ].join(' ')
@@ -115,7 +124,10 @@ for (const { client, row } of [
     row.opensAt.toISOString(),
     row.zonedTime.toISOString(),
     row.moments?.map((value) => value.toISOString()).join('|'),
+    row.stamps?.map((value) => value.toISOString()).join('|'),
+    row.stampsTz?.map((value) => value.toISOString()).join('|'),
     row.days?.map((value) => value.toISOString()).join('|'),
+    row.times?.map((value) => value.toISOString()).join('|'),
     row.launch.toISOString(),
     row.bell.toISOString(),
   ].join(' ')
@@ -154,13 +166,27 @@ check(
     : `created ${written.createdAt.toISOString()}, updated ${written.updatedAt.toISOString()}`,
 )
 await new Promise((resolve) => setTimeout(resolve, 5))
-await db.update(moments).set({ dayOpt: null }).where(eq(moments.name, 'drizzle'))
+await db
+  .update(moments)
+  .set({ dayOpt: null, moments: [], stamps: [], stampsTz: [], days: [], times: [] })
+  .where(eq(moments.name, 'drizzle'))
 const updated = await prisma.moment.findUniqueOrThrow({ where: { name: 'drizzle' } })
 check(
   'a drizzle update empties the date and moves @updatedAt',
   updated.dayOpt === null && updated.updatedAt > written.updatedAt
     ? undefined
     : `dayOpt ${updated.dayOpt?.toISOString()}, updated ${updated.updatedAt.toISOString()}`,
+)
+const lengths = (row: typeof moments.$inferSelect) =>
+  [row.moments, row.stamps, row.stampsTz, row.days, row.times]
+    .map((list) => (Array.isArray(list) ? list.length : String(list)))
+    .join(' ')
+const [emptied] = await db.select().from(moments).where(eq(moments.name, 'drizzle'))
+check(
+  'an emptied list reads as an empty array, from drizzle and from Prisma',
+  emptied !== undefined && lengths(emptied) === '0 0 0 0 0' && lengths(updated) === '0 0 0 0 0'
+    ? undefined
+    : `drizzle ${emptied === undefined ? 'no row' : lengths(emptied)}, Prisma ${lengths(updated)}`,
 )
 
 await prisma.$disconnect()

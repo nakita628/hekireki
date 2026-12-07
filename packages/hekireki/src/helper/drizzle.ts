@@ -311,6 +311,20 @@ const COLUMN_HELPERS: { readonly [name: string]: string } = {
 })()`,
 }
 
+// On PostgreSQL these declarations replace those of COLUMN_HELPERS, which alone names the helpers.
+// Its date reads through the codec of drizzle's own `date({ mode: 'string' })`, which selects a
+// date[] as text[]: without it drizzle's node-postgres and PGlite drivers leave the array as its
+// literal (`{2030-01-02,2030-01-02}`), one string fromDriver would read as one date. MySQL has no
+// list.
+const PG_COLUMN_HELPERS: { readonly [name: string]: string } = {
+  utcDate: `const utcDate = customType<{ data: Date; driverData: string }>({
+  dataType: () => 'date',
+  codec: 'date:string',
+  toDriver: (value) => value.toISOString().slice(0, 10),
+  fromDriver: (value) => new Date(value),
+})`,
+}
+
 type ImportReq = { readonly pkg: string; readonly kind: 'named' | 'default'; readonly name: string }
 
 export function createImports() {
@@ -342,12 +356,18 @@ function addColumnImport(baseExpr: string, imports: DrizzleImports) {
  * The column helpers the tables use, in a fixed order, to be written after the imports.
  *
  * @param imports - What the tables asked for; `customType` is added to it when a helper is one.
+ * @param provider - The provider, PostgreSQL declaring some helpers its own way.
  * @returns The declarations, one per helper.
  */
-export function makeColumnHelpers(imports: DrizzleImports) {
+export function makeColumnHelpers(imports: DrizzleImports, provider: DbProvider) {
   const used = Object.keys(COLUMN_HELPERS).filter((name) => imports.helpers.has(name))
   if (used.some((name) => name !== 'utcNow')) imports.core.add('customType')
-  return used.map((name) => COLUMN_HELPERS[name] ?? '')
+  return used.map(
+    (name) =>
+      (provider === 'postgresql' ? PG_COLUMN_HELPERS[name] : undefined) ??
+      COLUMN_HELPERS[name] ??
+      '',
+  )
 }
 
 function applyImport(imports: DrizzleImports, req: ImportReq) {
