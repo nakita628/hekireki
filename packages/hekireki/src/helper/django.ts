@@ -391,8 +391,9 @@ function columnTypeOf(field: DMMF.Field, provider: string) {
 function declaredColumnTypeOf(field: DMMF.Field, provider: string) {
   if (!hasColumnTypes(provider) || field.kind !== 'scalar') return null
   // An autoincrement key is one of Django's auto fields, which make the column themselves, and a key
-  // can be a @unique standing in for a missing @id.
-  if (isAutoincrement(field)) return null
+  // can be a @unique standing in for a missing @id. On MySQL an optional one is a plain nullable
+  // field, which makes Prisma's column as any other does.
+  if (isAutoincrement(field) && (provider !== 'mysql' || field.isRequired)) return null
   // A MySQL `Boolean @db.Bit(1)` is a BitBooleanField, which makes its column itself.
   if (isBitBoolean(field, provider)) return null
   if (provider === 'mysql') {
@@ -1081,7 +1082,7 @@ function isNativeAutoKey(field: DMMF.Field, isPk: boolean, provider: string) {
 // The column type Prisma makes for a MySQL autoincrement column Django's field makes wider: a
 // tinyint or a mediumint, signed or not.
 function mysqlAutoColumnType(field: DMMF.Field, provider: string) {
-  if (provider !== 'mysql' || !isAutoincrement(field)) return null
+  if (provider !== 'mysql' || !isAutoincrement(field) || !field.isRequired) return null
   const name = field.nativeType?.[0] ?? ''
   return ['TinyInt', 'UnsignedTinyInt', 'MediumInt', 'UnsignedMediumInt'].includes(name)
     ? mysqlNativeColumnType(field)
@@ -1682,7 +1683,7 @@ function scalarFieldClass(field: DMMF.Field, provider: string, ctor: string) {
     provider === 'mysql' &&
     ctor.startsWith('Positive') &&
     field.kind === 'scalar' &&
-    !isAutoincrement(field)
+    !(isAutoincrement(field) && field.isRequired)
   return columnTypeOf(field, provider) === null && !unchecked ? `models.${ctor}` : `Native${ctor}`
 }
 

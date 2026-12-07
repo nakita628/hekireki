@@ -1461,6 +1461,21 @@ model E {
     expect(code).toContain(
       '    seq = SmallAutoIncrementField(db_column_type="tinyint", validators=[MinValueValidator(-128), MaxValueValidator(127)], unique=True)\n',
     )
+    // An optional one is a plain nullable field of Prisma's column, with no CHECK.
+    const optional = makeModel('Opt', [
+      makeField({ name: 'id', type: 'String', isId: true }),
+      makeField({
+        name: 'tiny',
+        type: 'Int',
+        isRequired: false,
+        isUnique: true,
+        nativeType: ['UnsignedTinyInt', []],
+        default: { name: 'autoincrement', args: [] },
+      }),
+    ])
+    expect(djangoCode([optional], [], [], 'mysql')).toContain(
+      '    tiny = NativePositiveSmallIntegerField(db_column_type="tinyint unsigned", validators=[MinValueValidator(0), MaxValueValidator(255)], null=True, unique=True)\n',
+    )
     expect(code).toContain(`class NativeAutoField(models.AutoField):  # type: ignore[type-arg]
     def __init__(self, *args: Any, db_column_type: str | None = None, **kwargs: Any) -> None:
         self.db_column_type = db_column_type
