@@ -967,6 +967,7 @@ function isIdentity(field: DMMF.Field, provider: string) {
     provider === 'cockroachdb' &&
     isSequenceDefault(field) &&
     field.isRequired &&
+    !field.isList &&
     (field.type === 'Int' || field.type === 'BigInt') &&
     ['Int2', 'Int4', 'Int8'].includes(field.nativeType?.[0] ?? 'Int4')
   )

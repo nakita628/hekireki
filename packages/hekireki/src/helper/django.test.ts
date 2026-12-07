@@ -1348,6 +1348,23 @@ class Entry(models.Model):
 `)
   })
 
+  it('leaves a CockroachDB sequence() list out of the identity', () => {
+    const models = [
+      makeModel('Ledger', [
+        makeField({ name: 'id', type: 'Int', isId: true }),
+        makeField({
+          name: 'marks',
+          type: 'Int',
+          isList: true,
+          default: { name: 'sequence', args: [] },
+        }),
+      ]),
+    ]
+    const code = djangoCode(models, [], [], 'cockroachdb')
+    expect(code).not.toContain('identity=True')
+    expect(code).toContain('    marks = ArrayField(')
+  })
+
   it('keeps loading the migrations an earlier CockroachDB schema made of a sequence() or autoincrement() column', () => {
     const code = (body: string) => {
       const source = `datasource db {\n  provider = "cockroachdb"\n}\n${body}`
