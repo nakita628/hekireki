@@ -248,7 +248,8 @@ Django's CockroachDB backend resets no sequence after `loaddata` (django-cockroa
 `sequence_reset_sql` returns nothing), so after loading rows with their keys into such a column,
 move its identity past them before the next insert, as on PostgreSQL:
 `SELECT setval(pg_get_serial_sequence('"Ledger"', 'id'), coalesce(max("id"), 1), max("id") IS NOT NULL) FROM "Ledger"`.
-The same holds for a non-key autoincrement column.
+The same holds for each `sequence()` column, a non-key one and a member of a compound `@@id`
+included; a non-key `autoincrement()` column is `unique_rowid()` there and has no sequence.
 
 On MySQL, `hekireki-sqlalchemy` keys a model whose `@id` or `@@id` is on a prefix of a column
 (`@id(length: 100)` on a `@db.Text`) with `PrefixedPrimaryKey`, which the models module declares:
