@@ -785,6 +785,7 @@ const NATIVE_FIELD_BASES = [
   'IntegerField',
   'PositiveSmallIntegerField',
   'PositiveIntegerField',
+  'PositiveBigIntegerField',
   'FloatField',
   'BigIntegerField',
   'DecimalField',
@@ -867,15 +868,19 @@ const IDENTITY_TYPES: { readonly [base: string]: string } = {
   SmallIntegerField: 'int2',
 }
 
+// The column type an auto field is given on MySQL, which its migration keeps.
+const COLUMN_TYPE_KEPT =
+  '        if self.db_column_type is not None:\n            kwargs["db_column_type"] = self.db_column_type\n'
+
 // What every auto-increment class shares: the column is the database's to fill, so an unset value
 // is inserted as DEFAULT and read back with RETURNING, and an update writes the stored value back.
 // It is never required in a form, and its default is None, so that adding it to a table writes no
 // DEFAULT beside the identity; both stay out of the migration. A class an identity is declared with
 // takes `identity`, which the migration keeps.
-function autoIncrementCommon(identity: boolean) {
-  const parameter = identity ? 'identity: bool = False, ' : ''
-  const assigned = identity ? '        self.identity = identity\n' : ''
-  const kept = identity ? '        if self.identity:\n            kwargs["identity"] = True\n' : ''
+function autoIncrementCommon(identity: boolean, columnType: boolean) {
+  const parameter = `${identity ? 'identity: bool = False, ' : ''}${columnType ? 'db_column_type: str | None = None, ' : ''}`
+  const assigned = `${identity ? '        self.identity = identity\n' : ''}${columnType ? '        self.db_column_type = db_column_type\n' : ''}`
+  const kept = `${identity ? '        if self.identity:\n            kwargs["identity"] = True\n' : ''}${columnType ? COLUMN_TYPE_KEPT : ''}`
   return `    db_returning = True
 
     def __init__(self, *args: Any, ${parameter}**kwargs: Any) -> None:
@@ -888,6 +893,20 @@ ${assigned}        kwargs["blank"] = True
         del kwargs["blank"]
         kwargs.pop("default", None)
 ${kept}        return name, path, args, kwargs`
+}
+
+// The column of a MySQL auto field: Prisma's (a tinyint or a mediumint, signed or not) when it is
+// given one, and AUTO_INCREMENT; a foreign key to it takes the column without AUTO_INCREMENT.
+function mysqlAutoColumnMethods(base: string) {
+  return `    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        if connection.vendor != "mysql":
+            return super().db_type(connection)
+        return f"{self.db_column_type or models.${base}().db_type(connection)} AUTO_INCREMENT"
+
+    def rel_db_type(self, connection: BaseDatabaseWrapper) -> Any:
+        if connection.vendor == "mysql" and self.db_column_type is not None:
+            return self.db_column_type
+        return models.${base}().db_type(connection)`
 }
 
 const AUTO_INCREMENT_PRE_SAVE = `    def pre_save(self, model_instance: models.Model, add: bool) -> Any:
@@ -932,13 +951,7 @@ function autoIncrementField(
       : identityMethods(identityType)
   const own =
     provider === 'mysql'
-      ? `    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
-        if connection.vendor != "mysql":
-            return super().db_type(connection)
-        return f"{super().db_type(connection)} AUTO_INCREMENT"
-
-    def rel_db_type(self, connection: BaseDatabaseWrapper) -> str | None:
-        return models.${base}().db_type(connection)
+      ? `${mysqlAutoColumnMethods(base)}
 
     def db_check(self, connection: BaseDatabaseWrapper) -> str | None:
         return None if connection.vendor == "mysql" else super().db_check(connection)`
@@ -950,7 +963,7 @@ function autoIncrementField(
 
 ${suffix}`
   return `class ${name}(models.${base}):  # type: ignore[type-arg]
-${autoIncrementCommon(identityType !== undefined)}
+${autoIncrementCommon(identityType !== undefined, provider === 'mysql')}
 
 ${own}
 
@@ -1009,6 +1022,15 @@ function unsignedKeyBase(field: DMMF.Field, isPk: boolean, provider: string) {
   return UNSIGNED_KEYS[base] === undefined ? null : base
 }
 
+// The optional column type of a MySQL auto key, which its migration keeps.
+const AUTO_COLUMN_TYPE_INIT = `    def __init__(self, *args: Any, db_column_type: str | None = None, **kwargs: Any) -> None:
+        self.db_column_type = db_column_type
+        super().__init__(*args, **kwargs)
+
+    def deconstruct(self) -> Any:
+        name, path, args, kwargs = super().deconstruct()
+${COLUMN_TYPE_KEPT}        return name, path, args, kwargs`
+
 // A MySQL unsigned autoincrement key: one of Django's auto fields, which Django reads back after an
 // insert with LAST_INSERT_ID(), with the internal type of the positive field, so its range is the
 // unsigned one (Django finds no row for a key past the signed range otherwise). On MySQL it makes
@@ -1017,12 +1039,14 @@ function unsignedKeyBase(field: DMMF.Field, isPk: boolean, provider: string) {
 function unsignedKeyField(base: string) {
   const { name, auto, signed } = UNSIGNED_KEYS[base] ?? { name: '', auto: '', signed: '' }
   return `class ${name}(models.${auto}):  # type: ignore[type-arg]
+${AUTO_COLUMN_TYPE_INIT}
+
     def get_internal_type(self) -> str:
         return "${base}"
 
     def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
         if connection.vendor == "mysql":
-            return f"{models.${base}().db_type(connection)} AUTO_INCREMENT"
+            return f"{self.db_column_type or models.${base}().db_type(connection)} AUTO_INCREMENT"
         return models.${auto}().db_type(connection)
 
     def db_type_suffix(self, connection: BaseDatabaseWrapper) -> str | None:
@@ -1030,11 +1054,47 @@ function unsignedKeyField(base: string) {
 
     def rel_db_type(self, connection: BaseDatabaseWrapper) -> str | None:
         if connection.vendor == "mysql":
-            return models.${base}().db_type(connection)
+            return self.db_column_type or models.${base}().db_type(connection)
         return models.${signed}().db_type(connection)
 
     def db_check(self, connection: BaseDatabaseWrapper) -> str | None:
         return None`
+}
+
+// A MySQL `@db.TinyInt` or `@db.MediumInt` autoincrement key: Django's auto field, made as Prisma's
+// tinyint or mediumint AUTO_INCREMENT, which a foreign key to it follows.
+const NATIVE_AUTO_FIELD = `class NativeAutoField(models.AutoField):  # type: ignore[type-arg]
+${AUTO_COLUMN_TYPE_INIT}
+
+${mysqlAutoColumnMethods('IntegerField')}`
+
+/** A MySQL signed `@db.TinyInt` or `@db.MediumInt` autoincrement key, which NativeAutoField declares. */
+function isNativeAutoKey(field: DMMF.Field, isPk: boolean, provider: string) {
+  return (
+    isPk &&
+    provider === 'mysql' &&
+    isAutoincrement(field) &&
+    ['TinyInt', 'MediumInt'].includes(field.nativeType?.[0] ?? '')
+  )
+}
+
+// The column type Prisma makes for a MySQL autoincrement column Django's field makes wider: a
+// tinyint or a mediumint, signed or not.
+function mysqlAutoColumnType(field: DMMF.Field, provider: string) {
+  if (provider !== 'mysql' || !isAutoincrement(field)) return null
+  const name = field.nativeType?.[0] ?? ''
+  return ['TinyInt', 'UnsignedTinyInt', 'MediumInt', 'UnsignedMediumInt'].includes(name)
+    ? mysqlNativeColumnType(field)
+    : null
+}
+
+// Whether a model has a MySQL `@db.TinyInt` or `@db.MediumInt` autoincrement key.
+function nativeAutoKeys(models: readonly DMMF.Model[], provider: string) {
+  return models.some((model) => {
+    const pk = primaryKeyFields(model)
+    const key = pk.length === 1 ? model.fields.find((f) => f.name === pk[0]) : undefined
+    return key !== undefined && isNativeAutoKey(key, true, provider)
+  })
 }
 
 // The bases of the MySQL unsigned autoincrement keys of the models.
@@ -1425,6 +1485,7 @@ export function collectFieldClasses(models: readonly DMMF.Model[], provider: str
     ...stampedClasses.map((f) => stampedField(f, provider)),
     columnFields.some((f) => isMoney(f, provider)) ? MONEY_FIELD : null,
     columnFields.some((f) => isBitBoolean(f, provider)) ? BIT_BOOLEAN_FIELD : null,
+    nativeAutoKeys(models, provider) ? NATIVE_AUTO_FIELD : null,
     ...Object.keys(UNSIGNED_KEYS)
       .filter((base) => unsignedKeyBases(models, provider).includes(base))
       .map(unsignedKeyField),
@@ -1616,12 +1677,19 @@ function scalarFieldClass(field: DMMF.Field, provider: string, ctor: string) {
   if (isMoney(field, provider)) return 'MoneyField'
   if (isBitBoolean(field, provider)) return 'BitBooleanField'
   if (isPlainJson(field, provider)) return 'PlainJSONField'
-  return columnTypeOf(field, provider) === null ? `models.${ctor}` : `Native${ctor}`
+  // A MySQL unsigned column is a Native class too, which leaves out Django's CHECK (col >= 0).
+  const unchecked =
+    provider === 'mysql' &&
+    ctor.startsWith('Positive') &&
+    field.kind === 'scalar' &&
+    !isAutoincrement(field)
+  return columnTypeOf(field, provider) === null && !unchecked ? `models.${ctor}` : `Native${ctor}`
 }
 
 // The class a scalar column of a model is declared with: a non-key autoincrement column's own, or
 // the one its type takes.
 function columnFieldClass(field: DMMF.Field, isPk: boolean, provider: string, ctor: string) {
+  if (isNativeAutoKey(field, isPk, provider)) return 'NativeAutoField'
   const unsignedKey = unsignedKeyBase(field, isPk, provider)
   if (unsignedKey !== null) return UNSIGNED_KEYS[unsignedKey]?.name ?? ctor
   return autoIncrementClass(field, isPk, provider) ?? scalarFieldClass(field, provider, ctor)
@@ -1643,7 +1711,7 @@ const INTEGER_RANGES: { readonly [nativeType: string]: readonly [number, number]
 // integer Django holds in a wider field, the range it takes.
 function columnTypeArgs(field: DMMF.Field, provider: string) {
   if (isIdentity(field, provider)) return ['identity=True']
-  const columnType = columnTypeOf(field, provider)
+  const columnType = columnTypeOf(field, provider) ?? mysqlAutoColumnType(field, provider)
   if (columnType === null) return []
   const range = INTEGER_RANGES[field.nativeType?.[0] ?? '']
   return [
@@ -1698,7 +1766,7 @@ function generateScalarField(
 
   const ctorResolved =
     isPk && isAutoincrement(field)
-      ? { ctor: autoFieldCtor(field), typeArgs: [] }
+      ? { ctor: autoFieldCtor(field), typeArgs: columnTypeArgs(field, provider) }
       : {
           ctor: resolved.ctor,
           typeArgs: [...resolved.typeArgs, ...columnTypeArgs(field, provider)],
@@ -2619,7 +2687,8 @@ export function collectGlobalImports(
   const columnTypes =
     nativeClassesOf(columnFields, provider).size > 0 ||
     columnFields.some((f) => isMoney(f, provider) || isBitBoolean(f, provider)) ||
-    unsignedKeyBases(models, provider).length > 0
+    unsignedKeyBases(models, provider).length > 0 ||
+    nativeAutoKeys(models, provider)
   const literalKinds = scalarFields
     .filter(
       (f) =>

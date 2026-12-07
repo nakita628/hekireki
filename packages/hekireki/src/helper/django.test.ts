@@ -918,9 +918,11 @@ class Metric(models.Model):
     expect(mysql).toContain(`    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
         if connection.vendor != "mysql":
             return super().db_type(connection)
-        return f"{super().db_type(connection)} AUTO_INCREMENT"
+        return f"{self.db_column_type or models.PositiveIntegerField().db_type(connection)} AUTO_INCREMENT"
 
-    def rel_db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+    def rel_db_type(self, connection: BaseDatabaseWrapper) -> Any:
+        if connection.vendor == "mysql" and self.db_column_type is not None:
+            return self.db_column_type
         return models.PositiveIntegerField().db_type(connection)
 
     def db_check(self, connection: BaseDatabaseWrapper) -> str | None:
@@ -1197,12 +1199,22 @@ model V {
     // (without AUTO_INCREMENT). Django reads a key back after an insert on MySQL only for an
     // AutoField, and finds no row past the signed range for one with AutoField's internal type.
     expect(code).toContain(`class PositiveAutoField(models.AutoField):  # type: ignore[type-arg]
+    def __init__(self, *args: Any, db_column_type: str | None = None, **kwargs: Any) -> None:
+        self.db_column_type = db_column_type
+        super().__init__(*args, **kwargs)
+
+    def deconstruct(self) -> Any:
+        name, path, args, kwargs = super().deconstruct()
+        if self.db_column_type is not None:
+            kwargs["db_column_type"] = self.db_column_type
+        return name, path, args, kwargs
+
     def get_internal_type(self) -> str:
         return "PositiveIntegerField"
 
     def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
         if connection.vendor == "mysql":
-            return f"{models.PositiveIntegerField().db_type(connection)} AUTO_INCREMENT"
+            return f"{self.db_column_type or models.PositiveIntegerField().db_type(connection)} AUTO_INCREMENT"
         return models.AutoField().db_type(connection)
 
     def db_type_suffix(self, connection: BaseDatabaseWrapper) -> str | None:
@@ -1210,7 +1222,7 @@ model V {
 
     def rel_db_type(self, connection: BaseDatabaseWrapper) -> str | None:
         if connection.vendor == "mysql":
-            return models.PositiveIntegerField().db_type(connection)
+            return self.db_column_type or models.PositiveIntegerField().db_type(connection)
         return models.IntegerField().db_type(connection)
 
     def db_check(self, connection: BaseDatabaseWrapper) -> str | None:
@@ -1403,6 +1415,75 @@ class Entry(models.Model):
     )
   })
 
+  it("makes Prisma's MySQL tinyint and mediumint autoincrement columns, signed or not", () => {
+    const source = `datasource db {
+  provider = "mysql"
+}
+model A {
+  id Int @id @default(autoincrement()) @db.UnsignedTinyInt
+  cs C[]
+}
+model D {
+  id Int @id @default(autoincrement()) @db.TinyInt
+  es E[]
+}
+model F {
+  id Int @id @default(autoincrement()) @db.MediumInt
+}
+model C {
+  id  Int @id
+  aId Int @db.UnsignedTinyInt
+  a   A   @relation(fields: [aId], references: [id])
+  seq Int @unique @default(autoincrement()) @db.UnsignedMediumInt
+}
+model E {
+  id  String @id @db.VarChar(10)
+  dId Int    @db.TinyInt
+  d   D      @relation(fields: [dId], references: [id])
+  seq Int    @unique @default(autoincrement()) @db.TinyInt
+}`
+    const { models } = datamodelOf(getDMMF({ datamodel: [['schema.prisma', source]] }))
+    const code = djangoCode(models, [], [], 'mysql', source)
+    // Prisma makes TINYINT UNSIGNED, TINYINT and MEDIUMINT NOT NULL AUTO_INCREMENT keys, a foreign key
+    // TINYINT UNSIGNED / TINYINT, and MEDIUMINT UNSIGNED / TINYINT AUTO_INCREMENT columns.
+    expect(code).toContain(`class A(models.Model):
+    id = PositiveSmallAutoField(db_column_type="tinyint unsigned", validators=[MinValueValidator(0), MaxValueValidator(255)], primary_key=True)
+`)
+    expect(code).toContain(`class D(models.Model):
+    id = NativeAutoField(db_column_type="tinyint", validators=[MinValueValidator(-128), MaxValueValidator(127)], primary_key=True)
+`)
+    expect(code).toContain(`class F(models.Model):
+    id = NativeAutoField(db_column_type="mediumint", validators=[MinValueValidator(-8388608), MaxValueValidator(8388607)], primary_key=True)
+`)
+    expect(code).toContain(
+      '    seq = PositiveAutoIncrementField(db_column_type="mediumint unsigned", validators=[MinValueValidator(0), MaxValueValidator(16777215)], unique=True)\n',
+    )
+    expect(code).toContain(
+      '    seq = SmallAutoIncrementField(db_column_type="tinyint", validators=[MinValueValidator(-128), MaxValueValidator(127)], unique=True)\n',
+    )
+    expect(code).toContain(`class NativeAutoField(models.AutoField):  # type: ignore[type-arg]
+    def __init__(self, *args: Any, db_column_type: str | None = None, **kwargs: Any) -> None:
+        self.db_column_type = db_column_type
+        super().__init__(*args, **kwargs)
+
+    def deconstruct(self) -> Any:
+        name, path, args, kwargs = super().deconstruct()
+        if self.db_column_type is not None:
+            kwargs["db_column_type"] = self.db_column_type
+        return name, path, args, kwargs
+
+    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        if connection.vendor != "mysql":
+            return super().db_type(connection)
+        return f"{self.db_column_type or models.IntegerField().db_type(connection)} AUTO_INCREMENT"
+
+    def rel_db_type(self, connection: BaseDatabaseWrapper) -> Any:
+        if connection.vendor == "mysql" and self.db_column_type is not None:
+            return self.db_column_type
+        return models.IntegerField().db_type(connection)
+`)
+  })
+
   it("makes MySQL's unsigned integers Django's positive fields", () => {
     const models = [
       makeModel('Counter', [
@@ -1418,13 +1499,13 @@ class Entry(models.Model):
 
     expect(djangoCode(models, undefined, undefined, 'mysql')).toContain(`
     ut = NativePositiveSmallIntegerField(db_column_type="tinyint unsigned", validators=[MinValueValidator(0), MaxValueValidator(255)])
-    us = models.PositiveSmallIntegerField()
+    us = NativePositiveSmallIntegerField()
     um = NativePositiveIntegerField(db_column_type="mediumint unsigned", validators=[MinValueValidator(0), MaxValueValidator(16777215)])
-    ui = models.PositiveIntegerField()
-    ub = models.PositiveBigIntegerField()
+    ui = NativePositiveIntegerField()
+    ub = NativePositiveBigIntegerField()
     ch = NativeCharField(max_length=1, db_column_type="char(1)")
 `)
-    // Prisma's tinyint unsigned has no CHECK, which Django's positive field adds on MySQL.
+    // Prisma's unsigned columns have no CHECK, which Django's positive fields add on MySQL.
     expect(djangoCode(models, undefined, undefined, 'mysql'))
       .toContain(`        return super().db_type(connection)
 
