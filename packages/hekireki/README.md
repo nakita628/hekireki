@@ -201,7 +201,10 @@ a `Boolean @db.Bit(1)` a `BitBooleanField`, which makes a `bit(1)` and reads it 
 An unsigned `@id @default(autoincrement())` (`@db.UnsignedInt`, `@db.UnsignedSmallInt`,
 `@db.UnsignedBigInt`) is a `PositiveAutoField`, `PositiveSmallAutoField` or `PositiveBigAutoField`:
 Django's auto field, read back after an insert, made `int unsigned AUTO_INCREMENT` with no `CHECK`,
-followed by a foreign key's `int unsigned`, and holding the whole unsigned range. On a database
+followed by a foreign key's `int unsigned`, and holding the whole unsigned range. MySQL converts a
+`timestamp` from the session's time zone, which Django leaves at the server's, so keep the instant
+Prisma reads by setting it to UTC, as Prisma does: `"OPTIONS": {"init_command": "SET time_zone =
+'+00:00'"}` in `DATABASES`. On a database
 Django already migrated, `makemigrations` writes an `AlterField` for each such column, every
 `DateTime` included (`datetime(6)` becomes `datetime(3)`, which MySQL rounds to milliseconds).
 
