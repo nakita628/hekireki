@@ -71,9 +71,4 @@ describe('eloquent', () => {
     const result = spawnSync('php', ['decimal_key.php'], { cwd: harness, stdio: 'inherit' })
     expect(result.status).toBe(0)
   })
-
-  it.skipIf(!canLoad)('finds and eager loads a model keyed by a Float', () => {
-    const result = spawnSync('php', ['float_key.php'], { cwd: harness, stdio: 'inherit' })
-    expect(result.status).toBe(0)
-  })
 })

@@ -1,5 +1,6 @@
-// Models keyed by an enum, a DateTime, a Decimal and a Float. Only Hekireki-Eloquent reads it; the
-// eloquent language check finds a row by each key and eager loads the relations on it, on SQLite.
+// Models keyed by an enum, a DateTime and a Decimal, and a Tag joined to the last two many-to-many.
+// Only Hekireki-Eloquent reads it; the eloquent language check finds a row by each key and loads the
+// relations on it, on SQLite.
 
 datasource db {
   provider = "sqlite"
@@ -32,6 +33,7 @@ model Event {
   at      DateTime @id
   label   String
   tickets Ticket[]
+  tags    Tag[]
 }
 
 model Ticket {
@@ -44,22 +46,18 @@ model Price {
   amount Decimal @id
   label  String
   items  Item[]
+  tags   Tag[]
+}
+
+model Tag {
+  id     Int     @id
+  name   String
+  events Event[]
+  prices Price[]
 }
 
 model Item {
   id          Int     @id @default(autoincrement())
   priceAmount Decimal
   price       Price   @relation(fields: [priceAmount], references: [amount])
-}
-
-model Reading {
-  value Float  @id
-  label String
-  notes Note[]
-}
-
-model Note {
-  id           Int     @id @default(autoincrement())
-  readingValue Float
-  reading      Reading @relation(fields: [readingValue], references: [value])
 }

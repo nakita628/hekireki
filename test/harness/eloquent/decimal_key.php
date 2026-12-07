@@ -7,10 +7,13 @@ declare(strict_types=1);
 
 use App\Keys\Item;
 use App\Keys\Price;
+use App\Keys\Tag;
 
 $db = require __DIR__ . '/keys.php';
 $db->statement('CREATE TABLE "Price" ("amount" DECIMAL NOT NULL PRIMARY KEY, "label" TEXT NOT NULL)');
 $db->statement('CREATE TABLE "Item" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "priceAmount" DECIMAL NOT NULL REFERENCES "Price" ("amount"))');
+$db->statement('CREATE TABLE "Tag" ("id" INTEGER NOT NULL PRIMARY KEY, "name" TEXT NOT NULL)');
+$db->statement('CREATE TABLE "_PriceToTag" ("A" DECIMAL NOT NULL REFERENCES "Price" ("amount"), "B" INTEGER NOT NULL REFERENCES "Tag" ("id"))');
 $db->table('Price')->insert([['amount' => '1.5', 'label' => 'Low'], ['amount' => '20', 'label' => 'High']]);
 $db->table('Item')->insert([['priceAmount' => '1.5'], ['priceAmount' => '20'], ['priceAmount' => '20']]);
 
@@ -33,5 +36,13 @@ check($counts === [1, 2], 'Price::with(\'items\') loaded ' . json_encode($counts
 
 $labels = Item::with('price')->orderBy('id')->get()->map(fn (Item $item) => $item->price?->label)->all();
 check($labels === ['Low', 'High', 'High'], 'Item::with(\'price\') loaded ' . json_encode($labels));
+
+// A many-to-many on the key loads both ways.
+$db->table('Tag')->insert([['id' => 1, 'name' => 'a']]);
+$db->table('_PriceToTag')->insert([['A' => '1.5', 'B' => 1], ['A' => '20', 'B' => 1]]);
+check(Price::find('1.5')->tags->count() === 1, 'the tags of a price did not load lazily');
+$tagCounts = Price::with('tags')->orderBy('amount')->get()->map(fn (Price $price) => $price->tags->count())->all();
+check($tagCounts === [1, 1], 'Price::with(\'tags\') loaded ' . json_encode($tagCounts));
+check(Tag::with('prices')->find(1)->prices->count() === 2, 'Tag::with(\'prices\') did not load both prices');
 
 echo "ok: Decimal key found and eager loaded\n";

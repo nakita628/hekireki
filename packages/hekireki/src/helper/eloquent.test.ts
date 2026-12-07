@@ -1478,6 +1478,60 @@ class PrismaKeyBuilder extends Builder
   // the text the driver hands over, and the foreign key a Carbon. getKey() is the date as the model
   // writes it, and whereKey() binds a date as PrismaQueryBuilder does, through PrismaKeyBuilder,
   // where Eloquent's would cast it with (string) to `Y-m-d H:i:s` in its own time zone.
+  // A many-to-many of a DateTime key matches the join table's rows by the key as the model writes
+  // it, and the model on the other side queries through PrismaQueryBuilder, which binds the key as
+  // Prisma writes it.
+  it('matches and binds a DateTime key in a many-to-many as Prisma writes it', () => {
+    const event = makeModel({
+      name: 'Event',
+      fields: [
+        makeField({ name: 'at', type: 'DateTime', isId: true }),
+        makeField({
+          name: 'tags',
+          type: 'Tag',
+          kind: 'object',
+          isList: true,
+          relationName: 'EventToTag',
+        }),
+      ],
+    })
+    const tag = makeModel({
+      name: 'Tag',
+      fields: [
+        makeField({ name: 'id', type: 'Int', isId: true }),
+        makeField({
+          name: 'events',
+          type: 'Event',
+          kind: 'object',
+          isList: true,
+          relationName: 'EventToTag',
+        }),
+      ],
+    })
+    const code = eloquentModels([event, tag], 'App\\Models')
+    expect(code).toContain(`use DateTimeInterface;
+use Illuminate\\Database\\Eloquent\\Builder;
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Database\\Eloquent\\Relations\\BelongsToMany;
+`)
+    expect(code)
+      .toContain(`    protected function newBelongsToMany(Builder $query, Model $parent, $table, $foreignPivotKey, $relatedPivotKey, $parentKey, $relatedKey, $relationName = null)
+    {
+        return new class($query, $parent, $table, $foreignPivotKey, $relatedPivotKey, $parentKey, $relatedKey, $relationName) extends BelongsToMany
+        {
+            protected function getDictionaryKey($attribute)
+            {
+                return $attribute instanceof DateTimeInterface ? $this->parent->fromDateTime($attribute) : parent::getDictionaryKey($attribute);
+            }
+        };
+    }
+`)
+    expect(code).toContain(`class Tag extends Model
+{
+    use PrismaDates;
+`)
+  })
+
   it('declares a DateTime key a string, casts it, and queries it through PrismaKeyBuilder', () => {
     const event = makeModel({
       name: 'Event',
@@ -1547,6 +1601,11 @@ class Event extends Model
         return $this->fromDateTime(parent::getKey());
     }
 
+    public function getRouteKey()
+    {
+        return $this->getKey();
+    }
+
     public function newEloquentBuilder($query)
     {
         return new PrismaKeyBuilder($query);
@@ -1591,17 +1650,15 @@ class Ticket extends Model
     ).toStrictEqual(['PrismaDates.php', 'PrismaQueryBuilder.php', 'PrismaKeyBuilder.php'])
   })
 
-  // A Decimal or Float key is 'string' and cast as the foreign key that names it is, as a DateTime
-  // key is: with no cast, SQLite hands a decimal over as a float, PostgreSQL and MySQL as text
-  // padded to its scale, and none of them is the string AsDecimal reads. Eloquent's whereKey()
-  // casts a decimal or a float with (string), the text PDO binds it as, so the model needs no
-  // builder of its own.
-  it.each([
-    ['Decimal', 'AsDecimal::class', ['AsDecimal.php']],
-    ['Float', "'float'", []],
-  ])('declares a %s key a string and casts it', (type, cast, support) => {
-    const model = makeModel({ name: 'K', fields: [makeField({ name: 'id', type, isId: true })] })
-    expect(eloquentModels([model], 'App\\Models')).toBe(`<?php
+  // A Decimal key is 'string' and cast as the foreign key that names it is, as a DateTime key is:
+  // with no cast, SQLite hands a decimal over as a float, PostgreSQL and MySQL as text padded to its
+  // scale, and none of them is the string AsDecimal reads. Eloquent's whereKey() casts a decimal
+  // with (string), the text PDO binds it as, so the model needs no builder of its own.
+  it.each([['Decimal', 'AsDecimal::class', ['AsDecimal.php']]])(
+    'declares a %s key a string and casts it',
+    (type, cast, support) => {
+      const model = makeModel({ name: 'K', fields: [makeField({ name: 'id', type, isId: true })] })
+      expect(eloquentModels([model], 'App\\Models')).toBe(`<?php
 
 namespace App\\Models;
 
@@ -1625,17 +1682,21 @@ class K extends Model
         'id' => ${cast},
     ];
 }`)
-    expect(eloquentSupportFiles([model], 'App\\Models').map((file) => file.fileName)).toStrictEqual(
-      support,
-    )
-  })
+      expect(
+        eloquentSupportFiles([model], 'App\\Models').map((file) => file.fileName),
+      ).toStrictEqual(support)
+    },
+  )
 
   // An Int or BigInt key keeps Eloquent's 'int'. A Bytes key does too: eager loading binds it in
-  // the related model's query, as text, which SQLite never finds equal to a BLOB.
+  // the related model's query, as text, which SQLite never finds equal to a BLOB. So does a Float
+  // key: PHP makes a float an int as an array key, so Eloquent's relation dictionaries would put the
+  // rows of 1.25 and 1.5 under one parent.
   it.each([
     ['Int', []],
     ['BigInt', []],
     ['Bytes', ['AsBytes.php']],
+    ['Float', []],
   ])('leaves the key type of a %s key to Eloquent', (type, support) => {
     const model = makeModel({ name: 'K', fields: [makeField({ name: 'id', type, isId: true })] })
     expect(eloquentModels([model], 'App\\Models')).toBe(`<?php

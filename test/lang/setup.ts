@@ -54,6 +54,7 @@ const STALE_OUTPUT = [
   'kysely/types.ts',
   'activerecord/models',
   'eloquent/models',
+  'eloquent/enum-key',
   'eloquent/keys',
   'atlas/schema.hcl',
   'efcore/Models',
