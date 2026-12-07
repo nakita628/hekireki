@@ -26,6 +26,7 @@ harness/sea-orm/src/variants/mysql/
 harness/sqlalchemy/variants/
 harness/drizzle/variants/
 harness/kysely/variants/
+harness/django/variants/*/models.py
 
 # Toolchain build artifacts.
 harness/drizzle/node_modules
