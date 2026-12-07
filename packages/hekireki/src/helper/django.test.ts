@@ -1425,6 +1425,11 @@ from django.db.models.expressions import RawSQL
 from django.utils import timezone
 
 
+def _truncated_microsecond(microsecond: int, column_type: str) -> int:
+    step: int = 10 ** (6 - int(column_type.partition("(")[2].rstrip(")") or 0))
+    return microsecond // step * step
+
+
 class NativeTimeField(models.TimeField):  # type: ignore[type-arg]
     def __init__(self, *args: Any, db_column_type: str | None = None, **kwargs: Any) -> None:
         self.db_column_type = db_column_type
@@ -1440,6 +1445,13 @@ class NativeTimeField(models.TimeField):  # type: ignore[type-arg]
         if self.db_column_type is not None and connection.vendor == "mysql":
             return self.db_column_type
         return super().db_type(connection)
+
+    def get_db_prep_value(self, value: Any, connection: BaseDatabaseWrapper, prepared: bool = False) -> Any:
+        if not prepared:
+            value = self.get_prep_value(value)
+        if connection.vendor == "mysql" and self.db_column_type is not None and hasattr(value, "microsecond"):
+            value = value.replace(microsecond=_truncated_microsecond(value.microsecond, self.db_column_type))
+        return super().get_db_prep_value(value, connection, prepared=True)
 
 
 class UtcDateTimeField(models.DateTimeField):  # type: ignore[type-arg]
@@ -1466,6 +1478,8 @@ class UtcDateTimeField(models.DateTimeField):  # type: ignore[type-arg]
         if timezone.is_naive(value):
             value = timezone.make_aware(value, timezone.get_default_timezone())
         value = value.astimezone(dt_timezone.utc)
+        if connection.vendor == "mysql" and self.db_column_type is not None and hasattr(value, "microsecond"):
+            value = value.replace(microsecond=_truncated_microsecond(value.microsecond, self.db_column_type))
         if connection.vendor == "sqlite":
             return value.isoformat(timespec="milliseconds")
         return connection.ops.adapt_datetimefield_value(value.replace(tzinfo=None))

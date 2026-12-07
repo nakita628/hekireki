@@ -787,9 +787,30 @@ const NATIVE_FIELD_BASES = [
 
 type NativeFieldBase = (typeof NATIVE_FIELD_BASES)[number]
 
+// MySQL rounds a fraction of a second to its column's precision, up to the next second (or past a
+// time's 23:59:59, to a 24:00:00 Django cannot read back): a value is cut to it first, as Prisma
+// Client's milliseconds are, so the row holds what the instance does and a lookup by the same value
+// finds it. A column of Django's own precision, 6, is left alone.
+const MYSQL_TRUNCATED_FRACTION = `def _truncated_microsecond(microsecond: int, column_type: str) -> int:
+    step: int = 10 ** (6 - int(column_type.partition("(")[2].rstrip(")") or 0))
+    return microsecond // step * step`
+
+const MYSQL_TRUNCATE_FRACTION = `        if connection.vendor == "mysql" and self.db_column_type is not None and hasattr(value, "microsecond"):
+            value = value.replace(microsecond=_truncated_microsecond(value.microsecond, self.db_column_type))`
+
+// A time on MySQL is cut to its column's precision (MYSQL_TRUNCATED_FRACTION).
+const MYSQL_TIME_PREP = `
+
+    def get_db_prep_value(self, value: Any, connection: BaseDatabaseWrapper, prepared: bool = False) -> Any:
+        if not prepared:
+            value = self.get_prep_value(value)
+${MYSQL_TRUNCATE_FRACTION}
+        return super().get_db_prep_value(value, connection, prepared=True)`
+
 function nativeFieldClass(base: NativeFieldBase, provider: string) {
+  const truncated = provider === 'mysql' && base === 'TimeField' ? MYSQL_TIME_PREP : ''
   return `class Native${base}(models.${base}):  # type: ignore[type-arg]
-${columnTypeMethods(provider)}`
+${columnTypeMethods(provider)}${truncated}`
 }
 
 // Django's PostgreSQL date and time transforms (__date, __hour, Trunc*, Extract*) take a column to
@@ -990,7 +1011,7 @@ ${columnType}    def get_db_prep_value(self, value: Any, connection: BaseDatabas
             return super().get_db_prep_value(value, connection, prepared=True)
         if timezone.is_naive(value):
             value = timezone.make_aware(value, timezone.get_default_timezone())
-        value = value.astimezone(dt_timezone.utc)
+        value = value.astimezone(dt_timezone.utc)${provider === 'mysql' ? `\n${MYSQL_TRUNCATE_FRACTION}` : ''}
         if connection.vendor == "sqlite":
             return value.isoformat(timespec="milliseconds")
         return connection.ops.adapt_datetimefield_value(value.replace(tzinfo=None))
@@ -1320,7 +1341,11 @@ export function collectFieldClasses(models: readonly DMMF.Model[], provider: str
   const columnFields = ownColumnFields(models)
   const declared = nativeClassesOf(columnFields, provider)
   const autoIncrementUsed = new Set(autoIncrementBases(models, provider))
+  const truncates =
+    provider === 'mysql' &&
+    (declared.has('NativeTimeField') || scalarFields.some((f) => holdsUtc(f, provider)))
   return [
+    truncates ? MYSQL_TRUNCATED_FRACTION : null,
     ...NATIVE_FIELD_BASES.filter((base) => declared.has(`Native${base}`)).map((base) =>
       nativeFieldClass(base, provider),
     ),

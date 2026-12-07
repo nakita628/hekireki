@@ -198,6 +198,8 @@ forms, `year`, `float`, `char(n)`, `tinytext`, `text`, `mediumtext`, `varbinary(
 `bit(n)` for a `Bytes`, `tinyblob`, `blob` and `mediumblob`; a `tinyint`, `mediumint` or `year`
 validates its range (a `year` from 1901 to 2155). A `Boolean @db.TinyInt` is a `BooleanField`, and
 a `Boolean @db.Bit(1)` a `BitBooleanField`, which makes a `bit(1)` and reads it back as a `bool`.
+A `DateTime` is cut to its column's precision before it is written, as Prisma Client cuts it to
+milliseconds, where MySQL would round it (a `time` past `23:59:59` to `24:00:00`).
 An unsigned `@id @default(autoincrement())` (`@db.UnsignedInt`, `@db.UnsignedSmallInt`,
 `@db.UnsignedBigInt`) is a `PositiveAutoField`, `PositiveSmallAutoField` or `PositiveBigAutoField`:
 Django's auto field, read back after an insert, made `int unsigned AUTO_INCREMENT` with no `CHECK`,
