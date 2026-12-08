@@ -75,7 +75,10 @@ function advance(
 
 /** The frames open at the end of the tokens, innermost last, and the key a value would belong to. */
 function framesOf(tokens: readonly Token[]) {
-  return tokens.reduce<FrameState>(advance, { frames: [], key: null })
+  return tokens.reduce<FrameState>(
+    (state, token, index, all) => advance(state, token, index, all),
+    { frames: [], key: null },
+  )
 }
 
 function isCode(token: Token) {
@@ -144,6 +147,6 @@ export function contextAt(text: string, cursor: number): CursorContext | null {
   if (touching !== null && isOpen(touching)) return null
   const word = touching !== null && NAME.test(touching.text) ? touching : null
   const from = word?.start ?? cursor
-  const settled = (word === null ? tokens : tokens.slice(0, -1)).filter(isCode)
+  const settled = (word === null ? tokens : tokens.slice(0, -1)).filter((token) => isCode(token))
   return contextAfter(settled, from)
 }

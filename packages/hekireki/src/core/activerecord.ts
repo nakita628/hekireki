@@ -43,7 +43,7 @@ export function activerecord(options: GeneratorOptions) {
     if (localeFiles.length > 0) {
       const localesDir = yield* localesDirectory(
         output,
-        getString(options.generator.config?.['locales']),
+        getString(options.generator.config['locales']),
       )
       yield* Effect.forEach(
         localeFiles,

@@ -46,7 +46,9 @@ export function rebuiltTables(statements: readonly string[]) {
     return from === undefined || to === undefined ? [] : [{ from, to }]
   })
   const copied = new Set(
-    statements.filter((statement) => INSERT_INTO.test(statement)).flatMap(namesOf),
+    statements
+      .filter((statement) => INSERT_INTO.test(statement))
+      .flatMap((statement) => namesOf(statement)),
   )
   // A table name compares as the statement's case-insensitive match did.
   const dropped = new Set(

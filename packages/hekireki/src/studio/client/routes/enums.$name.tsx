@@ -12,7 +12,7 @@ function EnumPage() {
     <SchemaGate>
       {(schema) => {
         const value = schema.enums.find((e) => e.name === name)
-        return value ? (
+        return value !== undefined ? (
           <EnumView schema={schema} value={value} />
         ) : (
           <NotFound what="enum" name={name} />

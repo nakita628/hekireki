@@ -17,7 +17,7 @@ export function keyOf(value: SeedValue): string {
   if (typeof value === 'bigint') return `${value.toString()}n`
   if (value instanceof Date) return value.toISOString()
   if (value instanceof Uint8Array) return Buffer.from(value).toString('hex')
-  if (Array.isArray(value)) return JSON.stringify(value.map(keyOf))
+  if (Array.isArray(value)) return JSON.stringify(value.map((item: SeedValue) => keyOf(item)))
   if (typeof value === 'object') {
     return JSON.stringify(Object.entries(value).map(([k, v]) => [k, keyOf(v)]))
   }

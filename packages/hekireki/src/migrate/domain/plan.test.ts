@@ -108,13 +108,16 @@ describe('the steps of makePlan', () => {
 describe('the notes of makePlan', () => {
   it('says how a failed step leaves the database, and counts the destructive ones', () => {
     const { notes } = makePlan(REPORT, 'DROP TABLE "Post";\nDROP TABLE "Tag";\nSELECT 1;\n')
-    expect(notes).toHaveLength(2)
-    expect(notes[0]).toContain('undoes a DDL statement already done')
-    expect(notes[1]).toContain('1 of the steps')
+    expect(notes).toStrictEqual([
+      'Each step is run on its own, and its statements in order. None of the three databases undoes a DDL statement already done, so a step that fails leaves what ran before it done.',
+      '1 of the steps drop something, delete rows or write over what a column holds. Look at the rows before running them.',
+    ])
   })
 
   it('says nothing about losing data when no step does', () => {
-    expect(makePlan(REPORT, POSTGRES).notes).toHaveLength(1)
+    expect(makePlan(REPORT, POSTGRES).notes).toStrictEqual([
+      'Each step is run on its own, and its statements in order. None of the three databases undoes a DDL statement already done, so a step that fails leaves what ran before it done.',
+    ])
   })
 })
 
@@ -135,14 +138,27 @@ describe('makePlan', () => {
       },
       POSTGRES,
     )
-    expect(plan.steps[0]).toMatchObject({
-      kind: 'fix',
+    expect(plan.steps[0]).toStrictEqual({
       title: 'User.name: NULLs set to unknown',
-      rows: 3,
+      kind: 'fix',
+      statements: [`UPDATE "User" SET "name" = 'unknown' WHERE "name" IS NULL`],
+      changes: [],
       destructive: false,
+      rows: 3,
+      subject: 'User.name',
+      fixKind: null,
     })
-    expect(plan.steps.slice(1).every((step) => step.kind === 'migration')).toBe(true)
-    expect(plan.notes.some((note) => note.includes('as the decisions say to'))).toBe(true)
+    expect(plan.steps.map((step) => step.kind)).toStrictEqual([
+      'fix',
+      'migration',
+      'migration',
+      'migration',
+      'migration',
+    ])
+    expect(plan.notes).toStrictEqual([
+      'Each step is run on its own, and its statements in order. None of the three databases undoes a DDL statement already done, so a step that fails leaves what ran before it done.',
+      '1 of the steps change rows before the schema changes, as the decisions say to.',
+    ])
   })
 
   it('leaves out a fix the migration itself makes, because it is written into its statements', () => {
@@ -161,7 +177,12 @@ describe('makePlan', () => {
       },
       POSTGRES,
     )
-    expect(plan.steps.every((step) => step.kind === 'migration')).toBe(true)
+    expect(plan.steps.map((step) => step.kind)).toStrictEqual([
+      'migration',
+      'migration',
+      'migration',
+      'migration',
+    ])
   })
 
   it('reports what still blocks, so the plan is not run into a database that will refuse it', () => {
@@ -193,11 +214,46 @@ describe('makePlan', () => {
       },
       POSTGRES,
     )
-    expect(plan.errors).toHaveLength(1)
-    expect(plan.errors[0]).toContain('User.email')
-    expect(plan.errors[0]).toContain('2 rows')
+    expect(plan.errors).toStrictEqual([
+      'User.email: unique — 2 rows block the migration. Decide what becomes of them in the checks above.',
+    ])
     // Every check reaches the page, so a warning can be seen as well as acted on.
-    expect(plan.checks).toHaveLength(2)
+    expect(plan.checks).toStrictEqual([
+      {
+        kind: 'unique',
+        modelName: 'User',
+        subject: 'User.email',
+        what: 'unique',
+        hint: 'Delete the duplicates, or say which stays with `duplicates`.',
+        status: 'blocking',
+        count: 2,
+        error: null,
+        field: 'email',
+        choices: ['keep-first-delete', 'keep-last-delete', 'keep-first-null', 'keep-last-null'],
+        facts: {},
+        lost: null,
+        suggestion: null,
+        candidates: [],
+        destinations: [],
+      },
+      {
+        kind: 'column-dropped',
+        modelName: 'Post',
+        subject: 'Post.views',
+        what: 'column dropped',
+        hint: 'The column goes, and what it holds with it.',
+        status: 'warning',
+        count: 9,
+        error: null,
+        field: 'views',
+        choices: ['rename', 'move', 'drop'],
+        facts: {},
+        lost: null,
+        suggestion: null,
+        candidates: [],
+        destinations: [],
+      },
+    ])
   })
 
   it('has no errors and no fix steps when the database is ready for the migration', () => {

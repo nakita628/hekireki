@@ -126,7 +126,10 @@ export function zodOpenapiHonoDocument(
     paths: Object.fromEntries(
       models
         .flatMap((model) => makePaths(model, enums, resource(model), names(model)))
-        .map(([path, item]) => [path, security ? guardedItem(item, security) : item] as const),
+        .map(
+          ([path, item]) =>
+            [path, security === undefined ? item : guardedItem(item, security)] as const,
+        ),
     ),
     components: {
       schemas: Object.fromEntries(
@@ -139,7 +142,7 @@ export function zodOpenapiHonoDocument(
           ] as const
         }),
       ),
-      ...(security ? { securitySchemes: { [security.name]: security.scheme } } : {}),
+      ...(security === undefined ? {} : { securitySchemes: { [security.name]: security.scheme } }),
     },
   }
 }
@@ -193,7 +196,7 @@ function importsName(statements: readonly Statement[], name: string) {
   return statements.some(
     (statement) =>
       statement.type === 'ImportDeclaration' &&
-      (statement.specifiers ?? []).some((specifier) => specifier.local.name === name),
+      statement.specifiers.some((specifier) => specifier.local.name === name),
   )
 }
 
@@ -212,7 +215,7 @@ function addImport(code: string, statements: readonly Statement[], line: string)
 export function routeOperations(routes: string): ReadonlyMap<string, string> {
   return new Map(
     statementsOf(routes)
-      .flatMap(declaratorsOf)
+      .flatMap((statement) => declaratorsOf(statement))
       .flatMap((declarator) => {
         const name = identifierName(declarator.id)
         const init = declarator.init
@@ -254,16 +257,18 @@ export function fillHandlers(
   prismaImport: string,
 ) {
   const statements = statementsOf(code)
-  const fills = statements.flatMap(declaratorsOf).flatMap((declarator) => {
-    const route = handledRoute(declarator)
-    const init = declarator.init
-    if (route === undefined || init?.type !== 'ArrowFunctionExpression') return []
-    if (init.body.type !== 'BlockStatement') return []
-    if (code.slice(init.body.start + 1, init.body.end - 1).trim() !== '') return []
-    const operationId = operations.get(route)
-    const body = operationId === undefined ? undefined : bodies.get(operationId)
-    return body === undefined ? [] : [{ start: init.start, end: init.end, body }]
-  })
+  const fills = statements
+    .flatMap((statement) => declaratorsOf(statement))
+    .flatMap((declarator) => {
+      const route = handledRoute(declarator)
+      const init = declarator.init
+      if (route === undefined || init?.type !== 'ArrowFunctionExpression') return []
+      if (init.body.type !== 'BlockStatement') return []
+      if (code.slice(init.body.start + 1, init.body.end - 1).trim() !== '') return []
+      const operationId = operations.get(route)
+      const body = operationId === undefined ? undefined : bodies.get(operationId)
+      return body === undefined ? [] : [{ start: init.start, end: init.end, body }]
+    })
   if (fills.length === 0) return code
   // From the last handler to the first, so a fill leaves the positions before it as they are.
   const filled = fills.reduceRight(

@@ -48,7 +48,7 @@ function enclosingIteration(node) {
 // The `const` / `let` names declared under a node, not looking into functions nested in it.
 function declaredIn(node) {
   if (node === null || typeof node !== 'object') return []
-  if (Array.isArray(node)) return node.flatMap(declaredIn)
+  if (Array.isArray(node)) return node.flatMap((child) => declaredIn(child))
   const own = node.type === 'VariableDeclarator' && node.id.type === 'Identifier' ? [node.id] : []
   const below = Object.entries(node)
     .filter(([key, value]) => key !== 'parent' && value !== null && typeof value === 'object')

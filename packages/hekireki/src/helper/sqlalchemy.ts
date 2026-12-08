@@ -10,6 +10,7 @@ import {
 import { constraintName, indexPrefix, makePascalCase, makeSnakeCase } from '../naming/case.js'
 import { allocate } from '../naming/index.js'
 import {
+  nativeArgs,
   backRelation,
   cuidDefaultVersion,
   fieldColumn,
@@ -408,10 +409,10 @@ function temporalNativeType(nativeName: string, args: readonly string[], provide
 // where only it carries a length, a precision or `unsigned`.
 function resolveNativeType(field: DMMF.Field, provider: string) {
   const baseType = plainType(field.type, provider)
-  if (!field.nativeType) return baseType
+  if (field.nativeType === undefined || field.nativeType === null) return baseType
 
-  const [nativeName, nativeArgs] = field.nativeType
-  const args = nativeArgs ?? []
+  const [nativeName] = field.nativeType
+  const args = nativeArgs(field)
   const length = args[0] ?? ''
 
   switch (nativeName) {
@@ -472,7 +473,7 @@ function needsExplicitSaType(field: DMMF.Field, provider: string) {
   // BIGINT in the DDL.
   if (field.type === 'BigInt') return true
   // A native type that comes out as the column's plain type is left to type_annotation_map.
-  if (field.nativeType) {
+  if (field.nativeType !== undefined && field.nativeType !== null) {
     const plain = resolveNativeType({ ...field, nativeType: null }, provider)
     if (resolveNativeType(field, provider) !== plain) return true
   }
@@ -480,7 +481,7 @@ function needsExplicitSaType(field: DMMF.Field, provider: string) {
 }
 
 function pythonTypeForNative(field: DMMF.Field) {
-  if (!field.nativeType) {
+  if (field.nativeType === undefined || field.nativeType === null) {
     const raw = prismaTypeToPythonType(field.type)
     return raw === 'Decimal' ? 'DecimalType' : raw
   }
@@ -661,8 +662,10 @@ export function generateAssociationTable(
   provider: string,
 ) {
   const plain = plainType('String', provider)
-  const leftSaType = info.leftPkField ? resolveNativeType(info.leftPkField, provider) : plain
-  const rightSaType = info.rightPkField ? resolveNativeType(info.rightPkField, provider) : plain
+  const leftSaType =
+    info.leftPkField !== undefined ? resolveNativeType(info.leftPkField, provider) : plain
+  const rightSaType =
+    info.rightPkField !== undefined ? resolveNativeType(info.rightPkField, provider) : plain
   const leftPkCol = info.leftPkField?.dbName ?? info.leftPkField?.name ?? 'id'
   const rightPkCol = info.rightPkField?.dbName ?? info.rightPkField?.name ?? 'id'
   const name = (columns: string, suffix: string) =>
@@ -731,7 +734,7 @@ function stringDefault(field: DMMF.Field, def: string) {
 
 function formatDefault(field: DMMF.Field, enumDef?: DMMF.DatamodelEnum) {
   const def = field.default
-  if (def === undefined || def === null) return null
+  if (def === undefined) return null
   // An enum default arrives as the Prisma-level value name; the column stores
   // the @map-ped database value.
   if (field.kind === 'enum' && typeof def === 'string') {
@@ -820,7 +823,7 @@ function serverDefault(
   provider: string,
 ) {
   const def = field.default
-  if (def === undefined || def === null || isFunctionDefault(def)) return null
+  if (def === undefined || isFunctionDefault(def)) return null
   if (!Array.isArray(def)) return sqlLiteral(field, def, enumDef, provider)
   const items = def.map((item) => sqlLiteral(field, item, enumDef, provider))
   const element =
@@ -870,7 +873,7 @@ function findBackPopulates(
 ) {
   const targetModel = allModels.find((m) => m.name === targetModelName)
   const sourceModel = allModels.find((m) => m.name === sourceModelName)
-  if (!targetModel) return makeSnakeCase(sourceModelName)
+  if (targetModel === undefined) return makeSnakeCase(sourceModelName)
 
   // Prisma pairs the two sides of a relation by relationName; matching on it is
   // the disambiguator (it also handles multiple relations between the same two
@@ -896,7 +899,7 @@ function findBackPopulates(
     return keyRelations.has(f.relationName)
   })
 
-  return backField
+  return backField !== undefined
     ? attributeName(targetModel, backField.name)
     : pythonAttrName(makeSnakeCase(sourceModelName))
 }
@@ -918,7 +921,7 @@ function findM2MBackPopulates(
       f.relationName === relationName &&
       !(targetModelName === sourceModelName && f.name === sourceFieldName),
   )
-  return backField
+  return backField !== undefined
     ? attributeName(targetModel, backField.name)
     : pythonAttrName(makeSnakeCase(sourceModelName))
 }
@@ -973,7 +976,8 @@ function columnTypeArgs(
   if (field.kind === 'enum' && provider !== 'sqlite') {
     const enumDef = enumMap.get(field.type)
     // The database stores the @map-ped values under the @@map-ped type name.
-    const valuesStr = enumDef ? enumDef.values.map((v) => `"${v.dbName ?? v.name}"`).join(', ') : ''
+    const valuesStr =
+      enumDef !== undefined ? enumDef.values.map((v) => `"${v.dbName ?? v.name}"`).join(', ') : ''
     const enumType = `Enum(${valuesStr}, name="${enumDef?.dbName ?? field.type}")`
     return [field.isList ? `ARRAY(${enumType})` : enumType]
   }
@@ -1092,7 +1096,8 @@ function utcNowExpr(field: DMMF.Field) {
 
 function nowServerDefault(field: DMMF.Field, provider: string, utcNow: string) {
   // A DateTime with no native type is Prisma's DATETIME(3).
-  const fsp = field.nativeType ? field.nativeType[1][0] : '3'
+  const fsp =
+    field.nativeType !== undefined && field.nativeType !== null ? field.nativeType[1][0] : '3'
   return provider === 'mysql' && utcNow === 'utc_now' && fsp !== undefined && fsp !== '0'
     ? `text("CURRENT_TIMESTAMP(${fsp})")`
     : 'text("CURRENT_TIMESTAMP")'
@@ -1573,7 +1578,7 @@ function generateBelongsToRelationships(
       return `    ${snakeName}: Mapped[${mappedType}] = relationship(${remoteClause}${join})`
     }
     const relation = fieldByName.get(assoc.name)
-    const overlaps = relation ? overlapsClause(model.name, relation, allModels) : ''
+    const overlaps = relation !== undefined ? overlapsClause(model.name, relation, allModels) : ''
     return `    ${snakeName}: Mapped[${mappedType}] = relationship(${remoteClause}${fkClause}${overlaps}back_populates="${backPop}")`
   })
 }
@@ -1702,10 +1707,10 @@ function generateManyToManyRelationships(
     // which one holds this row. Prisma orders the two fields by name: the one that sorts first
     // lists the B of the rows whose A is this row, the other the A of the rows whose B is.
     const other = relationFieldsOf(model, assoc.relationName).find((f) => f.name !== assoc.name)
-    const [own, far] = other && other.name < assoc.name ? ['B', 'A'] : ['A', 'B']
+    const [own, far] = other !== undefined && other.name < assoc.name ? ['B', 'A'] : ['A', 'B']
     const pk = `${className(model.name)}.${attributeName(model, pkField?.name ?? 'id')}`
     const joinClause =
-      assoc.targetModel === model.name && other
+      assoc.targetModel === model.name && other !== undefined
         ? `primaryjoin=lambda: ${pk} == ${secondaryVar}.c.${own}, secondaryjoin=lambda: ${pk} == ${secondaryVar}.c.${far}, `
         : ''
 
@@ -1778,7 +1783,7 @@ export function generateModelBody(
     foreignKeyNames.get(`${model.name}.${relationField}`) ??
     constraintName(tableName, columns, 'fkey', provider)
 
-  const isKeyless = !idField && !model.primaryKey
+  const isKeyless = idField === undefined && model.primaryKey === null
   const identityNames = new Set(identity)
   const columnLines = scalarFields.flatMap((field) => {
     const isPk = field.isId || compositePkFieldNames.has(field.name)
@@ -1877,7 +1882,6 @@ function hasServerDefaultText(model: DMMF.Model) {
   return model.fields.some(
     (f) =>
       f.default !== undefined &&
-      f.default !== null &&
       (!isFunctionDefault(f.default) ||
         f.default.name === 'now' ||
         // defaultArgs writes a dbgenerated() only with its SQL text.
@@ -1887,7 +1891,7 @@ function hasServerDefaultText(model: DMMF.Model) {
 
 function isUuidField(field: DMMF.Field) {
   if (uuidDefaultVersion(field) === 4) return true
-  if (!field.nativeType) return false
+  if (field.nativeType === undefined || field.nativeType === null) return false
   const [n] = field.nativeType
   return n === 'Uuid'
 }
@@ -1922,7 +1926,7 @@ function importNeeds(models: readonly DMMF.Model[], provider: string) {
     jsonb,
     xml,
     compiles,
-    text: utcTimestamp || models.some(hasServerDefaultText),
+    text: utcTimestamp || models.some((model) => hasServerDefaultText(model)),
     any: compiles || someField(models, (f) => f.type === 'Json'),
     array: someField(models, (f) => f.kind !== 'object' && f.isList),
     decimal: someField(models, (f) => f.type === 'Decimal'),
@@ -1996,8 +2000,12 @@ function joinTableSaImports(
     'Table',
     ...(provider !== 'mysql' && provider !== 'sqlite' ? ['PrimaryKeyConstraint'] : []),
     ...m2mTables.flatMap((info) => [
-      importedType(info.leftPkField ? resolveNativeType(info.leftPkField, provider) : plain),
-      importedType(info.rightPkField ? resolveNativeType(info.rightPkField, provider) : plain),
+      importedType(
+        info.leftPkField !== undefined ? resolveNativeType(info.leftPkField, provider) : plain,
+      ),
+      importedType(
+        info.rightPkField !== undefined ? resolveNativeType(info.rightPkField, provider) : plain,
+      ),
     ]),
   ]
 }

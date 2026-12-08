@@ -419,7 +419,7 @@ function rangeFor(model: editor.ITextModel, position: Position, insertText: stri
 
 function wholeWordRange(model: editor.ITextModel, position: Position) {
   const word = model.getWordAtPosition(position)
-  return word
+  return word !== null
     ? new Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn)
     : undefined
 }
@@ -468,7 +468,7 @@ function hoverProvider(): languages.HoverProvider {
     provideHover: async (model, position) => {
       const hover = await registry.services?.hover(requestAt(model, position))
       if (hover === undefined || hover.contents === null || hover.contents === '') return null
-      const range = hover.range ? toRange(hover.range) : wholeWordRange(model, position)
+      const range = hover.range !== null ? toRange(hover.range) : wholeWordRange(model, position)
       return { contents: [{ value: hover.contents }], ...(range === undefined ? {} : { range }) }
     },
   }
@@ -538,7 +538,7 @@ function renameProvider(): languages.RenameProvider {
     },
     resolveRenameLocation: (model, position) => {
       const word = model.getWordAtPosition(position)
-      if (!word) {
+      if (word === null) {
         return {
           range: wordRange(model, position),
           text: '',

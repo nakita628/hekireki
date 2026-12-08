@@ -228,7 +228,7 @@ const SCALAR_BY_DIALECT: { readonly [d in AtlasDialect]: { readonly [k: string]:
 }
 
 function scalarType(field: DMMF.Field, dialect: AtlasDialect) {
-  if (field.nativeType && dialect !== 'sqlite') {
+  if (field.nativeType !== undefined && field.nativeType !== null && dialect !== 'sqlite') {
     const [nativeName, nativeArgs] = field.nativeType
     if (dialect === 'postgresql') {
       const resolved = pgNativeType(nativeName, nativeArgs)
@@ -244,7 +244,7 @@ function scalarType(field: DMMF.Field, dialect: AtlasDialect) {
 
 function enumDbName(enumName: string, enums: readonly DMMF.DatamodelEnum[]) {
   const enumDef = enums.find((e) => e.name === enumName)
-  return enumDef ? (enumDef.dbName ?? enumDef.name) : enumName
+  return enumDef !== undefined ? (enumDef.dbName ?? enumDef.name) : enumName
 }
 
 function enumTypeExpr(
@@ -265,7 +265,8 @@ function enumTypeExpr(
 }
 
 function serialType(field: DMMF.Field) {
-  const nativeName = field.nativeType ? field.nativeType[0] : null
+  const nativeName =
+    field.nativeType !== undefined && field.nativeType !== null ? field.nativeType[0] : null
   if (nativeName === 'SmallInt') return 'smallserial'
   if (field.type === 'BigInt' || nativeName === 'BigInt') return 'bigserial'
   return 'serial'
@@ -353,7 +354,7 @@ function resolveDefault(
   enums: readonly DMMF.DatamodelEnum[],
 ) {
   const dflt = field.default
-  if (!field.hasDefaultValue || dflt === undefined || dflt === null) return undefined
+  if (!field.hasDefaultValue || dflt === undefined) return undefined
   if (isFunctionDefault(dflt)) return functionDefault(dflt, dialect)
   if (Array.isArray(dflt)) return listDefault(dflt, field, dialect, enums)
   if (field.kind === 'enum' && typeof dflt === 'string') {
@@ -391,7 +392,7 @@ export function makeAtlasColumn(
 
 export function makeAtlasPrimaryKey(model: DMMF.Model, indexes: readonly DMMF.Index[]) {
   const pk = indexes.find((idx) => idx.model === model.name && idx.type === 'id')
-  if (!pk) return null
+  if (pk === undefined) return null
   const columns = pk.fields.map((f) => `column${refPart(columnDbName(model, f.name))}`)
   return ['  primary_key {', `    columns = [${columns.join(', ')}]`, '  }'].join('\n')
 }
@@ -537,7 +538,7 @@ function m2mColumn(
   dialect: AtlasDialect,
   enums: readonly DMMF.DatamodelEnum[],
 ) {
-  const type = pkField ? columnTypeInfo(pkField, dialect, enums, false).type : 'text'
+  const type = pkField !== undefined ? columnTypeInfo(pkField, dialect, enums, false).type : 'text'
   return [
     `  column "${side}" {`,
     ...alignAttrs([attr('null', 'false'), attr('type', type)], '    '),
@@ -553,7 +554,7 @@ function m2mForeignKey(
   defaultSchema: string,
 ) {
   const pkField = target.fields.find((f) => f.isId)
-  const refCol = pkField ? (pkField.dbName ?? pkField.name) : 'id'
+  const refCol = pkField !== undefined ? (pkField.dbName ?? pkField.name) : 'id'
   const attrs = [
     attr('columns', `[column.${side}]`),
     attr('ref_columns', `[${tableRef(target, models, defaultSchema)}.column${refPart(refCol)}]`),
@@ -583,7 +584,9 @@ export function makeAtlasM2MJoinTables(
     .flatMap((pair) => {
       const left = modelByName.get(pair.left)
       const right = modelByName.get(pair.right)
-      return left && right ? [{ left, right, relationName: pair.relationName }] : []
+      return left !== undefined && right !== undefined
+        ? [{ left, right, relationName: pair.relationName }]
+        : []
     })
     .map((pair) => {
       const tableName = `_${pair.relationName}`

@@ -58,11 +58,11 @@ function registered() {
   return handler
 }
 
-beforeEach(() => {
-  generatorHandler.mockClear()
-})
-
 describe('registerGenerator', () => {
+  beforeEach(() => {
+    generatorHandler.mockClear()
+  })
+
   it.each([
     ['activerecord', 'Hekireki-ActiveRecord'],
     ['ajv', 'Hekireki-AJV'],
@@ -127,14 +127,20 @@ function firstGroup(match: RegExpMatchArray) {
 
 describe('bin entries', () => {
   it('has one shim file per registered generator', () => {
-    const files = readdirSync(here).filter(isSourceFile).map(baseName).filter(isShim)
+    const files = readdirSync(here)
+      .filter((file) => isSourceFile(file))
+      .map((file) => baseName(file))
+      .filter((name) => isShim(name))
     expect(new Set(files)).toStrictEqual(new Set(SHIMS))
   })
 
   it.each(SHIMS)('%s registers the generator its file name promises', (name) => {
     const source = readFileSync(path.join(here, `${name}.ts`), 'utf8')
-    expect(source.startsWith('#!/usr/bin/env node\n')).toBe(true)
-    expect(source).toContain(`registerGenerator('${name}')`)
+    expect(source).toBe(`#!/usr/bin/env node
+import { registerGenerator } from './index.js'
+
+registerGenerator('${name}')
+`)
   })
 
   it('publishes every shim as a hekireki-* binary', () => {
@@ -155,7 +161,9 @@ describe('bin entries', () => {
 
   it('gives every shim a row of the README tables, and no other generator one', () => {
     const readme = readFileSync(path.join(packageRoot, 'README.md'), 'utf8')
-    const rows = [...readme.matchAll(/^\| `hekireki-([a-z-]+)`/gmu)].map(firstGroup)
+    const rows = [...readme.matchAll(/^\| `hekireki-([a-z-]+)`/gmu)].map((match) =>
+      firstGroup(match),
+    )
     expect(rows.toSorted(byName)).toStrictEqual(SHIMS.toSorted(byName))
   })
 
@@ -165,15 +173,20 @@ describe('bin entries', () => {
       'utf8',
     )
     const providers = [...schema.matchAll(/^\s*provider\s*=\s*"hekireki-([a-z-]+)"/gmu)].map(
-      firstGroup,
+      (match) => firstGroup(match),
     )
     expect(providers.toSorted(byName)).toStrictEqual(SHIMS.toSorted(byName))
   })
 
   it('builds every shim into dist', () => {
     const config = readFileSync(path.join(packageRoot, 'vite.config.ts'), 'utf8')
-    for (const name of SHIMS) {
-      expect(config).toContain(`'bin/${name}': './src/bin/${name}.ts'`)
-    }
+    const entries = [...config.matchAll(/^\s+('bin\/[a-z-]+': '[^']+'),$/gmu)].map((match) =>
+      firstGroup(match),
+    )
+    expect(entries.toSorted(byName)).toStrictEqual(
+      ['hekireki', ...SHIMS]
+        .map((name) => `'bin/${name}': './src/bin/${name}.ts'`)
+        .toSorted(byName),
+    )
   })
 })

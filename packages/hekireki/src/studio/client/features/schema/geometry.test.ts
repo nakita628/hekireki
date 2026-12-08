@@ -137,8 +137,9 @@ describe('diagramGeometry', () => {
   it('draws the path through the same corners, with the turns rounded', () => {
     const geometry = diagramGeometry([edge('r', ['User', 'id'], ['Post', 'authorId'])], pair)
     const wire = geometry.get('r')
-    expect(wire?.path.startsWith(`M${NODE_WIDTH} ${FIRST_ROW}`)).toBe(true)
-    expect(wire?.path).toContain('Q')
+    expect(wire?.path).toBe(
+      'M340 44L360 44L 375,44Q 380,44 380,49L 380,261Q 380,266 385,266L820 266L840 266',
+    )
   })
 
   it('keeps an edge out of the card standing between its ends', () => {

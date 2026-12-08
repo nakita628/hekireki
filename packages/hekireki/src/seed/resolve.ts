@@ -38,7 +38,7 @@ export function resolveTypeScript(
     `${base}.mjs`,
     path.join(base, 'index.ts'),
     path.join(base, 'index.js'),
-  ].find(isFile)
+  ].find((candidate) => isFile(candidate))
   // The file is answered directly: a `require` in the project (better-sqlite3, say) gets the
   // same hook, and Node's own CommonJS resolver does not take a `file:` URL as a specifier.
   return found === undefined

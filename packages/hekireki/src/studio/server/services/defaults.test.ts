@@ -1,11 +1,15 @@
 import { Effect } from 'effect'
-import { describe, expect, it } from 'vite-plus/test'
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 
 import { generateDefaults } from './defaults.js'
 
 describe('generateDefaults', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('makes an id of each kind, the time for now, and the literal as it is', async () => {
-    const before = Date.now()
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2024-01-15T10:30:00.000Z') })
     const values = await Effect.runPromise(
       generateDefaults({
         fields: [
@@ -32,20 +36,20 @@ describe('generateDefaults', () => {
       'createdAt',
       'tags',
     ])
-    expect(values['id']).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
-    )
-    expect(values['legacy']).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
-    )
-    expect(values['token']).toMatch(/^c[0-9a-z]{24}$/u)
-    expect(values['handle']).toMatch(/^[a-z][0-9a-z]{23}$/u)
+    // The time is the clock's; the rest of an id is drawn at random.
+    expect(values['id']).toHaveLength(36)
+    expect(values['id']?.slice(0, 15)).toBe('018d0cab-c440-7')
+    expect(values['legacy']).toHaveLength(36)
+    expect(values['legacy']?.slice(14, 15)).toBe('4')
+    expect(values['token']).toHaveLength(25)
+    // cspell:ignore clresa
+    expect(values['token']?.slice(0, 9)).toBe('clresa6o0')
+    expect(values['handle']).toHaveLength(24)
     expect(values['slug']).toHaveLength(10)
     expect(values['code']).toHaveLength(21)
-    expect(values['order']).toMatch(/^[0-9A-Z]{26}$/u)
-    const at = new Date(String(values['createdAt'])).getTime()
-    expect(at).toBeGreaterThanOrEqual(before)
-    expect(at).toBeLessThanOrEqual(Date.now())
+    expect(values['order']).toHaveLength(26)
+    expect(values['order']?.slice(0, 10)).toBe('01HM6AQH20')
+    expect(values['createdAt']).toBe('2024-01-15T10:30:00.000Z')
     expect(values['tags']).toBe('[]')
   })
 

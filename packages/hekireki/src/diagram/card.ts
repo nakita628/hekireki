@@ -215,9 +215,8 @@ function renderRow(
     NAME_FONT_SIZE * MONO_ADVANCE,
   )
   const detail = fieldDetail(field)
-  const iconSvg = icon
-    ? renderIcon(icon.icon, icon.color, left, centerY - ICON_SIZE / 2, ICON_SIZE)
-    : ''
+  const iconSvg =
+    icon === null ? '' : renderIcon(icon.icon, icon.color, left, centerY - ICON_SIZE / 2, ICON_SIZE)
   const detailSvg = detail
     ? `<text x="${round(nameLeft)}" y="${round(top + DETAIL_CENTER + DETAIL_FONT_SIZE * BASELINE)}" font-family="${FONT_SANS}" font-size="${DETAIL_FONT_SIZE}" fill="${palette.faint}">${escapeXml(truncateLabel(detail, right - nameLeft, DETAIL_FONT_SIZE * SANS_ADVANCE))}</text>`
     : ''

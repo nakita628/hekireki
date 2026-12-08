@@ -121,7 +121,7 @@ export function loadSnapshot(input: {
           files.every(
             (file, index) =>
               file.path === previous.files[index]?.path &&
-              file.content === previous.files[index]?.content,
+              file.content === previous.files[index].content,
           )
             ? Effect.succeed(null)
             : parseFiles({ files, previous, docs }),
@@ -303,7 +303,7 @@ export function writeFile(input: z.infer<typeof WriteFileInput>) {
   return Effect.gen(function* () {
     const state = StudioService.studio().state
     const known = state.snapshot().files.find((f) => f.path === input.path)
-    if (!known) return yield* new UnknownFileError({ path: input.path })
+    if (known === undefined) return yield* new UnknownFileError({ path: input.path })
     yield* SchemaService.writeSchemaFile({ path: known.path, content: input.content })
     return yield* loadSnapshot({ state })
   }).pipe(Effect.provide(nodeFileSystemLayer))

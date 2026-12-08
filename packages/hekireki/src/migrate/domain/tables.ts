@@ -67,9 +67,7 @@ function fieldColumn(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[]) {
         ? String(field.default)
         : null,
     defaultFunction:
-      typeof field.default === 'object' && field.default !== null && 'name' in field.default
-        ? field.default.name
-        : null,
+      typeof field.default === 'object' && 'name' in field.default ? field.default.name : null,
     updatedAt: field.isUpdatedAt ?? false,
     enumValues: field.kind === 'enum' ? enumValues(enums, field.type) : null,
     enumMembers: field.kind === 'enum' ? enumMembers(enums, field.type) : null,

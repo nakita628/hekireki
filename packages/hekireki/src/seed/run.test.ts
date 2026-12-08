@@ -87,10 +87,6 @@ const NONE: SeedOverrides = {
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
-})
-
 /** A project directory with the schema and, when given, a config. */
 function project(config: string | null, schema = SCHEMA) {
   const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-seed-run-'))
@@ -124,6 +120,10 @@ function assertSuccess<A, E>(exit: Exit.Exit<A, E>): asserts exit is Exit.Succes
 }
 
 describe('runSeed', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
   it('reads hekireki.config.ts next to the schema and writes through the client it returns, in one transaction', async () => {
     const dir = project(
       recordingConfig(`seed: 5,
@@ -154,8 +154,8 @@ describe('runSeed', () => {
 
   it('appends the --reset hint to a unique constraint failure, and deletes children first with it', async () => {
     const dir = project(recordingConfig('count: 2,', true))
-    expect(failure(await run({}, dir))).toContain(
-      'Unique constraint failed on the fields: (`email`)\n   The tables already hold rows; pass --reset to empty the seeded tables first.',
+    expect(failure(await run({}, dir))).toBe(
+      'Cause([Fail(SeedDatabaseError: Unique constraint failed on the fields: (`email`)\n   The tables already hold rows; pass --reset to empty the seeded tables first.)])',
     )
     const reset = await run({ reset: true }, dir)
     expect(Exit.isSuccess(reset)).toBe(true)
@@ -245,18 +245,16 @@ export class PrismaClient {
 
   it('stops with the way out when the schema has no client generator, or its output is not there', async () => {
     const plain = project(`export default { schema: 'schema.prisma', count: 1 }\n`)
-    expect(failure(await run({ url: 'file:./dev.db' }, plain))).toContain(
-      'Prisma Client not found: no prisma-client generator in the schema.\n   Add a `prisma-client` generator to the schema and run `prisma generate`, install @prisma/adapter-better-sqlite3, set `client` in hekireki.config.ts, or pass --sql <file> to write the rows as a script instead.',
+    expect(failure(await run({ url: 'file:./dev.db' }, plain))).toBe(
+      'Cause([Fail(SeedDatabaseError: Prisma Client not found: no prisma-client generator in the schema.\n   Add a `prisma-client` generator to the schema and run `prisma generate`, install @prisma/adapter-better-sqlite3, set `client` in hekireki.config.ts, or pass --sql <file> to write the rows as a script instead.)])',
     )
     const missingClient = project(
       `export default { schema: 'schema.prisma', count: 1 }\n`,
       `${SCHEMA}${CLIENT_GENERATOR}`,
     )
-    const message = failure(await run({ url: 'file:./dev.db' }, missingClient))
-    expect(message).toContain(
-      'Prisma Client not found: the Prisma Client at generated/client could not be loaded (Cannot find module',
+    expect(failure(await run({ url: 'file:./dev.db' }, missingClient))).toBe(
+      `Cause([Fail(SeedDatabaseError: Prisma Client not found: the Prisma Client at generated/client could not be loaded (Cannot find module 'file://${missingClient}/generated/client/client.ts' imported from ${path.join(import.meta.dirname, 'discover.ts')}); run \`prisma generate\`.\n   Add a \`prisma-client\` generator to the schema and run \`prisma generate\`, install @prisma/adapter-better-sqlite3, set \`client\` in hekireki.config.ts, or pass --sql <file> to write the rows as a script instead.)])`,
     )
-    expect(message).toContain('run `prisma generate`')
   })
 
   it('stops when no place names a database URL, pointing at --sql as the alternative', async () => {
@@ -264,8 +262,8 @@ export class PrismaClient {
       `export default { schema: 'schema.prisma', count: 1 }\n`,
       `${SCHEMA}${CLIENT_GENERATOR}`,
     )
-    expect(failure(await run({}, dir))).toContain(
-      'No database URL found.\n   Set `url` in hekireki.config.ts, name the variable in prisma.config.ts (`datasource: { url: env("DATABASE_URL") }`) and set it in .env or the environment, or pass --url <connection string>.\n   Or pass --sql <file> to write the rows as SQL instead.',
+    expect(failure(await run({}, dir))).toBe(
+      'Cause([Fail(SeedDatabaseError: No database URL found.\n   Set `url` in hekireki.config.ts, name the variable in prisma.config.ts (`datasource: { url: env("DATABASE_URL") }`) and set it in .env or the environment, or pass --url <connection string>.\n   Or pass --sql <file> to write the rows as SQL instead.)])',
     )
   })
 
@@ -273,12 +271,14 @@ export class PrismaClient {
     const throwing = project(
       `export default { schema: 'schema.prisma', count: 1, client: () => { throw new Error('no engine') } }\n`,
     )
-    expect(failure(await run({}, throwing))).toContain('`client` threw: no engine')
+    expect(failure(await run({}, throwing))).toBe(
+      'Cause([Fail(SeedDatabaseError: `client` threw: no engine)])',
+    )
     const wrong = project(
       `export default { schema: 'schema.prisma', count: 1, client: () => ({ not: 'a client' }) }\n`,
     )
-    expect(failure(await run({}, wrong))).toContain(
-      '`client` must return a Prisma Client: an object with $transaction, $executeRawUnsafe and $disconnect.',
+    expect(failure(await run({}, wrong))).toBe(
+      'Cause([Fail(SeedDatabaseError: `client` must return a Prisma Client: an object with $transaction, $executeRawUnsafe and $disconnect.\n   Write `client: () => new PrismaClient({ adapter })` in hekireki.config.ts.)])',
     )
   })
 
@@ -353,30 +353,30 @@ CREATE TABLE "Post" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "title" TE
 
   it('explains a missing schema, a schema Prisma rejects, an unknown locale and a provider it cannot write', async () => {
     const dir = project(null)
-    expect(failure(await run({ schema: 'nope.prisma' }, dir))).toContain(
-      'Schema not found: nope.prisma',
+    expect(failure(await run({ schema: 'nope.prisma' }, dir))).toBe(
+      'Cause([Fail(SeedConfigError: Schema not found: nope.prisma\n   Check --schema or the `schema` option of hekireki.config.ts.)])',
     )
-    expect(failure(await run({ output: 'seed.sql', locale: 'xx' }, dir))).toContain(
-      'Unknown faker locale: xx.',
+    expect(failure(await run({ output: 'seed.sql', locale: 'xx' }, dir))).toBe(
+      'Cause([Fail(SeedConfigError: Unknown faker locale: xx.\n   Use one of af_ZA, ar, az, base, bn_BD, cs_CZ, cy, da, de, de_AT, de_CH, dv, el, en, en_AU, en_AU_ocker, en_BORK, en_CA, en_GB, en_GH, en_HK, en_IE, en_IN, en_NG, en_NP, en_US, en_ZA, eo, es, es_MX, fa, fi, fr, fr_BE, fr_CA, fr_CH, fr_LU, fr_SN, he, hr, hu, hy, id_ID, it, ja, ka_GE, ko, ku_ckb, ku_kmr_latin, lv, mk, mn_MN_cyrl, nb_NO, ne, nl, nl_BE, pl, pt_BR, pt_PT, ro, ro_MD, ru, sk, sl_SI, sr_RS_latin, sv, ta_IN, th, tr, uk, ur, uz_UZ_latin, vi, yo_NG, zh_CN, zh_TW, zu_ZA.)])',
     )
     const empty = mkdtempSync(path.join(tmpdir(), 'hekireki-seed-empty-'))
     dirs.push(empty)
-    expect(failure(await run({ output: 'seed.sql' }, empty))).toContain(
-      'No Prisma schema found (looked for `schema` in prisma.config.ts, then prisma/schema.prisma, schema.prisma).',
+    expect(failure(await run({ output: 'seed.sql' }, empty))).toBe(
+      'Cause([Fail(SeedConfigError: No Prisma schema found (looked for `schema` in prisma.config.ts, then prisma/schema.prisma, schema.prisma).\n   Pass --schema <path> or set `schema` in hekireki.config.ts.)])',
     )
     const broken = project(null, 'model User {\n  id Int\n}\n')
-    expect(failure(await run({ output: 'seed.sql' }, broken))).toContain(
-      'Error validating model "User"',
+    expect(failure(await run({ output: 'seed.sql' }, broken))).toBe(
+      `Cause([Fail(SeedConfigError: error: Error validating model "User": Each model must have at least one unique criteria that has only required fields. Either mark a single field with \`@id\`, \`@unique\` or add a multi field criterion with \`@@id([])\` or \`@@unique([])\` to the model.\n  -->  ${broken}/schema.prisma:1\n   | \n   | \n 1 | model User {\n 2 |   id Int\n 3 | }\n   | \n\nValidation Error Count: 1)])`,
     )
     const mongo = project(
       null,
       'datasource db {\n  provider = "mongodb"\n}\n\nmodel User {\n  id String @id @map("_id")\n}\n',
     )
-    expect(failure(await run({ output: 'seed.sql' }, mongo))).toContain(
-      'Cannot write SQL for datasource provider "mongodb".\n   Supported: postgresql, cockroachdb, mysql, sqlite.',
+    expect(failure(await run({ output: 'seed.sql' }, mongo))).toBe(
+      'Cause([Fail(SeedConfigError: Cannot write SQL for datasource provider "mongodb".\n   Supported: postgresql, cockroachdb, mysql, sqlite.)])',
     )
-    expect(failure(await run({ url: 'mongodb://localhost/x' }, mongo))).toContain(
-      'Cannot seed for datasource provider "mongodb".',
+    expect(failure(await run({ url: 'mongodb://localhost/x' }, mongo))).toBe(
+      'Cause([Fail(SeedConfigError: Cannot seed for datasource provider "mongodb".\n   Supported: postgresql, cockroachdb, mysql, sqlite.)])',
     )
   })
 })

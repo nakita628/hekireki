@@ -209,7 +209,7 @@ const TARGETS: readonly Target[] = [
           (run.queries ?? []).map(async (query) => {
             const [found] = await connection.query(query)
             const flat: readonly unknown[] = Array.isArray(found) ? found.flat() : []
-            return flat.filter(isRow)
+            return flat.filter((row) => isRow(row))
           }),
         )
         await connection.query(run.script)
@@ -225,7 +225,7 @@ const TARGETS: readonly Target[] = [
       try {
         const [found] = await connection.query(sql)
         const flat: readonly unknown[] = Array.isArray(found) ? found.flat() : []
-        return flat.filter(isRow)
+        return flat.filter((row) => isRow(row))
       } finally {
         await connection.end()
       }
@@ -703,7 +703,11 @@ for (const target of TARGETS) {
         target.isolate(base, names.old),
       )
       expect(status).toBe(0)
-      expect(report.summary).toMatchObject({
+      expect({
+        blocking: report.summary.blocking,
+        warning: report.summary.warning,
+        failed: report.summary.failed,
+      }).toStrictEqual({
         blocking: 0,
         warning: target.dialect === 'mysql' ? 2 : 3,
         failed: 0,

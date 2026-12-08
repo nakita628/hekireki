@@ -217,8 +217,31 @@ class Bare extends Model
     })
 
     const [file] = eloquentModelFiles([introspected], 'App')
-    expect(file?.fileName).toBe('StoreSetting.php')
-    expect(file?.code).toContain('class StoreSetting extends Model')
+    expect(file).toStrictEqual({
+      fileName: 'StoreSetting.php',
+      code: `<?php
+
+namespace App;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class StoreSetting extends Model
+{
+    protected $table = 'store_setting';
+
+    protected $primaryKey = 'key';
+
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'key',
+    ];
+}`,
+    })
   })
 
   it('emits nothing for a schema without models or enums', () => {
@@ -376,7 +399,28 @@ model Deployment {
     const [file] = eloquentModelFiles(deployment.models, 'App', deployment.enums, {
       provider: 'postgresql',
     })
-    expect(file?.code).toContain("    protected $attributes = [\n        'id' => 1,\n    ];")
-    expect(file?.code).toContain('    public $incrementing = false;')
+    expect(file?.code).toBe(`<?php
+
+namespace App;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Deployment extends Model
+{
+    protected $table = 'Deployment';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+        'logo',
+    ];
+
+    protected $attributes = [
+        'id' => 1,
+    ];
+}`)
   })
 })

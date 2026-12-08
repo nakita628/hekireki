@@ -25,10 +25,6 @@ model Post {
 
 const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-schema-sql-'))
 
-afterAll(() => {
-  rmSync(dir, { recursive: true, force: true })
-})
-
 // The native engine reads the files from where they are, so each schema is written out.
 function filesOf(provider: string) {
   const file = path.join(dir, `${provider}.prisma`)
@@ -46,21 +42,46 @@ function run(provider: string, dialect: 'postgresql' | 'mysql' | 'sqlite') {
 }
 
 describe('schemaSql', () => {
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
   it('writes PostgreSQL with no database behind it, a statement each', async () => {
     const statements = await run('postgresql', 'postgresql')
-    expect(statements[0]).toBe('CREATE SCHEMA IF NOT EXISTS "public";')
-    expect(statements).toContain('CREATE UNIQUE INDEX "User_email_key" ON "User"("email");')
-    expect(statements.at(-1)).toBe(
-      'ALTER TABLE "Post" ADD CONSTRAINT "Post_authorId_fkey" FOREIGN KEY ("authorId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;',
-    )
     // The engine's `-- CreateTable` heading is not part of the statement.
-    expect(statements.some((statement) => statement.includes('--'))).toBe(false)
+    expect(statements).toStrictEqual([
+      'CREATE SCHEMA IF NOT EXISTS "public";',
+      `CREATE TABLE "User" (
+    "id" SERIAL NOT NULL,
+    "email" TEXT NOT NULL,
+
+    CONSTRAINT "User_pkey" PRIMARY KEY ("id")
+);`,
+      `CREATE TABLE "Post" (
+    "id" SERIAL NOT NULL,
+    "authorId" INTEGER NOT NULL,
+
+    CONSTRAINT "Post_pkey" PRIMARY KEY ("id")
+);`,
+      'CREATE UNIQUE INDEX "User_email_key" ON "User"("email");',
+      'ALTER TABLE "Post" ADD CONSTRAINT "Post_authorId_fkey" FOREIGN KEY ("authorId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;',
+    ])
   })
 
   it('writes SQLite, the foreign key inside the table', async () => {
     const statements = await run('sqlite', 'sqlite')
-    expect(statements[0]).toMatch(/^CREATE TABLE "User" \(/u)
-    expect(statements[1]).toContain('CONSTRAINT "Post_authorId_fkey" FOREIGN KEY ("authorId")')
+    expect(statements).toStrictEqual([
+      `CREATE TABLE "User" (
+    "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    "email" TEXT NOT NULL
+);`,
+      `CREATE TABLE "Post" (
+    "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    "authorId" INTEGER NOT NULL,
+    CONSTRAINT "Post_authorId_fkey" FOREIGN KEY ("authorId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);`,
+      'CREATE UNIQUE INDEX "User_email_key" ON "User"("email");',
+    ])
   })
 
   // oxlint-disable-next-line jest/no-done-callback -- vitest's test context, for skip(): the engine is looked up asynchronously
@@ -70,7 +91,25 @@ describe('schemaSql', () => {
     )
     context.skip(binary === null, 'no native schema engine installed')
     const statements = await run('mysql', 'mysql')
-    expect(statements[0]).toMatch(/^CREATE TABLE `User` \(/u)
-    expect(statements.at(-1)).toMatch(/^ALTER TABLE `Post` ADD CONSTRAINT `Post_authorId_fkey`/u)
+    expect(statements).toStrictEqual([
+      [
+        'CREATE TABLE `User` (',
+        '    `id` INTEGER NOT NULL AUTO_INCREMENT,',
+        '    `email` VARCHAR(191) NOT NULL,',
+        '',
+        '    UNIQUE INDEX `User_email_key`(`email`),',
+        '    PRIMARY KEY (`id`)',
+        ') DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;',
+      ].join('\n'),
+      [
+        'CREATE TABLE `Post` (',
+        '    `id` INTEGER NOT NULL AUTO_INCREMENT,',
+        '    `authorId` INTEGER NOT NULL,',
+        '',
+        '    PRIMARY KEY (`id`)',
+        ') DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;',
+      ].join('\n'),
+      'ALTER TABLE `Post` ADD CONSTRAINT `Post_authorId_fkey` FOREIGN KEY (`authorId`) REFERENCES `User`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;',
+    ])
   })
 })

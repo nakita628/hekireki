@@ -928,7 +928,7 @@ for (const target of TARGETS) {
         '../new.prisma',
         '--script',
       ])
-      expect({ status: written.status, out: written.out }).toMatchObject({ status: 0 })
+      expect(written.status, written.out).toBe(0)
       const migration = written.stdout
         .split('\n')
         .filter((line) => !line.startsWith('Loaded Prisma config'))
@@ -940,7 +940,7 @@ for (const target of TARGETS) {
         [cli, 'migrate', 'check', '--schema', 'new.prisma', '--url', url, '--json'],
         work,
       )
-      expect({ status: checked.status, out: checked.out }).toMatchObject({ status: 0 })
+      expect(checked.status, checked.out).toBe(0)
       if (input.fixes !== undefined) {
         const report: {
           readonly fixes: readonly { readonly subject: string; readonly rows: number }[]
@@ -965,12 +965,14 @@ for (const target of TARGETS) {
         ],
         work,
       )
-      expect({ status: planned.status, out: planned.out }).toMatchObject({ status: 0 })
+      expect(planned.status, planned.out).toBe(0)
       const plan = readFileSync(join(work, 'plan.sql'), 'utf8')
       // Prisma's comments where they were, and none added but the marker.
       expect(commentsOf(plan)).toStrictEqual(['-- hekireki migrate plan', ...commentsOf(migration)])
       if (target.dialect === 'postgresql') {
-        expect(plan).toMatch(/^DO \$hekireki\$$/mu)
+        expect(plan.split('\n').filter((line) => line === 'DO $hekireki$')).toStrictEqual([
+          'DO $hekireki$',
+        ])
       }
       await target.exec(url, name, plan)
       const drift = diff(work, url, [
@@ -979,7 +981,7 @@ for (const target of TARGETS) {
         '../new.prisma',
         '--exit-code',
       ])
-      expect({ status: drift.status, out: drift.out }).toMatchObject({ status: 0 })
+      expect(drift.status, drift.out).toBe(0)
     }
 
     for (const scenario of SCENARIOS) {
@@ -991,7 +993,7 @@ for (const target of TARGETS) {
         const datasource = `datasource db {\n  provider = "${target.dialect}"\n}\n\n`
         writeFileSync(join(work, 'old.prisma'), `${datasource}${scenario.old}\n`)
         const pushed = run(prisma, ['db', 'push', '--schema', 'old.prisma', '--url', url], work)
-        expect({ status: pushed.status, out: pushed.out }).toMatchObject({ status: 0 })
+        expect(pushed.status, pushed.out).toBe(0)
         await target.exec(url, name, scenario.rows(q).join(';\n'))
         await migrate({
           work,
@@ -1059,7 +1061,7 @@ model Account {
         `datasource db {\n  provider = "${target.dialect}"\n}\n\n${v1}\n`,
       )
       const pushed = run(prisma, ['db', 'push', '--schema', 'v1.prisma', '--url', url], first)
-      expect({ status: pushed.status, out: pushed.out }).toMatchObject({ status: 0 })
+      expect(pushed.status, pushed.out).toBe(0)
       await target.exec(
         url,
         name,

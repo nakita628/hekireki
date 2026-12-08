@@ -25,7 +25,7 @@ function verticals(routes: readonly Route[]): readonly Stretch[] {
   return routes.flatMap((points, route) =>
     points.flatMap((a, index) => {
       const b = points[index + 1]
-      if (!(b && a.x === b.x && a.y !== b.y)) return []
+      if (!(b !== undefined && a.x === b.x && a.y !== b.y)) return []
       const before = points[index - 1]
       const after = points[index + 2]
       const free =
@@ -248,9 +248,9 @@ export function separateRoutes(routes: readonly Route[], cards: readonly Box[]):
   // each pass having settled at least one of them.
   const settle = (current: readonly Route[], passes: number): readonly Route[] => {
     const next = spreadVertical(
-      spreadVertical(current, cards).map((points) => points.map(transposed)),
+      spreadVertical(current, cards).map((points) => points.map((point) => transposed(point))),
       across,
-    ).map((points) => points.map(transposed))
+    ).map((points) => points.map((point) => transposed(point)))
     const moved = next.some((points, route) =>
       points.some((point, index) => {
         const before = current[route]?.[index]

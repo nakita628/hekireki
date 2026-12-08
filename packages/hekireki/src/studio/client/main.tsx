@@ -21,7 +21,7 @@ declare module '@tanstack/router-core' {
 }
 
 const rootElement = document.getElementById('root')
-if (!rootElement) {
+if (rootElement === null) {
   throw new Error('Root element not found')
 }
 

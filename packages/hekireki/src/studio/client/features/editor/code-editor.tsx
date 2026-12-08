@@ -109,7 +109,7 @@ export function CodeEditor({
       latest.current.onCursorLine(event.position.lineNumber)
     })
     const model = editor.getModel()
-    if (model) analyze(model)
+    if (model !== null) analyze(model)
     if (revealLine !== null) {
       editor.setPosition({ lineNumber: revealLine, column: 1 })
       editor.revealLineInCenter(revealLine)

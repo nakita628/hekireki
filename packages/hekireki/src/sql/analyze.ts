@@ -690,7 +690,7 @@ function isAggregateCall(expr: Expr): boolean {
 /** Whether an aggregate appears anywhere in the expression (outside subqueries). */
 function hasAggregate(expr: Expr): boolean {
   if (isAggregateCall(expr)) return true
-  return childExpressions(expr).some(hasAggregate)
+  return childExpressions(expr).some((child) => hasAggregate(child))
 }
 
 type ExprOf<K extends Expr['type']> = Extract<Expr, { readonly type: K }>
@@ -758,10 +758,10 @@ function subqueriesOf(expr: Expr): readonly Query[] {
     return [
       ...(expr.subquery === null ? [] : [expr.subquery]),
       ...(expr.expr.type === 'column' ? [] : subqueriesOf(expr.expr)),
-      ...(expr.list ?? []).flatMap(subqueriesOf),
+      ...(expr.list ?? []).flatMap((item) => subqueriesOf(item)),
     ]
   }
-  return childExpressions(expr).flatMap(subqueriesOf)
+  return childExpressions(expr).flatMap((child) => subqueriesOf(child))
 }
 
 type Typing = {
@@ -1257,7 +1257,7 @@ function tableRelation(
 ): FromResult {
   const cte = scope.ctes.get(item.table.name.toLowerCase()) ?? findCte(scope.outer, item.table.name)
   const alias = item.alias ?? item.table.name
-  if (cte !== null && cte !== undefined && item.table.schema === null) {
+  if (cte !== null && item.table.schema === null) {
     const relation: Relation = {
       key: alias.toLowerCase(),
       display: alias,
@@ -1820,7 +1820,7 @@ function projectDetails(columns: readonly Resolved[]) {
 
 function aggregateCalls(expr: Expr): readonly Extract<Expr, { type: 'call' }>[] {
   if (expr.type === 'call' && isAggregateCall(expr)) return [expr]
-  return childExpressions(expr).flatMap(aggregateCalls)
+  return childExpressions(expr).flatMap((child) => aggregateCalls(child))
 }
 
 function buildBody(
@@ -2400,7 +2400,7 @@ function paramsTypeOf(params: readonly Parameter[]) {
   if (named) {
     return `{ ${params.map((param) => `${param.placeholder.slice(1)}: ${entry(param)}`).join('; ')} }`
   }
-  return `[${params.map(entry).join(', ')}]`
+  return `[${params.map((param) => entry(param)).join(', ')}]`
 }
 
 function finish(

@@ -612,7 +612,10 @@ export function hoverSchema(input: z.infer<typeof PositionParamsInput>) {
     )
     return hover === undefined
       ? { contents: null, range: null }
-      : { contents: markdownOf(hover.contents), range: hover.range ? rangeOf(hover.range) : null }
+      : {
+          contents: markdownOf(hover.contents),
+          range: hover.range === undefined ? null : rangeOf(hover.range),
+        }
   })
 }
 

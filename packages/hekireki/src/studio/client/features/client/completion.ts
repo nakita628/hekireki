@@ -237,14 +237,20 @@ const MODEL_KEYS: {
     ['some', 'every', 'none'].map((label) => argument(label, `${model.name}WhereInput`)),
   select: (model) => [...model.fields.map(fieldSuggestion), argument('_count', 'relation counts')],
   include: (model) => [
-    ...model.fields.filter((field) => field.kind === 'object').map(fieldSuggestion),
+    ...model.fields
+      .filter((field) => field.kind === 'object')
+      .map((field) => fieldSuggestion(field)),
     argument('_count', 'relation counts'),
   ],
   count: () => [argument('select', 'the relations to count')],
   countFields: (model) =>
-    model.fields.filter((field) => field.kind === 'object' && field.isList).map(fieldSuggestion),
-  omit: (model) => model.fields.filter((field) => field.kind !== 'object').map(fieldSuggestion),
-  fields: (model) => model.fields.filter((field) => field.kind !== 'object').map(fieldSuggestion),
+    model.fields
+      .filter((field) => field.kind === 'object' && field.isList)
+      .map((field) => fieldSuggestion(field)),
+  omit: (model) =>
+    model.fields.filter((field) => field.kind !== 'object').map((field) => fieldSuggestion(field)),
+  fields: (model) =>
+    model.fields.filter((field) => field.kind !== 'object').map((field) => fieldSuggestion(field)),
   orderBy: (model) => model.fields.map(fieldSuggestion),
   data: (model) => model.fields.map(fieldSuggestion),
   nested: (model) =>

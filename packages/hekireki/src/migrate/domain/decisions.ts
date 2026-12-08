@@ -270,7 +270,7 @@ function composite(decision: z.infer<typeof Decision>) {
 /** The records a model's decisions land in: one per field, one per relation, and the keys spanning fields. */
 function modelFix(decisions: z.infer<typeof Decisions>): ModelFixes {
   const relations = decisions.filter((decision) => decision.kind === 'foreign-key')
-  const composites = decisions.filter(composite)
+  const composites = decisions.filter((decision) => composite(decision))
   const fields = decisions.filter(
     (decision) => decision.kind !== 'foreign-key' && !composite(decision),
   )

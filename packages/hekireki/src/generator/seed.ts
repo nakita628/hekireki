@@ -8,7 +8,7 @@ function fieldEntry(field: DMMF.Field, declaration: boolean) {
   const list = declaration ? 'readonly ' : ''
   const owning =
     field.kind === 'object' && (field.relationFromFields ?? []).length > 0
-      ? `; ${key}relationFromFields: ${list}[${(field.relationFromFields ?? []).map(tsString).join(', ')}]`
+      ? `; ${key}relationFromFields: ${list}[${(field.relationFromFields ?? []).map((name) => tsString(name)).join(', ')}]`
       : ''
   const relation =
     field.kind === 'object' && field.relationName !== undefined
@@ -41,7 +41,7 @@ function modelEntries(datamodel: DMMF.Datamodel, declaration: boolean) {
   return datamodel.models
     .map((model) => {
       const uniques = uniqueSets(model)
-        .map((set) => `${list}[${set.map(tsString).join(', ')}]`)
+        .map((set) => `${list}[${set.map((name) => tsString(name)).join(', ')}]`)
         .join(', ')
       return `{ ${key}name: ${tsString(model.name)}${sep} ${key}fields: ${list}[${model.fields.map((field) => fieldEntry(field, declaration)).join(', ')}]${sep} ${key}uniques: ${list}[${uniques}] }`
     })

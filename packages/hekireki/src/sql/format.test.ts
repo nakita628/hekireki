@@ -96,9 +96,45 @@ FROM
     OFFSET
       ?
   ) AS \`sub\``)
-    expect(formatted(CORPUS[2][1], 'postgresql')).toContain(`  LEFT JOIN LATERAL (
+    expect(formatted(CORPUS[2][1], 'postgresql')).toBe(`SELECT
+  "t1"."id",
+  "t1"."email",
+  COALESCE("User_posts"."__prisma_data__", '[]') AS "posts"
+FROM
+  "public"."User" AS "t1"
+  LEFT JOIN LATERAL (
     SELECT
-      COALESCE(JSONB_AGG("__prisma_data__"), '[]') AS "__prisma_data__"`)
+      COALESCE(JSONB_AGG("__prisma_data__"), '[]') AS "__prisma_data__"
+    FROM
+      (
+        SELECT
+          "t4"."__prisma_data__"
+        FROM
+          (
+            SELECT
+              JSONB_BUILD_OBJECT('title', "t3"."title") AS "__prisma_data__",
+              "t3"."id"
+            FROM
+              (
+                SELECT
+                  "t2".*
+                FROM
+                  "public"."Post" AS "t2"
+                WHERE
+                  "t1"."id" = "t2"."authorId"
+                  AND "t2"."published" = $1
+              ) AS "t3"
+          ) AS "t4"
+        ORDER BY
+          "t4"."id" ASC
+      ) AS "t5"
+  ) AS "User_posts" ON true
+WHERE
+  "t1"."email" LIKE $2
+ORDER BY
+  "t1"."id" ASC
+OFFSET
+  $3`)
   })
 
   it.each(CORPUS)('changes nothing but whitespace in [%s] %s', (dialect, sql) => {

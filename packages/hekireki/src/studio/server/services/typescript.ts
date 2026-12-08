@@ -164,7 +164,7 @@ export function createTypeChecker(input: z.infer<typeof CreateTypeCheckerInput>)
       const { source, reason } = clientSource(generators)
       if (source === null) {
         return yield* new ClientUnavailableError({
-          reason: `Prisma Client not found: ${reason ?? 'unknown'}.\n   Add a \`prisma-client\` generator to the schema and run \`prisma generate\`.`,
+          reason: `Prisma Client not found: ${reason}.\n   Add a \`prisma-client\` generator to the schema and run \`prisma generate\`.`,
         })
       }
       const legacy = source === '@prisma/client'

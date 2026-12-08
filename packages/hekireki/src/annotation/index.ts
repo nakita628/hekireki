@@ -1,6 +1,6 @@
 export function parseRelation(line: string) {
   const match = line.trim().match(/^@relation\s+(\w+)\.(\w+)\s+(\w+)\.(\w+)\s+(\w+-to-\w+)$/u)
-  if (!match) return null
+  if (match === null) return null
   const [, fromModel = '', fromField = '', toModel = '', toField = '', type = ''] = match
   return { fromModel, fromField, toModel, toField, type }
 }

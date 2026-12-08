@@ -11,11 +11,11 @@ import { parseSchemaFiles, readSchemaFiles } from './load.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
+function removeDirs() {
   for (const dir of dirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true })
   }
-})
+}
 
 /** What a run that has to succeed gave, or the failure thrown. */
 function loadedValue<A>(
@@ -53,6 +53,8 @@ const POST = `model Post {
 `
 
 describe('readSchemaFiles', () => {
+  afterEach(removeDirs)
+
   it('keeps an absolute path for a schema outside the working directory', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-studio-'))
     dirs.push(dir)
@@ -129,6 +131,8 @@ describe('readSchemaFiles', () => {
 })
 
 describe('parseSchemaFiles', () => {
+  afterEach(removeDirs)
+
   it('parses multiple files as one datamodel, with the provider', async () => {
     const result = await run(
       parseSchemaFiles({

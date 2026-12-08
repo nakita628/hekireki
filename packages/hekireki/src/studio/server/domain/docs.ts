@@ -194,6 +194,19 @@ function clientNames(
   }
 }
 
+// The client schema's type lists as Prisma answers them. Its own types call the output and enum
+// lists required, yet a schema with a datasource and no models parses with them left out.
+type SchemaTypeLists = {
+  readonly outputObjectTypes: {
+    readonly model?: readonly DMMF.OutputType[]
+    readonly prisma?: readonly DMMF.OutputType[]
+  }
+  readonly enumTypes: {
+    readonly model?: readonly DMMF.SchemaEnum[]
+    readonly prisma?: readonly DMMF.SchemaEnum[]
+  }
+}
+
 // One operation of a model as the docs show it: what it does, a call, its inputs and its output.
 function operationDoc(input: {
   readonly dmmf: DMMF.Document
@@ -205,7 +218,8 @@ function operationDoc(input: {
 }) {
   const { dmmf, model, name, clientName, singular, plural } = input
   const { description, queryType } = describeOperation(name, singular, plural)
-  const field = (dmmf.schema.outputObjectTypes.prisma ?? [])
+  const lists: SchemaTypeLists = dmmf.schema
+  const field = (lists.outputObjectTypes.prisma ?? [])
     .find((t) => t.name === queryType)
     ?.fields.find((f) => f.name === clientName)
   return {
@@ -219,7 +233,7 @@ function operationDoc(input: {
         required: arg.isRequired,
       })) ?? null,
     output: {
-      type: field ? field.outputType.type : null,
+      type: field !== undefined ? field.outputType.type : null,
       required: field?.isNullable !== true,
       list: field?.outputType.isList ?? false,
     },
@@ -240,6 +254,7 @@ function operationDoc(input: {
  */
 export function makeDocs(input: z.infer<typeof MakeDocsInput>) {
   const { dmmf } = input
+  const lists: SchemaTypeLists = dmmf.schema
   const operationsOf = new Map(dmmf.mappings.modelOperations.map((m) => [m.model, m]))
   const models = dmmf.datamodel.models.map((model) => {
     const singular = capitalize(model.name)
@@ -250,7 +265,9 @@ export function makeDocs(input: z.infer<typeof MakeDocsInput>) {
       documentation: model.documentation ?? null,
       // Same rows as the original page: `@@unique` from uniqueFields, `@@index` from uniqueIndexes.
       directives: [
-        ...(model.primaryKey ? [{ name: '@@id', values: [...model.primaryKey.fields] }] : []),
+        ...(model.primaryKey !== null
+          ? [{ name: '@@id', values: [...model.primaryKey.fields] }]
+          : []),
         ...model.uniqueFields.map((fields) => ({ name: '@@unique', values: [...fields] })),
         ...model.uniqueIndexes.map((index) => ({ name: '@@index', values: [...index.fields] })),
       ],
@@ -281,8 +298,8 @@ export function makeDocs(input: z.infer<typeof MakeDocsInput>) {
     // A schema with a datasource and no models parses, and Prisma leaves these out of its DMMF
     // rather than answering with empty lists.
     outputTypes: [
-      ...(dmmf.schema.outputObjectTypes.model ?? []),
-      ...(dmmf.schema.outputObjectTypes.prisma ?? []).filter(
+      ...(lists.outputObjectTypes.model ?? []),
+      ...(lists.outputObjectTypes.prisma ?? []).filter(
         (t) => t.name !== 'Query' && t.name !== 'Mutation',
       ),
     ].map((type) => ({
@@ -294,9 +311,8 @@ export function makeDocs(input: z.infer<typeof MakeDocsInput>) {
         nullable: field.isNullable !== true,
       })),
     })),
-    enumTypes: [
-      ...(dmmf.schema.enumTypes.model ?? []),
-      ...(dmmf.schema.enumTypes.prisma ?? []),
-    ].map((type) => ({ name: type.name, values: [...type.values] })),
+    enumTypes: [...(lists.enumTypes.model ?? []), ...(lists.enumTypes.prisma ?? [])].map(
+      (type) => ({ name: type.name, values: [...type.values] }),
+    ),
   }
 }

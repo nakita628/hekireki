@@ -53,7 +53,7 @@ function returnsSomething(fn) {
 // Whether a doc holds every one of `needles`.
 function holdsAll(doc, needles) {
   const lacks = (needle) => !doc.includes(needle)
-  return !needles.some(lacks)
+  return !needles.some((needle) => lacks(needle))
 }
 
 // The tags a layer asks for that a function's TSDoc lacks, as they read in the message.

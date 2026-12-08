@@ -10,12 +10,6 @@ import { startStudioServer } from './start.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 function setup() {
   const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-studio-start-'))
   dirs.push(dir)
@@ -54,6 +48,12 @@ function addressPort(server: { address: () => unknown }) {
 }
 
 describe('startStudioServer', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('serves the API on loopback until the scope closes', async () => {
     const { dir, schemaPath } = setup()
     const result = await Effect.runPromise(
@@ -97,13 +97,13 @@ describe('startStudioServer', () => {
         }),
       ).pipe(Effect.provide(NodeFileSystem.layer)),
     )
-    expect(result.html).toContain('<title>Studio</title>')
+    expect(result.html).toBe('<!doctype html><title>Studio</title>')
     expect(result.database.connected).toBe(false)
   })
 
   it('fails with ServerListenError when the port is taken', async () => {
     const { dir, schemaPath } = setup()
-    const exit = await Effect.runPromise(
+    const { exit, port } = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const first = yield* startStudioServer({
@@ -112,27 +112,32 @@ describe('startStudioServer', () => {
             staticDir: dir,
             databaseUrl: null,
           })
-          return yield* Effect.exit(
+          const taken = addressPort(first.server)
+          const second = yield* Effect.exit(
             startStudioServer({
               schemaPath,
-              port: addressPort(first.server),
+              port: taken,
               staticDir: dir,
               databaseUrl: null,
             }),
           )
+          return { exit: second, port: taken }
         }),
       ).pipe(Effect.provide(NodeFileSystem.layer)),
     )
-    expect(String(causeOf(exit))).toContain('EADDRINUSE')
+    expect(String(causeOf(exit))).toBe(
+      `Cause([Fail(ServerListenError: listen EADDRINUSE: address already in use 127.0.0.1:${port})])`,
+    )
   })
 
   it('fails with SchemaLoadError for a missing schema', async () => {
     const { dir } = setup()
+    const missing = path.join(dir, 'nope.prisma')
     const exit = await Effect.runPromise(
       Effect.scoped(
         Effect.exit(
           startStudioServer({
-            schemaPath: path.join(dir, 'nope.prisma'),
+            schemaPath: missing,
             port: 0,
             staticDir: dir,
             databaseUrl: null,
@@ -140,6 +145,8 @@ describe('startStudioServer', () => {
         ),
       ).pipe(Effect.provide(NodeFileSystem.layer)),
     )
-    expect(String(exit)).toContain('Schema not found')
+    expect(String(exit)).toBe(
+      `Failure(Cause([Fail(SchemaLoadError: Schema not found: ${missing}\n   NotFound: FileSystem.stat (${missing}))]))`,
+    )
   })
 })

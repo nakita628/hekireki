@@ -114,7 +114,7 @@ function loadClient(input: z.infer<typeof LoadClientInput>) {
     }
     if (!isStudioClient(found.client)) {
       return yield* new ClientUnavailableError({
-        reason: `${found.source ?? 'The client'} does not export a Prisma Client with $on, $transaction and $disconnect.`,
+        reason: `${found.source} does not export a Prisma Client with $on, $transaction and $disconnect.`,
       })
     }
     found.client.$on('query', (event) => {
@@ -123,7 +123,7 @@ function loadClient(input: z.infer<typeof LoadClientInput>) {
       const { query, params, duration } = result.data
       input.onQuery({ sql: query, params, durationMs: duration })
     })
-    return { client: found.client, source: found.source ?? 'generated' }
+    return { client: found.client, source: found.source }
   }).pipe(withTypeScriptImports)
 }
 

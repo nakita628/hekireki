@@ -95,15 +95,24 @@ describe('queryExamples', () => {
   })
 
   it('finds a row by its compound key under the name Prisma gives it', () => {
-    expect(codes('Follow')).toContain(
+    expect(codes('Follow')).toStrictEqual([
+      'await prisma.follow.findMany()',
+      'await prisma.follow.count()',
       "await prisma.follow.findUnique({ where: { followerId_followingId: { followerId: 'example', followingId: 'example' } } })",
-    )
+      "await prisma.follow.create({ data: { followerId: 'example', followingId: 'example' } })",
+      "await prisma.follow.update({ where: { followerId_followingId: { followerId: 'example', followingId: 'example' } }, data: { since: new Date('2026-01-01T00:00:00.000Z') } })",
+      "await prisma.follow.delete({ where: { followerId_followingId: { followerId: 'example', followingId: 'example' } } })",
+    ])
   })
 
   it('finds a row by a compound unique when there is no key', () => {
-    expect(codes('Tagging')).toContain(
+    expect(codes('Tagging')).toStrictEqual([
+      'await prisma.tagging.findMany()',
+      'await prisma.tagging.count()',
       'await prisma.tagging.findUnique({ where: { postId_tagId: { postId: 1, tagId: 1 } } })',
-    )
+      'await prisma.tagging.create({ data: { postId: 1, tagId: 1 } })',
+      'await prisma.tagging.delete({ where: { postId_tagId: { postId: 1, tagId: 1 } } })',
+    ])
   })
 
   it('finds a row by the one field of a single-field @@id, as Prisma Client takes it', () => {
@@ -126,8 +135,12 @@ describe('queryExamples', () => {
   })
 
   it('leaves out a create for a model with a required field it has no value for', () => {
-    expect(codes('Shape')).not.toContain(expect.stringContaining('create('))
-    expect(codes('Shape')).toContain('await prisma.shape.delete({ where: { id: 1 } })')
+    expect(codes('Shape')).toStrictEqual([
+      'await prisma.shape.findMany()',
+      'await prisma.shape.count()',
+      'await prisma.shape.findUnique({ where: { id: 1 } })',
+      'await prisma.shape.delete({ where: { id: 1 } })',
+    ])
   })
 
   it('carries the same values in the request the SQL is compiled from', () => {

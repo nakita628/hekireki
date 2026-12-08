@@ -95,7 +95,7 @@ export function ddlBySubject(statements: readonly string[]) {
       const name = pattern.exec(statement)?.[2]
       return name === undefined ? null : `${kind}:${name}`
     }).find((key) => key !== null)
-    return subject === undefined || subject === null ? [] : [[subject, statement] as const]
+    return subject === undefined ? [] : [[subject, statement] as const]
   })
   return new Map(
     [...Map.groupBy(keyed, ([key]) => key)].map(([key, entries]) => [
@@ -138,7 +138,7 @@ function fieldsOf(model: Model) {
         ...(field.default === null ? [] : [inline(field.default)]),
         ...(field.isUpdatedAt ? [inline('@updatedAt')] : []),
       ].join(' ')
-      return `| ${[name, typeOf(field), constraintsOf(field, model), defaults, field.documentation ?? ''].map(cell).join(' | ')} |`
+      return `| ${[name, typeOf(field), constraintsOf(field, model), defaults, field.documentation ?? ''].map((text) => cell(text)).join(' | ')} |`
     })
   return [
     '| Field | Type | Constraints | Default | Description |',
@@ -238,7 +238,7 @@ function modelSection(
     ...(model.documentation === null ? [] : [model.documentation]),
   ].join(' ')
   const related = relations.some((r) => r.from.model === model.name || r.to.model === model.name)
-  const indexes = (model.indexes ?? []).map((index) => `- ${inline(index.attribute)}`)
+  const indexes = model.indexes.map((index) => `- ${inline(index.attribute)}`)
   return [
     heading('model', model.name),
     ...(intro === '' ? [] : [intro]),

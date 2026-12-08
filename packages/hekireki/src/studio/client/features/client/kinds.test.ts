@@ -6,7 +6,7 @@ describe('completionKindOf', () => {
   it('shows what TypeScript lists with the Monaco kind of the same name', () => {
     expect(
       ['property', 'method', 'function', 'const', 'let', 'enum member', 'keyword', 'class'].map(
-        completionKindOf,
+        (kind) => completionKindOf(kind),
       ),
     ).toStrictEqual([
       'Property',

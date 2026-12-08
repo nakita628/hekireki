@@ -1,6 +1,12 @@
 import { defineConfig } from 'vite-plus'
 
-import { BASE_RULES, JEST_RULES, LINT_CATEGORIES, LINT_OPTIONS } from '../../lint/oxlint.ts'
+import {
+  BASE_RULES,
+  JEST_RULES,
+  LINT_CATEGORIES,
+  LINT_OPTIONS,
+  RESTRICTED_MATCHERS,
+} from '../../lint/oxlint.ts'
 
 export default defineConfig({
   pack: {
@@ -488,7 +494,8 @@ export default defineConfig({
           // `${...}`; here that is the value under test, not a lost backtick.
           'no-template-curly-in-string': 'off',
           'vitest/no-identical-title': 'error',
-          'vitest/valid-expect': 'error',
+          // The second argument is the message a failure prints (`expect(run.status, run.out)`).
+          'vitest/valid-expect': ['error', { maxArgs: 2 }],
           'vitest/valid-title': 'error',
           'vitest/valid-describe-callback': 'error',
           // An `expect` outside a test case is never run and never reported.
@@ -878,6 +885,17 @@ export default defineConfig({
           'react/no-namespace': 'error',
           'react/style-prop-object': 'error',
           'react/jsx-props-no-spread-multi': 'error',
+          // One spelling each: a named component is a function declaration, a fragment is `<>`.
+          'react/function-component-definition': 'error',
+          'react/jsx-fragments': 'error',
+          // What React Compiler cannot read (eval, with, a shape it rejects) is as a rule code
+          // that has left React's own contract, compiled or not. Its `react/todo` (constructs the
+          // compiler has yet to support, such as try / finally) and `react/rule-suppression`
+          // (the two exhaustive-deps suppressions here carry their reason) describe the compiler
+          // rather than the code, and stay off.
+          'react/syntax': 'error',
+          'react/unsupported-syntax': 'error',
+          'react/invariant': 'error',
           'react/only-export-components': 'error',
           // Accessibility rules outside the correctness category.
           'jsx-a11y/anchor-ambiguous-text': 'error',
@@ -1126,6 +1144,22 @@ export default defineConfig({
         files: ['**/*.test.ts'],
         rules: {
           'no-restricted-imports': 'off',
+        },
+      },
+      {
+        // The SVG renderer is to be replaced by a module, and these tests go with it: until then
+        // they keep naming the element they are about (`toContain('<marker id="one"')`) instead
+        // of being rewritten around whole documents. Only `toContain` is let through.
+        files: ['src/diagram/svg.test.ts'],
+        rules: {
+          'jest/no-restricted-matchers': [
+            'error',
+            Object.fromEntries(
+              Object.entries(RESTRICTED_MATCHERS).filter(
+                ([matcher]) => matcher !== 'toContain' && matcher !== 'not.toContain',
+              ),
+            ),
+          ],
         },
       },
     ],

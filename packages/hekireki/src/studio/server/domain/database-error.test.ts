@@ -4,22 +4,26 @@ import { makeDatabaseErrorMessage } from './database-error.js'
 
 describe('makeDatabaseErrorMessage', () => {
   it('tells the user to migrate when a table is missing', () => {
-    for (const message of [
-      "Table 'studio.posts' doesn't exist",
-      'relation "posts" does not exist',
-      'no such table: posts',
-    ]) {
-      expect(makeDatabaseErrorMessage({ message })).toContain('prisma db push')
-    }
+    expect(makeDatabaseErrorMessage({ message: "Table 'studio.posts' doesn't exist" })).toBe(
+      "Table 'studio.posts' doesn't exist — the database has not been migrated to this schema; run `prisma db push` (or `prisma migrate dev`) with the same DATABASE_URL, then reload.",
+    )
+    expect(makeDatabaseErrorMessage({ message: 'relation "posts" does not exist' })).toBe(
+      'relation "posts" does not exist — the database has not been migrated to this schema; run `prisma db push` (or `prisma migrate dev`) with the same DATABASE_URL, then reload.',
+    )
+    expect(makeDatabaseErrorMessage({ message: 'no such table: posts' })).toBe(
+      'no such table: posts — the database has not been migrated to this schema; run `prisma db push` (or `prisma migrate dev`) with the same DATABASE_URL, then reload.',
+    )
   })
 
   it('tells the user to fill a required column', () => {
     expect(
       makeDatabaseErrorMessage({ message: "Field 'interests' doesn't have a default value" }),
-    ).toContain('fill the field in')
-    expect(
-      makeDatabaseErrorMessage({ message: 'NOT NULL constraint failed: users.email' }),
-    ).toContain('@default')
+    ).toBe(
+      "Field 'interests' doesn't have a default value — the column is required and has no default; fill the field in, or give it a @default in the schema.",
+    )
+    expect(makeDatabaseErrorMessage({ message: 'NOT NULL constraint failed: users.email' })).toBe(
+      'NOT NULL constraint failed: users.email — the column is required and has no default; fill the field in, or give it a @default in the schema.',
+    )
   })
 
   it('leaves other messages alone', () => {

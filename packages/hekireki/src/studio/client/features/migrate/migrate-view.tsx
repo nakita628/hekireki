@@ -103,7 +103,7 @@ function apiDecision(decision: Decision) {
 
 /** The decisions as the API takes them. */
 function decisionList(made: Decisions) {
-  return Object.values(made).map(apiDecision)
+  return Object.values(made).map((decision) => apiDecision(decision))
 }
 
 /** The decisions kept in the project, by what each answers. */
@@ -167,7 +167,7 @@ function isTakenSuggestion(check: Check, renamed: ReadonlySet<string>) {
 /** The checks and decisions the decide section lists, and what the summary says of the rest. */
 function decisionsView(plan: Plan, decisions: Decisions) {
   const toDecide = plan.checks.filter((check) => needsDecision(check, decisions))
-  const answered = new Set(toDecide.map(keyOf))
+  const answered = new Set(toDecide.map((check) => keyOf(check)))
   // Decisions the schema has lost the field or model of: the plan was made without them.
   const unfitKeys = new Set(plan.unfit.map(keyOf))
   // A decision whose check has gone is shown on its own.
@@ -179,7 +179,7 @@ function decisionsView(plan: Plan, decisions: Decisions) {
     (check) => check.status === 'warning' && !answered.has(keyOf(check)) && !losesData(check),
   )
   const undecided = toDecide.filter((check) => decisions[keyOf(check)] === undefined)
-  const renamed = new Set(undecided.flatMap(renamedInto))
+  const renamed = new Set(undecided.flatMap((check) => renamedInto(check)))
   const suggestions = undecided.filter((check) => isTakenSuggestion(check, renamed))
   return { toDecide, unfitKeys, alone, cautions, undecided, suggestions }
 }
@@ -231,7 +231,7 @@ function runView(plan: Plan | null, outcomes: Run['outcomes'], lossy: boolean, o
   const errors = plan?.errors ?? []
   // A step that failed leaves the database somewhere the plan no longer describes.
   const stale = steps.some((_, index) => outcomeOf(outcomes[index]).failed)
-  const blockingLeft = checks.filter(isBlocking).length
+  const blockingLeft = checks.filter((check) => isBlocking(check)).length
   // What the plan cannot do that is not a check waiting for a decision: a migration it cannot
   // rewrite. The plan lists those first, then one error per blocking check.
   const otherErrors = errors.slice(
@@ -547,7 +547,9 @@ function ChangesSection({
   const t = useMessages(PAGE)
   const describeCheck = useCheckText()
   const stepLines = useStepLines()
-  const lines = (plan?.steps ?? []).filter((step) => step.kind === 'migration').flatMap(stepLines)
+  const lines = (plan?.steps ?? [])
+    .filter((step) => step.kind === 'migration')
+    .flatMap((step) => stepLines(step))
   return (
     <Section
       number={1}
@@ -1123,7 +1125,7 @@ function ConfirmRun({
   const tf = useMessages(RESULT)
   const describeCheck = useCheckText()
   const stepLines = useStepLines()
-  const losses = (plan?.checks ?? []).filter(losesData)
+  const losses = (plan?.checks ?? []).filter((check) => losesData(check))
   return (
     <ConfirmDialog
       isOpen={confirming !== null}
@@ -1132,7 +1134,7 @@ function ConfirmRun({
         <div className="flex flex-col gap-2">
           <ul className="m-0 list-disc pl-5 text-body">
             {confirmedSteps(confirming, plan?.steps ?? [])
-              .flatMap(stepLines)
+              .flatMap((step) => stepLines(step))
               .map((line) => (
                 <li key={line}>{line}</li>
               ))}
@@ -1253,7 +1255,7 @@ export function MigrateView() {
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- on each reading of the history, not on each render
   }, [status.dataUpdatedAt, ready])
 
-  if (status.isPending || status.error !== null || status.data === undefined) {
+  if (status.isPending || status.error !== null) {
     return (
       <div lang={language} className="flex min-h-0 flex-1 flex-col gap-7 overflow-y-auto p-6">
         <PageHeader status={status.data} />
@@ -1344,7 +1346,7 @@ export function MigrateView() {
           setFailure(null)
           const { statementsKey } = run
           actions.rehearsing.mutate(
-            { json: { steps: (plan?.steps ?? []).map(statementsOf) } },
+            { json: { steps: (plan?.steps ?? []).map((step) => statementsOf(step)) } },
             {
               onSuccess: (result) => {
                 if (statementsKey !== null) setRehearsal({ sql: statementsKey, result })

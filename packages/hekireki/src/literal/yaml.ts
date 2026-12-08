@@ -92,8 +92,8 @@ function entry(
     return [`${indent}${name}: ${indicator.trimStart()}`, ...body]
   }
   if (isList(item) && item.length > 0) {
-    if (options.flow?.includes(key) === true && item.every(isScalar)) {
-      return [`${indent}${name}: [${item.map(scalar).join(', ')}]`]
+    if (options.flow?.includes(key) === true && item.every((one) => isScalar(one))) {
+      return [`${indent}${name}: [${item.map((one) => scalar(one)).join(', ')}]`]
     }
     return [`${indent}${name}:`, ...nested(item, `${indent}  `, options)]
   }

@@ -38,11 +38,6 @@ function listOf(json: unknown, key: string): any[] {
 const dirs: string[] = []
 const clients: ReturnType<typeof createProjectClient>[] = []
 
-afterEach(async () => {
-  await Effect.runPromise(Effect.all(clients.splice(0).map((client) => client.close)))
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
-})
-
 const SCHEMA = `datasource db {
   provider = "sqlite"
 }
@@ -241,6 +236,11 @@ function projectClient(dir: string) {
 }
 
 describe('client routes', () => {
+  afterEach(async () => {
+    await Effect.runPromise(Effect.all(clients.splice(0).map((client) => client.close)))
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
   it("loads the generated client with the project's adapter and query events on", async () => {
     const { call, dir } = await setup({ client: projectClient })
     expect(await call('/api/client')).toStrictEqual({
@@ -440,15 +440,25 @@ describe('client routes', () => {
       await call('/api/client/preview', {
         query: 'prisma.$transaction([prisma.user.count(), prisma.user.findMany({ take: 1 })])',
       }),
-    ).toMatchObject({
+    ).toStrictEqual({
       status: 200,
       json: {
         queries: [
-          { sql: 'SELECT COUNT(*) FROM "User"', params: [] },
-          { sql: 'SELECT "id", "email" FROM "User" LIMIT ?', params: [1] },
-          // The batch commits as one transaction, as the run of it does.
-          { sql: 'COMMIT' },
+          {
+            sql: 'SELECT COUNT(*) FROM "User"',
+            formatted: 'SELECT\n  COUNT(*)\nFROM\n  "User"',
+            params: [],
+            durationMs: 1.3,
+          },
+          {
+            sql: 'SELECT "id", "email" FROM "User" LIMIT ?',
+            formatted: 'SELECT\n  "id",\n  "email"\nFROM\n  "User"\nLIMIT\n  ?',
+            params: [1],
+            durationMs: 1.3,
+          },
+          { sql: 'COMMIT', formatted: 'COMMIT', params: [null], durationMs: 0 },
         ],
+        durationMs: expect.any(Number),
       },
     })
     const message = 'aggregate is not wired in this client'
@@ -476,10 +486,59 @@ describe('client routes', () => {
       call('/api/client/complete', { query: 'prisma.', offset: 7 }),
       call('/api/client/complete', { query: 'prisma.listeners.', offset: 17 }),
     ])
-    expect(labels(client.json)).toContain('user')
-    expect(labels(client.json)).not.toContain('map')
-    expect(labels(array.json)).toContain('map')
-    expect(labels(array.json)).not.toContain('user')
+    expect(labels(client.json)).toStrictEqual([
+      '$disconnect',
+      '$on',
+      '$transaction',
+      'disconnected',
+      'listeners',
+      'options',
+      'report',
+      'statement',
+      'user',
+    ])
+    expect(labels(array.json)).toStrictEqual([
+      'at',
+      'concat',
+      'copyWithin',
+      'entries',
+      'every',
+      'fill',
+      'filter',
+      'find',
+      'findIndex',
+      'findLast',
+      'findLastIndex',
+      'flat',
+      'flatMap',
+      'forEach',
+      'includes',
+      'indexOf',
+      'join',
+      'keys',
+      'lastIndexOf',
+      'length',
+      'map',
+      'pop',
+      'push',
+      'reduce',
+      'reduceRight',
+      'reverse',
+      'shift',
+      'slice',
+      'some',
+      'sort',
+      'splice',
+      'toLocaleString',
+      'toReversed',
+      'toSorted',
+      'toSpliced',
+      'toString',
+      'unshift',
+      'values',
+      'with',
+      'Symbol',
+    ])
   })
 
   it('reports what the client throws, without its colours, as a validation problem', async () => {
@@ -550,18 +609,17 @@ describe('client routes', () => {
     const completions = await call('/api/client/complete', { query: 'prisma.', offset: 7 })
     expect(completions.status).toBe(200)
     const items = listOf(completions.json, 'items')
-    expect(items).toContainEqual({
-      label: 'user',
-      kind: 'property',
-      sortText: '11',
-      insertText: null,
-    })
-    expect(items).toContainEqual({
-      label: '$transaction',
-      kind: 'method',
-      sortText: '11',
-      insertText: null,
-    })
+    expect(items).toStrictEqual([
+      { label: '$disconnect', kind: 'method', sortText: '11', insertText: null },
+      { label: '$on', kind: 'method', sortText: '11', insertText: null },
+      { label: '$transaction', kind: 'method', sortText: '11', insertText: null },
+      { label: 'disconnected', kind: 'property', sortText: '11', insertText: null },
+      { label: 'listeners', kind: 'property', sortText: '11', insertText: null },
+      { label: 'options', kind: 'property', sortText: '11', insertText: null },
+      { label: 'report', kind: 'method', sortText: '11', insertText: null },
+      { label: 'statement', kind: 'method', sortText: '11', insertText: null },
+      { label: 'user', kind: 'property', sortText: '11', insertText: null },
+    ])
     expect(
       await call('/api/client/complete/detail', { query: 'prisma.', offset: 7, name: 'user' }),
     ).toStrictEqual({
@@ -622,7 +680,17 @@ describe('client routes', () => {
     const before = await call('/api/client/complete', { query: 'prisma.', offset: 7 })
     const labels = (json: unknown) =>
       listOf(json, 'items').map((item: { label: string }) => item.label)
-    expect(labels(before.json)).not.toContain('post')
+    expect(labels(before.json)).toStrictEqual([
+      '$disconnect',
+      '$on',
+      '$transaction',
+      'disconnected',
+      'listeners',
+      'options',
+      'report',
+      'statement',
+      'user',
+    ])
     const file = path.join(dir, 'generated', 'client', 'client.ts')
     writeFileSync(
       file,
@@ -635,7 +703,18 @@ describe('client routes', () => {
     const later = new Date(Date.now() + 60_000)
     utimesSync(file, later, later)
     const after = await call('/api/client/complete', { query: 'prisma.', offset: 7 })
-    expect(labels(after.json)).toContain('post')
+    expect(labels(after.json)).toStrictEqual([
+      '$disconnect',
+      '$on',
+      '$transaction',
+      'disconnected',
+      'listeners',
+      'options',
+      'post',
+      'report',
+      'statement',
+      'user',
+    ])
   })
 
   it('says why the editor cannot complete against the types when there is no TypeScript 5', async () => {
@@ -702,9 +781,16 @@ describe('client routes', () => {
       await call('/api/client/analyze', {
         query: 'prisma.user.findMany({ where: { email: "a" }, orderBy: { id: "asc" } })',
       }),
-    ).toMatchObject({
+    ).toStrictEqual({
       status: 200,
-      json: { touched: [{ model: 'User', fields: ['email', 'id'] }] },
+      json: {
+        calls: [
+          { model: 'User', operation: 'findMany', write: false, range: { start: 0, end: 71 } },
+        ],
+        transaction: false,
+        touched: [{ model: 'User', fields: ['email', 'id'] }],
+        diagnostics: [],
+      },
     })
   })
 
@@ -766,9 +852,20 @@ describe('client routes', () => {
       query: 'prisma.user.groupBy({ by: ["id"] })',
     })
     expect(status).toBe(200)
-    expect(json).toMatchObject({ rowCount: 600, truncated: true })
-    const result = listOf(json, 'result')
-    expect([result.length, result.at(-1)]).toStrictEqual([500, { id: 499 }])
+    expect(json).toStrictEqual({
+      result: Array.from({ length: 500 }, (_, id) => ({ id })),
+      rowCount: 600,
+      truncated: true,
+      queries: [
+        {
+          sql: 'SELECT "id" FROM "User" GROUP BY "id"',
+          formatted: 'SELECT\n  "id"\nFROM\n  "User"\nGROUP BY\n  "id"',
+          params: [],
+          durationMs: 1.3,
+        },
+      ],
+      durationMs: expect.any(Number),
+    })
   })
 
   it('reports an operation that throws before it is sent, and skips events that are not statements', async () => {
@@ -788,9 +885,15 @@ describe('client routes', () => {
     })
     expect(
       await call('/api/client/run', { query: 'prisma.user.findUnique({ where: { id: 1 } })' }),
-    ).toMatchObject({
+    ).toStrictEqual({
       status: 200,
-      json: { result: null, queries: [{ sql: 'SELECT 3', params: [] }] },
+      json: {
+        result: null,
+        rowCount: null,
+        truncated: false,
+        queries: [{ sql: 'SELECT 3', formatted: 'SELECT\n  3', params: [], durationMs: 1.3 }],
+        durationMs: expect.any(Number),
+      },
     })
   })
 
@@ -802,11 +905,15 @@ describe('client routes', () => {
         writeFileSync(file, readFileSync(file, 'utf8').replace('$on(event', '$listen(event'))
       },
     })
-    expect(await call('/api/client')).toMatchObject({
+    expect(await call('/api/client')).toStrictEqual({
+      status: 200,
       json: {
         available: false,
+        source: null,
         error:
           'generated/client does not export a Prisma Client with $on, $transaction and $disconnect.',
+        typescript: '5.9.3',
+        typesError: null,
       },
     })
   })
@@ -819,9 +926,10 @@ describe('client routes', () => {
       },
     })
     const { json } = await call('/api/client')
-    expect(json).toMatchObject({
+    expect(json).toStrictEqual({
       available: false,
-      error: expect.stringContaining('the Prisma Client at generated/client could not be loaded'),
+      source: null,
+      error: `Prisma Client not found: the Prisma Client at generated/client could not be loaded (Cannot find module 'file://${dir}/generated/client/client.ts' imported from ${path.join(import.meta.dirname, '../../../seed/discover.ts')}); run \`prisma generate\`.\n   Add a \`prisma-client\` generator to the schema, run \`prisma generate\` and install @prisma/adapter-better-sqlite3.`,
       typescript: null,
       typesError: `No client.ts in ${path.join(dir, 'generated', 'client')}: run \`prisma generate\` so the client is written there.`,
     })
@@ -848,8 +956,12 @@ describe('client routes', () => {
         writeFileSync(path.join(typescript, 'index.js'), "export const version = '7.0.0'\n")
       },
     })
-    expect(await native.call('/api/client')).toMatchObject({
+    expect(await native.call('/api/client')).toStrictEqual({
+      status: 200,
       json: {
+        available: true,
+        source: 'generated/client',
+        error: null,
         typescript: null,
         typesError:
           'Completion against the client types needs TypeScript 5 in the project (typescript@7 ships no language service API).\n   Install it with `npm install -D typescript@5`; the editor still completes model and field names from the schema.',
@@ -858,21 +970,30 @@ describe('client routes', () => {
   })
 
   it('says why neither the client nor its types load while the schema does not parse', async () => {
-    const { call } = await setup({
+    const { call, dir } = await setup({
       client: projectClient,
       schema: SCHEMA.replace('email String @unique', 'email Nope @unique'),
     })
-    expect(await call('/api/client')).toMatchObject({
+    const invalid = `error: Type "Nope" is neither a built-in type, nor refers to another model, composite type, or enum.\n  -->  ${path.join(dir, 'schema.prisma')}:12\n   | \n11 |   id    Int    @id @default(autoincrement())\n12 |   email Nope @unique\n   | \n\nValidation Error Count: 1`
+    expect(await call('/api/client')).toStrictEqual({
+      status: 200,
       json: {
         available: false,
-        error: expect.stringContaining('Type "Nope" is neither a built-in type'),
+        source: null,
+        error: invalid,
         typescript: null,
-        typesError: expect.stringContaining('Type "Nope" is neither a built-in type'),
+        typesError: invalid,
       },
     })
-    expect(await call('/api/client/complete', { query: 'prisma.', offset: 7 })).toMatchObject({
+    expect(await call('/api/client/complete', { query: 'prisma.', offset: 7 })).toStrictEqual({
       status: 503,
-      json: { detail: expect.stringContaining('Type "Nope"') },
+      json: {
+        type: '/problems/service-unavailable',
+        title: 'Service Unavailable',
+        status: 503,
+        detail: invalid,
+        instance: '/api/client/complete',
+      },
     })
   })
 
@@ -943,24 +1064,42 @@ describe('client routes', () => {
         text: "await prisma.user.findMany({\n  where: { email: { contains: 'a' } },\n  include: { posts: true },\n  take: 10,\n})",
       },
     })
-    expect(await call('/api/client/format', { query: 'prisma.user.findMany(' })).toMatchObject({
+    expect(await call('/api/client/format', { query: 'prisma.user.findMany(' })).toStrictEqual({
       status: 422,
       json: {
         type: '/problems/validation-failed',
-        errors: [{ field: 'query', message: expect.stringMatching(/expected/iu) }],
+        title: 'Validation Failed',
+        status: 422,
+        detail: 'Expected `)` but found `EOF`',
+        instance: '/api/client/format',
+        errors: [{ field: 'query', message: 'Expected `)` but found `EOF`' }],
       },
     })
   })
 
   it('refuses an empty text and a negative offset before reading anything', async () => {
     const { call } = await setup({ client: projectClient })
-    expect(await call('/api/client/analyze', { query: '' })).toMatchObject({
+    expect(await call('/api/client/analyze', { query: '' })).toStrictEqual({
       status: 422,
-      json: { errors: [{ field: 'query', message: 'Query must not be empty' }] },
+      json: {
+        type: '/problems/validation-failed',
+        title: 'Validation Failed',
+        status: 422,
+        detail: 'The request failed validation. See `errors` for the offending fields.',
+        instance: '/api/client/analyze',
+        errors: [{ field: 'query', message: 'Query must not be empty' }],
+      },
     })
-    expect(await call('/api/client/complete', { query: 'prisma.', offset: -1 })).toMatchObject({
+    expect(await call('/api/client/complete', { query: 'prisma.', offset: -1 })).toStrictEqual({
       status: 422,
-      json: { errors: [{ field: 'offset', message: expect.any(String) }] },
+      json: {
+        type: '/problems/validation-failed',
+        title: 'Validation Failed',
+        status: 422,
+        detail: 'The request failed validation. See `errors` for the offending fields.',
+        instance: '/api/client/complete',
+        errors: [{ field: 'offset', message: 'Too small: expected number to be >=0' }],
+      },
     })
   })
 
@@ -978,7 +1117,16 @@ describe('client routes', () => {
         )
       },
     })
-    expect(await call('/api/client')).toMatchObject({ json: { available: true } })
+    expect(await call('/api/client')).toStrictEqual({
+      status: 200,
+      json: {
+        available: true,
+        source: 'generated/client',
+        error: null,
+        typescript: '5.9.3',
+        typesError: null,
+      },
+    })
     await expect(Effect.runPromise(client.close)).resolves.toBeUndefined()
   })
 
@@ -1017,21 +1165,32 @@ describe('client routes', () => {
         )
       },
     })
-    expect(await call('/api/client')).toMatchObject({
+    expect(await call('/api/client')).toStrictEqual({
+      status: 200,
       json: {
         available: true,
         source: '@prisma/client',
-        typescript: expect.stringMatching(/^5\./u),
+        error: null,
+        typescript: '5.9.3',
+        typesError: null,
       },
     })
-    expect(await call('/api/client/run', { query: 'prisma.user.count()' })).toMatchObject({
+    expect(await call('/api/client/run', { query: 'prisma.user.count()' })).toStrictEqual({
       status: 200,
-      json: { result: 42, queries: [{ sql: 'SELECT 42' }] },
+      json: {
+        result: 42,
+        rowCount: null,
+        truncated: false,
+        queries: [{ sql: 'SELECT 42', formatted: 'SELECT\n  42', params: [], durationMs: 1 }],
+        durationMs: expect.any(Number),
+      },
     })
     const completions = await call('/api/client/complete', {
       query: 'prisma.user.count({ where: { ',
       offset: 29,
     })
-    expect(completions.json).toMatchObject({ items: [{ label: 'id' }] })
+    expect(completions.json).toStrictEqual({
+      items: [{ label: 'id', kind: 'property', sortText: '12', insertText: null }],
+    })
   })
 })

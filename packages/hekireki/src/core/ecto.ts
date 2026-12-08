@@ -19,7 +19,7 @@ export function ecto(options: GeneratorOptions) {
       })
     }
     // Which server a MySQL datasource is, for PrismaJson: the value alone cannot tell.
-    const setting = options.generator.config?.['mysqlFlavor']
+    const setting = options.generator.config['mysqlFlavor']
     const flavor = getString(setting)
     if (
       Array.isArray(setting) ||
@@ -29,7 +29,7 @@ export function ecto(options: GeneratorOptions) {
         message: `mysqlFlavor of Hekireki-Ecto is "mysql" or "mariadb", not ${JSON.stringify(setting)}.`,
       })
     }
-    const app = options.generator.config?.['app'] ?? 'MyApp'
+    const app = options.generator.config['app'] ?? 'MyApp'
     const enums = options.dmmf.datamodel.enums
     // DMMF drops the name `@relation(map: ...)` gives a foreign key, and the relation mode: both
     // are read off the schema's text, parsed into its blocks once.

@@ -84,7 +84,7 @@ type Edge = {
 function edgeEnds(relation: SchemaRelation, nodes: ReadonlyMap<string, PlacedNode>) {
   const from = nodes.get(relation.from.model)
   const to = nodes.get(relation.to.model)
-  if (!(from && to)) return null
+  if (from === undefined || to === undefined) return null
   // An implicit many-to-many has no column at either end to meet, so both of its ends hang off
   // the card header rather than off a field row — as does any relation naming a field the card
   // does not list.
@@ -107,7 +107,7 @@ function edgeEnds(relation: SchemaRelation, nodes: ReadonlyMap<string, PlacedNod
 function renderEdge(edge: Edge, palette: Palette) {
   const source = edge.points[0]
   const target = edge.points.at(-1)
-  if (!(source && target)) return ''
+  if (source === undefined || target === undefined) return ''
   return [
     `<g class="relation-edge">`,
     `<path d="${polylinePath(edge.points)}" fill="none" stroke="${palette.edge}" stroke-width="${EDGE_WIDTH}"${edge.dashed ? ` stroke-dasharray="${EDGE_DASH}"` : ''}/>`,

@@ -11,10 +11,6 @@ import { DatabaseUrlNotFoundError } from './url.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
-})
-
 function tmp() {
   const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-database-url-'))
   dirs.push(dir)
@@ -50,6 +46,10 @@ function resolve(input: {
 }
 
 describe('resolveDatabaseUrl', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
   it('takes the flag, then the config url, over anything on disk', async () => {
     const dir = tmp()
     writeFileSync(path.join(dir, '.env'), 'DATABASE_URL="mysql://root@localhost/x"\n')

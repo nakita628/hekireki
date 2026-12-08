@@ -114,13 +114,15 @@ describe('zodOpenapiHonoDocument', () => {
 
   it('requires what a create cannot do without, and nothing for an update, which leaves out the key', () => {
     expect(document.components.schemas['UserCreate']?.required).toStrictEqual(['email'])
-    expect(propertyNames(document.components.schemas['UserUpdate'])).toStrictEqual([
-      'email',
-      'role',
-      'tags',
-      'meta',
-    ])
-    expect(document.components.schemas['UserUpdate']).not.toHaveProperty('required')
+    expect(document.components.schemas['UserUpdate']).toStrictEqual({
+      type: 'object',
+      properties: {
+        email: { type: 'string', description: 'Login' },
+        role: { type: 'string', enum: ['USER', 'ADMIN'] },
+        tags: { type: 'array', items: { type: 'string' } },
+        meta: {},
+      },
+    })
   })
 
   it('takes no field the server fills: a generated @default or @updatedAt', () => {
@@ -134,7 +136,10 @@ describe('zodOpenapiHonoDocument', () => {
   })
 
   it('pages a list by limit and offset, at most 100, and says the total in a header', () => {
-    expect(document.paths['/users']?.['get']).toMatchObject({
+    expect(document.paths['/users']?.['get']).toStrictEqual({
+      tags: ['User'],
+      summary: 'List users',
+      operationId: 'listUsers',
       parameters: [
         {
           name: 'limit',
@@ -153,10 +158,16 @@ describe('zodOpenapiHonoDocument', () => {
       ],
       responses: {
         '200': {
+          description: 'The users, at most `limit` of them after `offset`.',
           headers: {
             'X-Total-Count': {
               description: 'How many users there are in all.',
               schema: { type: 'integer', minimum: 0 },
+            },
+          },
+          content: {
+            'application/json': {
+              schema: { type: 'array', items: { $ref: '#/components/schemas/User' } },
             },
           },
         },
@@ -191,18 +202,57 @@ describe('zodOpenapiHonoDocument with auth', () => {
     expect(guarded.components.securitySchemes).toStrictEqual({
       bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
     })
-    const item = guarded.paths['/users/{id}']
-    expect(item?.['parameters']).toStrictEqual(document.paths['/users/{id}']?.['parameters'])
-    for (const method of ['get', 'patch', 'delete']) {
-      const operation = item?.[method]
-      expect(operation).toMatchObject({
-        security: [{ bearerAuth: [] }],
+    expect(guarded.paths['/users/{id}']).toStrictEqual({
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+      get: {
+        tags: ['User'],
+        summary: 'Get an user',
+        operationId: 'getUser',
         responses: {
+          '200': {
+            description: 'The user.',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/User' } } },
+          },
           '401': { description: 'No valid bearer token.' },
           '403': { description: 'The token holds none of the roles the API asks for.' },
+          '404': { description: 'No user has this key.' },
         },
-      })
-    }
+        security: [{ bearerAuth: [] }],
+      },
+      patch: {
+        tags: ['User'],
+        summary: 'Update an user',
+        operationId: 'updateUser',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': { schema: { $ref: '#/components/schemas/UserUpdate' } },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'The user changed.',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/User' } } },
+          },
+          '401': { description: 'No valid bearer token.' },
+          '403': { description: 'The token holds none of the roles the API asks for.' },
+          '404': { description: 'No user has this key.' },
+        },
+        security: [{ bearerAuth: [] }],
+      },
+      delete: {
+        tags: ['User'],
+        summary: 'Delete an user',
+        operationId: 'deleteUser',
+        responses: {
+          '204': { description: 'The user is deleted.' },
+          '401': { description: 'No valid bearer token.' },
+          '403': { description: 'The token holds none of the roles the API asks for.' },
+          '404': { description: 'No user has this key.' },
+        },
+        security: [{ bearerAuth: [] }],
+      },
+    })
   })
 
   it('names the header Cloudflare Access puts its token in, for auth = "cloudflare-access"', () => {
@@ -214,9 +264,20 @@ describe('zodOpenapiHonoDocument with auth', () => {
     expect(access.components.securitySchemes).toStrictEqual({
       cloudflareAccess: { type: 'apiKey', in: 'header', name: 'Cf-Access-Jwt-Assertion' },
     })
-    expect(access.paths['/users/{id}']?.['get']).toMatchObject({
+    expect(access.paths['/users/{id}']?.['get']).toStrictEqual({
+      tags: ['User'],
+      summary: 'Get an user',
+      operationId: 'getUser',
+      responses: {
+        '200': {
+          description: 'The user.',
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/User' } } },
+        },
+        '401': { description: 'No valid Cloudflare Access token.' },
+        '403': { description: 'The token holds none of the roles the API asks for.' },
+        '404': { description: 'No user has this key.' },
+      },
       security: [{ cloudflareAccess: [] }],
-      responses: { '401': { description: 'No valid Cloudflare Access token.' } },
     })
   })
 
@@ -239,8 +300,26 @@ describe('handlerBodies', () => {
         "return c.json(rows, 200, { 'X-Total-Count': String(total) })",
       ].join('\n'),
     )
-    expect(bodies.get('listOrderItems')).toContain("orderBy: [{ orderId: 'asc' }, { sku: 'asc' }]")
-    expect(bodies.get('listLogs')).toContain('findMany({ take: limit, skip: offset })')
+    expect(bodies.get('listOrderItems')).toBe(
+      [
+        "const { limit, offset } = c.req.valid('query')",
+        'const [rows, total] = await Promise.all([',
+        "prisma.orderItem.findMany({ take: limit, skip: offset, orderBy: [{ orderId: 'asc' }, { sku: 'asc' }] }),",
+        'prisma.orderItem.count(),',
+        '])',
+        "return c.json(rows.map((row) => ({ ...row, orderId: Number(row.orderId), image: row.image === null ? null : Buffer.from(row.image).toString('base64') })), 200, { 'X-Total-Count': String(total) })",
+      ].join('\n'),
+    )
+    expect(bodies.get('listLogs')).toBe(
+      [
+        "const { limit, offset } = c.req.valid('query')",
+        'const [rows, total] = await Promise.all([',
+        'prisma.log.findMany({ take: limit, skip: offset }),',
+        'prisma.log.count(),',
+        '])',
+        "return c.json(rows, 200, { 'X-Total-Count': String(total) })",
+      ].join('\n'),
+    )
   })
 
   it('finds a row by its key, answering 404 where none has it', () => {
@@ -252,20 +331,32 @@ describe('handlerBodies', () => {
         'return c.json(row, 200)',
       ].join('\n'),
     )
-    expect(bodies.get('deleteOrderItem')).toContain("const data = c.req.valid('param')")
-    expect(bodies.get('deleteOrderItem')).toContain(
-      'await prisma.orderItem.deleteMany({ where: { orderId: data.orderId, sku: data.sku } })',
+    expect(bodies.get('deleteOrderItem')).toBe(
+      [
+        "const data = c.req.valid('param')",
+        'const { count } = await prisma.orderItem.deleteMany({ where: { orderId: data.orderId, sku: data.sku } })',
+        'if (count === 0) return c.body(null, 404)',
+        'return c.body(null, 204)',
+      ].join('\n'),
     )
   })
 
   it('answers a bigint as a number and bytes as base64, and decodes the bytes it is sent', () => {
-    expect(bodies.get('listOrderItems')).toContain(
-      "rows.map((row) => ({ ...row, orderId: Number(row.orderId), image: row.image === null ? null : Buffer.from(row.image).toString('base64') }))",
+    expect(bodies.get('listOrderItems')).toBe(
+      [
+        "const { limit, offset } = c.req.valid('query')",
+        'const [rows, total] = await Promise.all([',
+        "prisma.orderItem.findMany({ take: limit, skip: offset, orderBy: [{ orderId: 'asc' }, { sku: 'asc' }] }),",
+        'prisma.orderItem.count(),',
+        '])',
+        "return c.json(rows.map((row) => ({ ...row, orderId: Number(row.orderId), image: row.image === null ? null : Buffer.from(row.image).toString('base64') })), 200, { 'X-Total-Count': String(total) })",
+      ].join('\n'),
     )
-    expect(bodies.get('createOrderItem')).toContain(
+    expect(bodies.get('createOrderItem')).toBe(
       [
         "const data = c.req.valid('json')",
         "const row = await prisma.orderItem.create({ data: { ...data, image: data.image === undefined ? undefined : data.image === null ? null : new Uint8Array(Buffer.from(data.image, 'base64')) } })",
+        "return c.json({ ...row, orderId: Number(row.orderId), image: row.image === null ? null : Buffer.from(row.image).toString('base64') }, 201)",
       ].join('\n'),
     )
   })
@@ -278,8 +369,14 @@ describe('handlerBodies', () => {
         'return c.json(row, 201)',
       ].join('\n'),
     )
-    expect(bodies.get('updateUser')).toContain(
-      "const data = { ...c.req.valid('param'), ...c.req.valid('json') }\nconst { count } = await prisma.user.updateMany({ where: { id: data.id }, data })",
+    expect(bodies.get('updateUser')).toBe(
+      [
+        "const data = { ...c.req.valid('param'), ...c.req.valid('json') }",
+        'const { count } = await prisma.user.updateMany({ where: { id: data.id }, data })',
+        'if (count === 0) return c.body(null, 404)',
+        'const row = await prisma.user.findFirstOrThrow({ where: { id: data.id } })',
+        'return c.json(row, 200)',
+      ].join('\n'),
     )
   })
 
@@ -292,8 +389,15 @@ describe('handlerBodies', () => {
       ],
     })
     const update = new Map(handlerBodies({ ...DATAMODEL, models: [blob] })).get('updateBlob')
-    expect(update).toContain("const data = { ...c.req.valid('param'), ...c.req.valid('json') }")
-    expect(update).toContain('updateMany({ where: { data: data.data }, data })')
+    expect(update).toBe(
+      [
+        "const data = { ...c.req.valid('param'), ...c.req.valid('json') }",
+        'const { count } = await prisma.blob.updateMany({ where: { data: data.data }, data })',
+        'if (count === 0) return c.body(null, 404)',
+        'const row = await prisma.blob.findFirstOrThrow({ where: { data: data.data } })',
+        'return c.json(row, 200)',
+      ].join('\n'),
+    )
   })
 
   it('has only the list and the create for a model without a key', () => {
@@ -361,14 +465,25 @@ describe('fillHandlers', () => {
 
   it('fills an empty handler, keeps one that has a body, and imports prisma after the imports', () => {
     const filled = fillHandlers(HANDLERS, operations, bodies, '../prisma')
-    expect(filled).toContain("from '../routes'\nimport { prisma } from '../prisma'\n")
-    expect(filled).toContain(
-      'RouteHandler<typeof getUsersRoute> = async (c) => {\nconst rows = await prisma.user.findMany()\nreturn c.json(rows, 200)\n}',
-    )
-    expect(filled).toContain('return c.json(await custom(), 200)')
-    expect(filled).toContain(
-      '  typeof getFollowsFollowerIdFollowingIdRoute\n> = async (c) => {\nreturn c.body(null, 404)\n}',
-    )
+    expect(filled).toBe(`import type { RouteHandler } from '@hono/zod-openapi'
+import type { getUsersRoute, getUsersIdRoute, getFollowsFollowerIdFollowingIdRoute } from '../routes'
+import { prisma } from '../prisma'
+
+export const getUsersRouteHandler: RouteHandler<typeof getUsersRoute> = async (c) => {
+const rows = await prisma.user.findMany()
+return c.json(rows, 200)
+}
+
+export const getUsersIdRouteHandler: RouteHandler<typeof getUsersIdRoute> = async (c) => {
+  return c.json(await custom(), 200)
+}
+
+export const getFollowsFollowerIdFollowingIdRouteHandler: RouteHandler<
+  typeof getFollowsFollowerIdFollowingIdRoute
+> = async (c) => {
+return c.body(null, 404)
+}
+`)
   })
 
   it('keeps a handler with only a comment between its braces, and a file that does not parse', () => {
@@ -376,7 +491,25 @@ describe('fillHandlers', () => {
       'RouteHandler<typeof getUsersRoute> = async (c) => {}',
       'RouteHandler<typeof getUsersRoute> = async (c) => {\n  // later\n}',
     )
-    expect(fillHandlers(commented, operations, bodies, '../prisma')).toContain('// later')
+    expect(fillHandlers(commented, operations, bodies, '../prisma'))
+      .toBe(`import type { RouteHandler } from '@hono/zod-openapi'
+import type { getUsersRoute, getUsersIdRoute, getFollowsFollowerIdFollowingIdRoute } from '../routes'
+import { prisma } from '../prisma'
+
+export const getUsersRouteHandler: RouteHandler<typeof getUsersRoute> = async (c) => {
+  // later
+}
+
+export const getUsersIdRouteHandler: RouteHandler<typeof getUsersIdRoute> = async (c) => {
+  return c.json(await custom(), 200)
+}
+
+export const getFollowsFollowerIdFollowingIdRouteHandler: RouteHandler<
+  typeof getFollowsFollowerIdFollowingIdRoute
+> = async (c) => {
+return c.body(null, 404)
+}
+`)
     const broken = `${HANDLERS}\nexport const = `
     expect(fillHandlers(broken, operations, bodies, '../prisma')).toBe(broken)
   })
@@ -422,8 +555,23 @@ describe('guardPaths', () => {
     const once = guardPaths(APP, ['/users/*'])
     expect(guardPaths(once, ['/users/*'])).toBe(once)
     const twice = guardPaths(once, ['/users/*', '/posts/*'])
-    expect(twice).toContain("app.use('/users/*', auth)\napp.use('/posts/*', auth)\n")
-    expect(twice.match(/import \{ auth \}/gu)).toHaveLength(1)
+    expect(twice).toBe(
+      [
+        "import { OpenAPIHono } from '@hono/zod-openapi'",
+        "import { getUsersRoute } from './routes'",
+        "import { auth } from './auth'",
+        '',
+        'const app = new OpenAPIHono()',
+        '',
+        "app.use('/users/*', auth)",
+        "app.use('/posts/*', auth)",
+        '',
+        'export const api = app.openapi(getUsersRoute, getUsersRouteHandler)',
+        '',
+        'export default app',
+        '',
+      ].join('\n'),
+    )
   })
 
   it('leaves a file without an OpenAPIHono app as it is', () => {
@@ -480,9 +628,39 @@ describe('@api.hidden and @api.readonly', () => {
   })
 
   it('omits the hidden fields from every row Prisma answers, and never encodes one', () => {
-    for (const id of ['listAccounts', 'createAccount', 'getAccount', 'updateAccount']) {
-      expect(bodies.get(id)).toContain('omit: { passwordHash: true, secret: true }')
-      expect(bodies.get(id)).not.toContain('Buffer')
-    }
+    expect(bodies.get('listAccounts')).toBe(
+      [
+        "const { limit, offset } = c.req.valid('query')",
+        'const [rows, total] = await Promise.all([',
+        "prisma.account.findMany({ take: limit, skip: offset, orderBy: [{ id: 'asc' }], omit: { passwordHash: true, secret: true } }),",
+        'prisma.account.count(),',
+        '])',
+        "return c.json(rows, 200, { 'X-Total-Count': String(total) })",
+      ].join('\n'),
+    )
+    expect(bodies.get('createAccount')).toBe(
+      [
+        "const data = c.req.valid('json')",
+        'const row = await prisma.account.create({ data, omit: { passwordHash: true, secret: true } })',
+        'return c.json(row, 201)',
+      ].join('\n'),
+    )
+    expect(bodies.get('getAccount')).toBe(
+      [
+        "const data = c.req.valid('param')",
+        'const row = await prisma.account.findFirst({ where: { id: data.id }, omit: { passwordHash: true, secret: true } })',
+        'if (row === null) return c.body(null, 404)',
+        'return c.json(row, 200)',
+      ].join('\n'),
+    )
+    expect(bodies.get('updateAccount')).toBe(
+      [
+        "const data = { ...c.req.valid('param'), ...c.req.valid('json') }",
+        'const { count } = await prisma.account.updateMany({ where: { id: data.id }, data })',
+        'if (count === 0) return c.body(null, 404)',
+        'const row = await prisma.account.findFirstOrThrow({ where: { id: data.id }, omit: { passwordHash: true, secret: true } })',
+        'return c.json(row, 200)',
+      ].join('\n'),
+    )
   })
 })

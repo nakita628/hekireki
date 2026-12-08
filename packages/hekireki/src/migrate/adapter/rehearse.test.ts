@@ -14,10 +14,6 @@ import { rehearseMigration } from './rehearse.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
-})
-
 /** The schema the database is migrating to: `nickname` goes, `name` becomes required. */
 const SCHEMA = `datasource db {
   provider = "sqlite"
@@ -98,6 +94,10 @@ function rowsOf(file: string) {
 }
 
 describe('rehearseMigration', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
   it('runs the steps on a copy and says the migration would go through, the database untouched', async () => {
     const { dir, file } = project()
     const before = rowsOf(file)
@@ -105,15 +105,15 @@ describe('rehearseMigration', () => {
       [`UPDATE "User" SET "name" = 'unknown' WHERE "name" IS NULL`],
       REBUILD,
     ])
-    expect(result).toMatchObject({
+    expect(result).toStrictEqual({
       ok: true,
-      schemaMatches: true,
-      difference: '',
       steps: [
-        { ran: true, ok: true, affected: 1, error: null },
-        { ran: true, ok: true, error: null },
+        { ran: true, ok: true, affected: 1, error: null, statement: null },
+        { ran: true, ok: true, affected: 18, error: null, statement: null },
       ],
       tables: [{ table: 'User', before: 3, after: 3 }],
+      schemaMatches: true,
+      difference: '',
       limitations: [],
     })
     // Nothing of the rehearsal reached the database itself.
@@ -123,12 +123,27 @@ describe('rehearseMigration', () => {
   it('says where the migration would fail, and does not run the steps after it', async () => {
     const { dir, file } = project()
     const result = await rehearse(dir, file, [REBUILD, ['SELECT 1']])
-    expect(result.ok).toBe(false)
-    expect(result.steps[0]).toMatchObject({ ran: true, ok: false })
-    expect(result.steps[0]?.error).toContain('NOT NULL')
-    expect(result.steps[0]?.statement).toContain('INSERT INTO "new_User"')
-    expect(result.steps[1]).toMatchObject({ ran: false, ok: false })
-    expect(result.schemaMatches).toBe(false)
+    expect(result).toStrictEqual({
+      ok: false,
+      steps: [
+        {
+          ran: true,
+          ok: false,
+          affected: 0,
+          error: 'NOT NULL constraint failed: new_User.name',
+          statement: 'INSERT INTO "new_User" ("id", "name") SELECT "id", "name" FROM "User"',
+        },
+        { ran: false, ok: false, affected: null, error: null, statement: null },
+      ],
+      tables: [
+        { table: 'User', before: 3, after: 3 },
+        { table: 'new_User', before: null, after: 0 },
+      ],
+      schemaMatches: false,
+      difference:
+        '-- DropTable\nPRAGMA foreign_keys=off;\nDROP TABLE "new_User";\nPRAGMA foreign_keys=on;\n\n-- RedefineTables\nPRAGMA defer_foreign_keys=ON;\nPRAGMA foreign_keys=OFF;\nCREATE TABLE "new_User" (\n    "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,\n    "name" TEXT NOT NULL\n);\nINSERT INTO "new_User" ("id", "name") SELECT "id", "name" FROM "User";\nDROP TABLE "User";\nALTER TABLE "new_User" RENAME TO "User";\nPRAGMA foreign_keys=ON;\nPRAGMA defer_foreign_keys=OFF;\n',
+      limitations: [],
+    })
     expect(rowsOf(file)).toHaveLength(3)
   })
 })

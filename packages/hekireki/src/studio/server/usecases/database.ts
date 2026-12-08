@@ -191,7 +191,7 @@ export function readRows(input: z.infer<typeof ReadRowsInput>) {
     const { state, db } = StudioService.studio()
     const schema = state.snapshot().schema
     const model = schema?.models.find((m) => m.name === input.modelName)
-    if (!model) return yield* new UnknownModelError({ model: input.modelName })
+    if (model === undefined) return yield* new UnknownModelError({ model: input.modelName })
     const driver = yield* db.driver
     const page = { skip: input.skip, take: input.take, search: input.search ?? '' }
     const fields = ModelDomain.tableColumns({ model })
@@ -306,7 +306,7 @@ export function insertRow(input: z.infer<typeof InsertRowInput>) {
     const { state, db } = StudioService.studio()
     const schema = state.snapshot().schema
     const model = schema?.models.find((m) => m.name === input.modelName)
-    if (!model) return yield* new UnknownModelError({ model: input.modelName })
+    if (model === undefined) return yield* new UnknownModelError({ model: input.modelName })
     const driver = yield* db.driver
     // Prisma generates uuid() / cuid() / now() in the client; Studio has to do the same.
     const generated = yield* StudioService.generateDefaults({
@@ -396,7 +396,7 @@ export function updateRow(input: z.infer<typeof UpdateRowInput>) {
     const { state, db } = StudioService.studio()
     const schema = state.snapshot().schema
     const model = schema?.models.find((m) => m.name === input.modelName)
-    if (!model) return yield* new UnknownModelError({ model: input.modelName })
+    if (model === undefined) return yield* new UnknownModelError({ model: input.modelName })
     if (Object.keys(input.where).length === 0) {
       return yield* new InvalidInputError({
         field: 'where',
@@ -497,7 +497,7 @@ export function deleteRow(input: z.infer<typeof DeleteRowInput>) {
     const { state, db } = StudioService.studio()
     const schema = state.snapshot().schema
     const model = schema?.models.find((m) => m.name === input.modelName)
-    if (!model) return yield* new UnknownModelError({ model: input.modelName })
+    if (model === undefined) return yield* new UnknownModelError({ model: input.modelName })
     if (Object.keys(input.where).length === 0) {
       return yield* new InvalidInputError({
         field: 'where',

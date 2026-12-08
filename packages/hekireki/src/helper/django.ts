@@ -11,6 +11,7 @@ import {
 } from '../literal/python.js'
 import { constraintName, makePascalCase, makeSnakeCase } from '../naming/case.js'
 import {
+  nativeArgs,
   backRelation,
   cuidDefaultVersion,
   isAutoincrement,
@@ -205,10 +206,17 @@ function resolveDjangoField(field: DMMF.Field) {
       : { ctor: base, typeArgs: [] }
   // A Boolean or Bytes column holds its own Python value whatever its native type: MySQL's
   // `Boolean @db.TinyInt` and `@db.Bit(1)`, and `Bytes @db.Bit(n)`.
-  if (!field.nativeType || field.type === 'Boolean' || field.type === 'Bytes') return baseResolved
+  if (
+    field.nativeType === undefined ||
+    field.nativeType === null ||
+    field.type === 'Boolean' ||
+    field.type === 'Bytes'
+  ) {
+    return baseResolved
+  }
 
-  const [nativeName, nativeArgs] = field.nativeType
-  const args = nativeArgs ?? []
+  const [nativeName] = field.nativeType
+  const args = nativeArgs(field)
 
   const char = charFieldOf(nativeName, args[0])
   if (char !== null) return char
@@ -275,7 +283,7 @@ function precisionOf(field: DMMF.Field) {
 function dateTimeColumnType(field: DMMF.Field) {
   const precision = precisionOf(field)
   const sized = (type: string) => (precision === undefined ? type : `${type}(${precision})`)
-  if (!field.nativeType) return 'timestamp(3)'
+  if (field.nativeType === undefined || field.nativeType === null) return 'timestamp(3)'
   switch (field.nativeType[0]) {
     case 'Timestamp':
       return sized('timestamp')
@@ -328,7 +336,7 @@ function nativeColumnType(field: DMMF.Field, provider: string) {
 // where Django makes datetime(6), a bare @db.DateTime, @db.Timestamp or @db.Time has precision 0,
 // and Django has no timestamp.
 function mysqlDateTimeColumnType(field: DMMF.Field) {
-  if (!field.nativeType) return 'datetime(3)'
+  if (field.nativeType === undefined || field.nativeType === null) return 'datetime(3)'
   const precision = precisionOf(field)
   const sized = (type: string) => (precision === undefined ? type : `${type}(${precision})`)
   switch (field.nativeType[0]) {
@@ -370,7 +378,9 @@ const MYSQL_SIZED_COLUMN_TYPES: { readonly [nativeType: string]: string } = {
 // Prisma's column of a MySQL native type Django has no field for, by the native type's name.
 function mysqlNativeColumnType(field: DMMF.Field) {
   // A `Boolean @db.TinyInt` is Prisma's BOOLEAN, which Django's BooleanField makes too.
-  if (field.type === 'Boolean' || !field.nativeType) return null
+  if (field.type === 'Boolean' || field.nativeType === undefined || field.nativeType === null) {
+    return null
+  }
   const [name, args] = field.nativeType
   const sized = MYSQL_SIZED_COLUMN_TYPES[name]
   if (sized !== undefined) return `${sized}(${args[0] ?? 1})`
@@ -543,7 +553,7 @@ function modelAttrNames(
       continue
     }
     const owner = fkByScalarName.get(field.name)
-    if (owner) {
+    if (owner !== undefined) {
       // A foreign key is reachable by the relation field's name and by the
       // scalar column it collapsed, and both must answer with one attribute.
       const attr = claimName(attrFor(owner.name), taken)
@@ -632,7 +642,7 @@ function fieldDefaultHelper(
     const pythonType = listElementPythonType(field)
     const items = field.default
       .map((v) =>
-        enumDef && typeof v === 'string'
+        enumDef !== undefined && typeof v === 'string'
           ? `${makePascalCase(field.type)}.${enumMemberName(v)}`
           : scalarElementLiteral(field, v),
       )
@@ -1489,7 +1499,7 @@ export function collectFieldClasses(models: readonly DMMF.Model[], provider: str
     nativeAutoKeys(models, provider) ? NATIVE_AUTO_FIELD : null,
     ...Object.keys(UNSIGNED_KEYS)
       .filter((base) => unsignedKeyBases(models, provider).includes(base))
-      .map(unsignedKeyField),
+      .map((base) => unsignedKeyField(base)),
     ...Object.entries(AUTO_INCREMENT_BASES)
       .filter(([base]) => autoIncrementUsed.has(base))
       .map(([base, auto]) => autoIncrementField(base, auto, provider, provider === 'cockroachdb')),
@@ -1532,7 +1542,8 @@ function nowDbDefault(field: DMMF.Field, provider: string | undefined) {
   if (!isNowDefault(field) || field.isUpdatedAt === true || !takesDbDefault(field)) return null
   if (provider !== 'mysql') return 'CURRENT_TIMESTAMP'
   if (dateTimeKind(field) !== 'datetime') return null
-  const precision = field.nativeType ? precisionOf(field) : '3'
+  const precision =
+    field.nativeType === undefined || field.nativeType === null ? '3' : precisionOf(field)
   return precision === undefined ? 'CURRENT_TIMESTAMP' : `CURRENT_TIMESTAMP(${precision})`
 }
 
@@ -1644,7 +1655,7 @@ function formatDefaultArgs(
   if (generated !== null) return generated
 
   const def = field.default
-  if (def === undefined || def === null) return []
+  if (def === undefined) return []
   // autoincrement() and sequence() are the database's to fill: no Python-side
   // default is emitted (an autoincrement key is the AutoField ctor).
   if (isFunctionDefault(def)) return []
@@ -1730,7 +1741,9 @@ function columnDjangoField(field: DMMF.Field, provider: string) {
   if (field.kind === 'enum') {
     return { ctor: 'TextField', typeArgs: [`choices=${makePascalCase(field.type)}.choices`] }
   }
-  return provider === 'mysql' && field.type === 'String' && !field.nativeType
+  return provider === 'mysql' &&
+    field.type === 'String' &&
+    (field.nativeType === undefined || field.nativeType === null)
     ? { ctor: 'CharField', typeArgs: ['max_length=191'] }
     : resolveDjangoField(field)
 }
@@ -1829,9 +1842,9 @@ function toFieldArg(relationField: DMMF.Field, allModels: readonly DMMF.Model[],
   const targetModel = allModels.find((m) => m.name === relationField.type)
   const referencedName = relationField.relationToFields?.[0]
   const referencedField = targetModel?.fields.find((f) => f.name === referencedName)
-  const targetPk = targetModel ? primaryKeyFields(targetModel) : []
-  return referencedField &&
-    targetModel &&
+  const targetPk = targetModel !== undefined ? primaryKeyFields(targetModel) : []
+  return referencedField !== undefined &&
+    targetModel !== undefined &&
     !(targetPk.length === 1 && targetPk[0] === referencedName)
     ? `to_field=${toPythonString(attrNameOf(names, targetModel, referencedField))}`
     : null
@@ -1850,14 +1863,13 @@ function generateForeignKeyField(
   const attrName = attrNameOf(names, model, relationField)
   const columnName = fieldColumnName(scalarField)
   const backField = backRelation(relationField, model, allModels)
-  const ctor = backField && !backField.isList ? 'OneToOneField' : 'ForeignKey'
+  const ctor = backField !== undefined && !backField.isList ? 'OneToOneField' : 'ForeignKey'
   const target =
     relationField.type === model.name ? '"self"' : `"${makePascalCase(relationField.type)}"`
   // The reverse accessor is read as an attribute on the target, so it goes
   // through the same folding a field name does.
-  const relatedName = backField
-    ? toPythonString(djangoAttrName(makeSnakeCase(backField.name)))
-    : '"+"'
+  const relatedName =
+    backField !== undefined ? toPythonString(djangoAttrName(makeSnakeCase(backField.name))) : '"+"'
 
   const args = [
     target,
@@ -1989,11 +2001,10 @@ function generateManyToManyField(
 ) {
   const backField = backRelation(field, model, allModels)
   const table = m2mTables.find((t) => t.relationName === field.relationName)
-  if (!table) return null
+  if (table === undefined) return null
   const attrName = attrNameOf(names, model, field)
-  const relatedName = backField
-    ? toPythonString(djangoAttrName(makeSnakeCase(backField.name)))
-    : '"+"'
+  const relatedName =
+    backField !== undefined ? toPythonString(djangoAttrName(makeSnakeCase(backField.name))) : '"+"'
   const targetClass = makePascalCase(field.type)
   const args = [
     // A self-referential many-to-many names its own class rather than "self":
@@ -2022,7 +2033,7 @@ function isDeclaringM2MSide(
   m2mTables: readonly { relationName: string; leftModel: string; rightModel: string }[],
 ) {
   const table = m2mTables.find((t) => t.relationName === field.relationName)
-  if (!table) return false
+  if (table === undefined) return false
   if (table.leftModel !== model.name) return false
   if (table.leftModel !== table.rightModel) return true
   // Self-referential: only the first field of the pair declares.
@@ -2255,7 +2266,7 @@ function generateMetaLines(
     names.attr.get(nameKey(model.name, prismaFieldName)) ?? makeSnakeCase(prismaFieldName)
   const columnRef = (prismaFieldName: string) => {
     const fieldObj = model.fields.find((f) => f.name === prismaFieldName)
-    return fieldObj ? fieldColumnName(fieldObj) : prismaFieldName
+    return fieldObj !== undefined ? fieldColumnName(fieldObj) : prismaFieldName
   }
 
   // A @@unique carries its own name only when it was given one with map:;
@@ -2287,7 +2298,6 @@ function generateMetaLines(
   // take again.
   const takenNames = new Set(
     declaredIndexes.flatMap((idx) =>
-      idx.dbName !== null &&
       idx.dbName !== undefined &&
       idx.dbName.length <= 30 &&
       /^[a-zA-Z]/u.test(idx.dbName) &&
@@ -2313,7 +2323,6 @@ function generateMetaLines(
     // derive a valid, unique one.
     const carriesName =
       idx.dbName !== undefined &&
-      idx.dbName !== null &&
       idx.dbName.length <= 30 &&
       /^[a-zA-Z]/u.test(idx.dbName) &&
       // An index over other columns that took the name of Django's own.
@@ -2347,7 +2356,7 @@ function generateMetaLines(
   })
 
   const operatorClassComments = writtenIndexes(model, indexes, likeNames)
-    .filter(isMixed)
+    .filter((idx) => isMixed(idx))
     .flatMap((idx) => {
       const name =
         idx.dbName ??
@@ -2512,7 +2521,7 @@ export function generateModelBody(
     }
     const isPk = field.name === singlePk
     const owner = fkByScalarName.get(field.name)
-    if (owner) {
+    if (owner !== undefined) {
       return [
         generateForeignKeyField(model, owner, field, allModels, names, isPk, views, provider),
         ...pythonDocstringLines(

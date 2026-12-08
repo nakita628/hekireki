@@ -12,12 +12,6 @@ import { loadSnapshot } from '../usecases/index.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 const SCHEMA = `model User {
   id Int @id
   posts Post[]
@@ -54,6 +48,12 @@ const NOPE =
   'Type "Nope" is neither a built-in type, nor refers to another model, composite type, or enum.'
 
 describe('prisma routes', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('formats a schema with the Prisma formatter as one whole-document edit', async () => {
     const { post } = await setup()
     const formatted = 'model User {\n  id           Int    @id\n  emailAddress String @unique\n}\n'
@@ -83,8 +83,19 @@ describe('prisma routes', () => {
     })
     expect(result.status).toBe(200)
     const edits = (result.json as { edits: { newText: string }[] }).edits
-    expect(edits[0]?.newText).toMatch(/posts\s+Post\[\]/u)
-    expect(edits[0]?.newText).toMatch(/userId\s+Int/u)
+    expect(edits.map((e) => e.newText)).toStrictEqual([
+      `model User {
+  id    Int    @id
+  posts Post[]
+}
+
+model Post {
+  id     Int  @id
+  author User @relation(fields: [userId], references: [id])
+  userId Int
+}
+`,
+    ])
   })
 
   it('outlines the blocks of the text as document symbols', async () => {
@@ -176,8 +187,12 @@ describe('prisma routes', () => {
     expect(result.status).toBe(200)
     const diagnostics = (result.json as { diagnostics: { severity: string; message: string }[] })
       .diagnostics
-    expect(diagnostics.map((d) => d.severity)).toStrictEqual(['hint'])
-    expect(diagnostics[0]?.message).toContain('@ignore')
+    expect(diagnostics.map((d) => [d.severity, d.message])).toStrictEqual([
+      [
+        'hint',
+        '@ignore: When using Prisma Migrate, this field will be kept in sync with the database schema, however, it will not be exposed in Prisma Client.',
+      ],
+    ])
   })
 
   it('explains a relation field on hover and says nothing elsewhere', async () => {
@@ -186,8 +201,9 @@ describe('prisma routes', () => {
     expect(hover.status).toBe(200)
     const { contents, range } = hover.json as { contents: string | null; range: unknown }
     // Hovering the type of a relation field shows the other model and the relation kind.
-    expect(contents).toContain('model Post {')
-    expect(contents).toContain('one-to-many')
+    expect(contents).toBe(
+      '```prisma\nmodel Post {\n\t...\n\tauthor User @relation(name: "PostToUser")\n}\n```\n___\none-to-many\n___\n',
+    )
     // The Prisma hover names no range; the editor underlines the word under the cursor.
     expect(range).toBeNull()
     expect(await post('/api/prisma/hover', { text: SCHEMA, line: 4, character: 0 })).toStrictEqual({
@@ -214,8 +230,17 @@ describe('prisma routes', () => {
     const id = items.find((i) => i.label === '@id')
     expect(id?.kind).toBe(10)
     expect(id?.insertTextFormat).toBe('snippet')
-    expect(id?.documentation).toContain('Defines a single-field ID')
-    expect(items.map((i) => i.label)).toContain('@unique')
+    expect(id?.documentation).toBe(
+      "```prisma\n@id\n```\n___\nDefines a single-field ID on the model.\n\n_@param_ map Defines a custom primary key name in the database.\n\n_@param_ length Defines a maximum length for the subpart of the value to be indexed in cases where the full value would exceed MySQL's limits for index sizes. See https://dev.mysql.com/doc/refman/8.0/en/innodb-limits.html\n\n_@param_ sort Specify in which order the entries of the index are stored in the database. This can have an effect on whether the database is able to use an index for specific queries.",
+    )
+    expect(items.map((i) => i.label)).toStrictEqual([
+      '@id',
+      '@unique',
+      '@map',
+      '@default',
+      '@relation',
+      '@ignore',
+    ])
   })
 
   it('finds the declaration of a referenced model and renames it everywhere', async () => {
@@ -243,7 +268,11 @@ describe('prisma routes', () => {
     const changes = (rename.json as { changes: { path: string; edits: { newText: string }[] }[] })
       .changes
     expect(changes.map((c) => c.path)).toStrictEqual([schemaPath])
-    expect(changes[0]?.edits.map((e) => e.newText)).toContain('Account')
+    expect(changes[0]?.edits.map((e) => e.newText)).toStrictEqual([
+      'Account',
+      '\t@@map("User")\n}',
+      'Account',
+    ])
   })
 
   it('offers to create the missing type behind an unknown-type diagnostic', async () => {
@@ -271,7 +300,7 @@ describe('prisma routes', () => {
       "Create new enum 'Rol'",
       "Change spelling to 'Role'",
     ])
-    expect(actions[1]?.changes[0]?.edits[0]?.newText).toContain('enum Rol {')
+    expect(actions[1]?.changes[0]?.edits[0]?.newText).toBe('\nenum Rol {\n\n}\n')
     expect(actions[2]?.changes[0]?.edits[0]?.newText).toBe('Role')
   })
 
@@ -310,11 +339,17 @@ describe('prisma routes', () => {
     const edit = actions[1]?.changes[0]?.edits[0]
     expect(actions[1]?.changes[0]?.path).toBe(schemaPath)
     expect(edit?.range.start).toStrictEqual({ line: 0, character: 0 })
-    expect(edit?.newText).toMatch(/posts\s+Post\[\]/u)
-    expect(edit?.newText).toMatch(
-      /author\s+User\s+@relation\(fields: \[userId\], references: \[id\]\)/u,
-    )
-    expect(edit?.newText).toMatch(/userId\s+Int/u)
+    expect(edit?.newText).toBe(`model User {
+  id    Int    @id
+  posts Post[]
+}
+
+model Post {
+  id     Int  @id
+  author User @relation(fields: [userId], references: [id])
+  userId Int
+}
+`)
   })
 
   it('completes referential actions through the Prisma language server', async () => {

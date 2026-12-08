@@ -486,6 +486,7 @@ test('the SQL editor completes columns with their types after an alias, and expl
   await expect(popup).not.toContainText('READ')
   // A key that lands within CodeMirror's interaction delay (75 ms) of the popup opening is taken
   // as typing, not as an answer to it; a person is slower than the runner.
+  // oxlint-disable-next-line no-restricted-properties -- the delay shows in nothing the page can be asked for
   await page.waitForTimeout(150)
   await page.keyboard.press('Tab')
   await expect(editor).toHaveText('SELECT * FROM "User" u WHERE u.role')

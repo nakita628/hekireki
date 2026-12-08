@@ -10,16 +10,16 @@ import { DECISIONS_FILE, readDecisions, writeDecisions } from './decisions-file.
 
 const root = mkdtempSync(path.join(tmpdir(), 'hekireki-decisions-'))
 
-afterAll(() => {
-  rmSync(root, { recursive: true, force: true })
-})
-
 /** A decisions file of its own, so one test's decisions are not another's. */
 function fileIn(name: string) {
   return path.join(root, name, DECISIONS_FILE)
 }
 
 describe('readDecisions and writeDecisions', () => {
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
   it('keeps what was decided, and reads it back as it was', async () => {
     const file = fileIn('kept')
     const decisions = [

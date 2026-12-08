@@ -10,12 +10,6 @@ import { parseSchema, readSchemaFiles } from './index.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 /** The schema files of a directory, relative to it, and the models they declare. */
 function readModels(dir: string) {
   return Effect.gen(function* () {
@@ -31,6 +25,12 @@ function readModels(dir: string) {
 // hekireki seed, hekireki migrate and Studio read a schema directory as Prisma does: down through
 // its subdirectories, so `User.posts` finds the Post kept in `models/`.
 describe('readSchemaFiles', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('reads the .prisma files of a directory and its subdirectories', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-schema-'))
     dirs.push(dir)

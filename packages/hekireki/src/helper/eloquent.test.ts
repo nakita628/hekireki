@@ -1356,12 +1356,27 @@ class Ticket extends Model
       eloquentModels([ticket], 'App\\Models', undefined, undefined, { provider: 'cockroachdb' }),
     ).toBe(expected)
     // MySQL, SQLite and SQL Server have no `returning`: the key stays the caller's.
-    expect(
-      eloquentModels([ticket], 'App\\Models', undefined, undefined, { provider: 'mysql' }),
-    ).toContain('    public $incrementing = false;\n')
-    expect(
-      eloquentModels([ticket], 'App\\Models', undefined, undefined, { provider: 'mysql' }),
-    ).not.toContain('insertAndSetId')
+    expect(eloquentModels([ticket], 'App\\Models', undefined, undefined, { provider: 'mysql' }))
+      .toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Ticket extends Model
+{
+    protected $table = 'Ticket';
+
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+    ];
+}`)
   })
 
   it('keeps incrementing false for a non-autoincrement Int primary key', () => {
@@ -1481,6 +1496,22 @@ class PrismaKeyBuilder extends Builder
   // A DateTime key of a model with a many-to-many is left to Eloquent, as is a @db.Date or @db.Time
   // one: a join table hands the key over in each driver's own form, and a date or a time of day is
   // no instant to write in Prisma's form.
+  const belongsToMany = {
+    use: '\nuse Illuminate\\Database\\Eloquent\\Relations\\BelongsToMany;',
+    slot: `
+
+    public function tags(): BelongsToMany
+    {
+        return $this->belongsToMany(Tag::class, '_SlotToTag', 'A', 'B');
+    }`,
+    tag: `
+
+    public function slots(): BelongsToMany
+    {
+        return $this->belongsToMany(Slot::class, '_SlotToTag', 'B', 'A');
+    }`,
+  }
+  const none = { use: '', slot: '', tag: '' }
   it.each([
     [
       'of a model with a many-to-many',
@@ -1494,18 +1525,21 @@ class PrismaKeyBuilder extends Builder
           relationName: 'SlotToTag',
         }),
       ],
+      belongsToMany,
     ],
     [
       'on a @db.Date',
       makeField({ name: 'at', type: 'DateTime', isId: true, nativeType: ['Date', []] }),
       [],
+      none,
     ],
     [
       'on a @db.Time',
       makeField({ name: 'at', type: 'DateTime', isId: true, nativeType: ['Time', ['3']] }),
       [],
+      none,
     ],
-  ])('leaves a DateTime key %s to Eloquent', (_, key, relations) => {
+  ])('leaves a DateTime key %s to Eloquent', (_, key, relations, many) => {
     const slot = makeModel({ name: 'Slot', fields: [key, ...relations] })
     const tag = makeModel({
       name: 'Tag',
@@ -1520,11 +1554,47 @@ class PrismaKeyBuilder extends Builder
         }),
       ],
     })
-    const code = eloquentModels([slot, tag], 'App\\Models')
-    expect(code).not.toContain("protected $keyType = 'string';")
-    expect(code).not.toContain('getRouteKey')
-    expect(code).not.toContain('PrismaKeyBuilder')
-    expect(code).not.toContain("'at' => 'datetime'")
+    expect(eloquentModels([slot, tag], 'App\\Models')).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;${many.use}
+
+class Slot extends Model
+{
+    use PrismaDates;
+
+    protected $table = 'Slot';
+
+    protected $primaryKey = 'at';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'at',
+    ];${many.slot}
+}
+
+<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;${many.use}
+
+class Tag extends Model
+{
+    protected $table = 'Tag';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+    ];${many.tag}
+}`)
   })
 
   it('declares a DateTime key a string, casts it, and queries it through PrismaKeyBuilder', () => {
@@ -1947,16 +2017,50 @@ enum Mood: string
     })
 
     const result = eloquentModels([category], 'App\\Models')
-    expect(result).toContain(`        return $this->hasMany(Category::class, 'parentId');`)
     // Of the two fields, `followers` sorts first: its own key is in A.
-    expect(result).toContain(`    public function following(): BelongsToMany
+    expect(result).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Database\\Eloquent\\Relations\\BelongsTo;
+use Illuminate\\Database\\Eloquent\\Relations\\BelongsToMany;
+use Illuminate\\Database\\Eloquent\\Relations\\HasMany;
+
+class Category extends Model
+{
+    protected $table = 'Category';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'parentId',
+    ];
+
+    protected $casts = [
+        'parentId' => 'integer',
+    ];
+
+    public function parent(): BelongsTo
+    {
+        return $this->belongsTo(Category::class, 'parentId');
+    }
+
+    public function children(): HasMany
+    {
+        return $this->hasMany(Category::class, 'parentId');
+    }
+
+    public function following(): BelongsToMany
     {
         return $this->belongsToMany(Category::class, '_Follows', 'B', 'A');
-    }`)
-    expect(result).toContain(`    public function followers(): BelongsToMany
+    }
+
+    public function followers(): BelongsToMany
     {
         return $this->belongsToMany(Category::class, '_Follows', 'A', 'B');
-    }`)
+    }
+}`)
   })
 
   it('puts the literal defaults on a new model, as the database holds them', () => {
@@ -2008,8 +2112,33 @@ enum Mood: string
       ],
     })
 
-    expect(eloquentModels([model], 'App\\Models', undefined, [role]))
-      .toContain(`    protected $attributes = [
+    expect(eloquentModels([model], 'App\\Models', undefined, [role])).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Product extends Model
+{
+    use PrismaDates;
+
+    protected $table = 'Product';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'weight',
+        'stock',
+        'price',
+        'big',
+        'active',
+        'label',
+        'released_at',
+        'role',
+        'seenAt',
+    ];
+
+    protected $attributes = [
         'weight' => 0.0,
         'stock' => -1,
         'price' => '1.5',
@@ -2018,7 +2147,30 @@ enum Mood: string
         'label' => 'it\\'s "quoted" \\\\ back',
         'released_at' => '2020-01-01 00:00:00.000',
         'role' => 'customer',
-    ];`)
+    ];
+
+    protected $casts = [
+        'weight' => 'float',
+        'stock' => 'integer',
+        'price' => AsDecimal::class,
+        'big' => 'integer',
+        'active' => 'boolean',
+        'released_at' => 'datetime',
+        'role' => Role::class,
+        'seenAt' => 'datetime',
+    ];
+
+    public function save(array $options = [])
+    {
+        if (! $this->exists) {
+            if (! array_key_exists('seenAt', $this->attributes)) {
+                $this->setAttribute('seenAt', $this->freshTimestamp());
+            }
+        }
+
+        return parent::save($options);
+    }
+}`)
   })
 
   it('lets a key nothing generates be given through create()', () => {
@@ -2036,10 +2188,27 @@ enum Mood: string
       ],
     })
 
-    expect(eloquentModels([model], 'App\\Models')).toContain(`    protected $fillable = [
+    expect(eloquentModels([model], 'App\\Models')).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Coupon extends Model
+{
+    protected $table = 'Coupon';
+
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
         'id',
         'code',
-    ];`)
+    ];
+}`)
   })
 
   it('renames the one case name PHP keeps for itself, and keeps its value', () => {
@@ -2052,8 +2221,15 @@ enum Mood: string
       ],
     }
 
-    expect(eloquentEnum(kind, 'App\\Models')).toContain(`    case CLASS_ = 'CLASS';
-    case STATIC = 'STATIC';`)
+    expect(eloquentEnum(kind, 'App\\Models')).toBe(`<?php
+
+namespace App\\Models;
+
+enum Kind: string
+{
+    case CLASS_ = 'CLASS';
+    case STATIC = 'STATIC';
+}`)
   })
 
   it('casts Bytes through AsBytes, which binds a stream so the column holds a BLOB', () => {
@@ -2062,10 +2238,64 @@ enum Mood: string
       fields: [autoincrementId, makeField({ name: 'avatar', type: 'Bytes', isRequired: false })],
     })
 
-    expect(eloquentModels([model], 'App\\Models')).toContain(`    protected $casts = [
+    expect(eloquentModels([model], 'App\\Models')).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Profile extends Model
+{
+    protected $table = 'Profile';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'avatar',
+    ];
+
+    protected $casts = [
         'avatar' => AsBytes::class,
-    ];`)
-    expect(eloquentBytesCast('App\\Models')).toContain(`class AsBytes implements CastsAttributes`)
+    ];
+}`)
+    expect(eloquentBytesCast('App\\Models')).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Contracts\\Database\\Eloquent\\CastsAttributes;
+use Illuminate\\Contracts\\Database\\Eloquent\\SerializesCastableAttributes;
+use Illuminate\\Database\\Eloquent\\Model;
+
+class AsBytes implements CastsAttributes, SerializesCastableAttributes
+{
+    public function get(Model $model, string $key, mixed $value, array $attributes): ?string
+    {
+        if (is_resource($value)) {
+            rewind($value);
+
+            return stream_get_contents($value);
+        }
+
+        return $value;
+    }
+
+    public function set(Model $model, string $key, mixed $value, array $attributes): mixed
+    {
+        if ($value === null || is_resource($value)) {
+            return $value;
+        }
+        $stream = fopen('php://memory', 'r+b');
+        fwrite($stream, (string) $value);
+        rewind($stream);
+
+        return $stream;
+    }
+
+    public function serialize(Model $model, string $key, mixed $value, array $attributes): ?string
+    {
+        return $value === null ? null : base64_encode($value);
+    }
+}`)
   })
 
   it('writes no documentation of its own beside the tags that carry a type', () => {
@@ -2103,23 +2333,100 @@ enum Mood: string
     const sqlite = eloquentModels([model], 'App\\Models', undefined, undefined, {
       provider: 'sqlite',
     })
-    expect(sqlite).toContain(`class Event extends Model
+    expect(sqlite).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Event extends Model
 {
     use PrismaDates;
-`)
-    expect(sqlite).toContain(`        'at' => '2020-01-01T00:00:00.000+00:00',`)
+
+    protected $table = 'Event';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'at',
+    ];
+
+    protected $attributes = [
+        'at' => '2020-01-01T00:00:00.000+00:00',
+    ];
+
+    protected $casts = [
+        'at' => 'datetime',
+    ];
+}`)
     const postgres = eloquentModels([model], 'App\\Models', undefined, undefined, {
       provider: 'postgresql',
     })
-    expect(postgres).toContain(`        'at' => '2020-01-01 00:00:00.000+00:00',`)
+    expect(postgres).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Event extends Model
+{
+    use PrismaDates;
+
+    protected $table = 'Event';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'at',
+    ];
+
+    protected $attributes = [
+        'at' => '2020-01-01 00:00:00.000+00:00',
+    ];
+
+    protected $casts = [
+        'at' => 'datetime',
+    ];
+}`)
     const mysql = eloquentModels([model], 'App\\Models', undefined, undefined, {
       provider: 'mysql',
     })
-    expect(mysql).toContain(`        'at' => '2020-01-01 00:00:00.000',`)
+    expect(mysql).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Event extends Model
+{
+    use PrismaDates;
+
+    protected $table = 'Event';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'at',
+    ];
+
+    protected $attributes = [
+        'at' => '2020-01-01 00:00:00.000',
+    ];
+
+    protected $casts = [
+        'at' => 'datetime',
+    ];
+}`)
 
     const [trait, builder] = eloquentSupportFiles([model], 'App\\Models', 'sqlite')
     expect(trait?.fileName).toBe('PrismaDates.php')
-    expect(trait?.code).toContain(`trait PrismaDates
+    expect(trait?.code).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Support\\Facades\\Date;
+
+trait PrismaDates
 {
     public function fromDateTime($value)
     {
@@ -2139,14 +2446,106 @@ enum Mood: string
     }
 }`)
     expect(builder?.fileName).toBe('PrismaQueryBuilder.php')
-    expect(builder?.code).toContain(`    const DATE_FORMAT = 'Y-m-d\\TH:i:s.vP';`)
-    expect(builder?.code).not.toContain('addDateBasedWhere')
-    expect(eloquentSupportFiles([model], 'App\\Models', 'postgresql')[1]?.code).toContain(
-      `    const DATE_FORMAT = 'Y-m-d H:i:s.vP';`,
-    )
-    expect(eloquentSupportFiles([model], 'App\\Models', 'mysql')[1]?.code).toContain(
-      `    const DATE_FORMAT = 'Y-m-d H:i:s.v';`,
-    )
+    expect(builder?.code).toBe(`<?php
+
+namespace App\\Models;
+
+use DateTimeImmutable;
+use DateTimeInterface;
+use DateTimeZone;
+use Illuminate\\Database\\Query\\Builder;
+
+class PrismaQueryBuilder extends Builder
+{
+    const DATE_FORMAT = 'Y-m-d\\TH:i:s.vP';
+
+    public function castBinding($value)
+    {
+        return $value instanceof DateTimeInterface
+            ? DateTimeImmutable::createFromInterface($value)->setTimezone(new DateTimeZone('UTC'))->format(self::DATE_FORMAT)
+            : parent::castBinding($value);
+    }
+
+    protected function flattenValue($value)
+    {
+        $value = parent::flattenValue($value);
+
+        return $value instanceof DateTimeInterface
+            ? DateTimeImmutable::createFromInterface($value)->setTimezone(new DateTimeZone('UTC'))
+            : $value;
+    }
+}`)
+    expect(eloquentSupportFiles([model], 'App\\Models', 'postgresql')[1]?.code).toBe(`<?php
+
+namespace App\\Models;
+
+use DateTimeImmutable;
+use DateTimeInterface;
+use DateTimeZone;
+use Illuminate\\Database\\Query\\Builder;
+use Illuminate\\Database\\Query\\Expression;
+
+class PrismaQueryBuilder extends Builder
+{
+    const DATE_FORMAT = 'Y-m-d H:i:s.vP';
+
+    /** @var list<string> */
+    public array $zonedDates = [];
+
+    protected function addDateBasedWhere($type, $column, $operator, $value, $boolean = 'and')
+    {
+        if (is_string($column) && in_array(last(explode('.', $column)), $this->zonedDates, true)) {
+            $column = new Expression('(' . $this->grammar->wrap($column) . " at time zone 'UTC')");
+        }
+
+        return parent::addDateBasedWhere($type, $column, $operator, $value, $boolean);
+    }
+
+    public function castBinding($value)
+    {
+        return $value instanceof DateTimeInterface
+            ? DateTimeImmutable::createFromInterface($value)->setTimezone(new DateTimeZone('UTC'))->format(self::DATE_FORMAT)
+            : parent::castBinding($value);
+    }
+
+    protected function flattenValue($value)
+    {
+        $value = parent::flattenValue($value);
+
+        return $value instanceof DateTimeInterface
+            ? DateTimeImmutable::createFromInterface($value)->setTimezone(new DateTimeZone('UTC'))
+            : $value;
+    }
+}`)
+    expect(eloquentSupportFiles([model], 'App\\Models', 'mysql')[1]?.code).toBe(`<?php
+
+namespace App\\Models;
+
+use DateTimeImmutable;
+use DateTimeInterface;
+use DateTimeZone;
+use Illuminate\\Database\\Query\\Builder;
+
+class PrismaQueryBuilder extends Builder
+{
+    const DATE_FORMAT = 'Y-m-d H:i:s.v';
+
+    public function castBinding($value)
+    {
+        return $value instanceof DateTimeInterface
+            ? DateTimeImmutable::createFromInterface($value)->setTimezone(new DateTimeZone('UTC'))->format(self::DATE_FORMAT)
+            : parent::castBinding($value);
+    }
+
+    protected function flattenValue($value)
+    {
+        $value = parent::flattenValue($value);
+
+        return $value instanceof DateTimeInterface
+            ? DateTimeImmutable::createFromInterface($value)->setTimezone(new DateTimeZone('UTC'))
+            : $value;
+    }
+}`)
   })
 
   it('takes the date and time of a timestamptz in UTC on PostgreSQL, whatever the session zone', () => {
@@ -2173,27 +2572,129 @@ enum Mood: string
     const postgres = eloquentModels([model], 'App\\Models', undefined, undefined, {
       provider: 'postgresql',
     })
-    expect(postgres).toContain(`    const ZONED_DATES = ['starts_at', 'updatedAt'];`)
-    expect(
-      eloquentModels([model], 'App\\Models', undefined, undefined, { provider: 'mysql' }),
-    ).not.toContain('ZONED_DATES')
+    expect(postgres).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Shift extends Model
+{
+    use PrismaDates;
+
+    const CREATED_AT = null;
+    const UPDATED_AT = 'updatedAt';
+    const ZONED_DATES = ['starts_at', 'updatedAt'];
+
+    protected $table = 'Shift';
+
+    protected $fillable = [
+        'starts_at',
+        'at',
+    ];
+
+    protected $casts = [
+        'starts_at' => 'datetime',
+        'at' => 'datetime',
+    ];
+}`)
+    expect(eloquentModels([model], 'App\\Models', undefined, undefined, { provider: 'mysql' }))
+      .toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Shift extends Model
+{
+    use PrismaDates;
+
+    const CREATED_AT = null;
+    const UPDATED_AT = 'updatedAt';
+
+    protected $table = 'Shift';
+
+    protected $fillable = [
+        'starts_at',
+        'at',
+    ];
+
+    protected $casts = [
+        'starts_at' => 'datetime',
+        'at' => 'datetime',
+    ];
+}`)
 
     const [trait, builder] = eloquentSupportFiles([model], 'App\\Models', 'postgresql')
-    expect(trait?.code)
-      .toContain(`        $query = new PrismaQueryBuilder($connection, $connection->getQueryGrammar(), $connection->getPostProcessor());
+    expect(trait?.code).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Support\\Facades\\Date;
+
+trait PrismaDates
+{
+    public function fromDateTime($value)
+    {
+        return empty($value) ? $value : parent::asDateTime($value)->setTimezone('UTC')->format(PrismaQueryBuilder::DATE_FORMAT);
+    }
+
+    protected function asDateTime($value)
+    {
+        return is_string($value) ? Date::parse($value, 'UTC') : parent::asDateTime($value);
+    }
+
+    protected function newBaseQueryBuilder()
+    {
+        $connection = $this->getConnection();
+        $query = new PrismaQueryBuilder($connection, $connection->getQueryGrammar(), $connection->getPostProcessor());
         $query->zonedDates = defined(static::class . '::ZONED_DATES') ? static::ZONED_DATES : [];
 
-        return $query;`)
-    expect(builder?.code).toContain(`use Illuminate\\Database\\Query\\Expression;`)
-    expect(builder?.code)
-      .toContain(`    protected function addDateBasedWhere($type, $column, $operator, $value, $boolean = 'and')
+        return $query;
+    }
+}`)
+    expect(builder?.code).toBe(`<?php
+
+namespace App\\Models;
+
+use DateTimeImmutable;
+use DateTimeInterface;
+use DateTimeZone;
+use Illuminate\\Database\\Query\\Builder;
+use Illuminate\\Database\\Query\\Expression;
+
+class PrismaQueryBuilder extends Builder
+{
+    const DATE_FORMAT = 'Y-m-d H:i:s.vP';
+
+    /** @var list<string> */
+    public array $zonedDates = [];
+
+    protected function addDateBasedWhere($type, $column, $operator, $value, $boolean = 'and')
     {
         if (is_string($column) && in_array(last(explode('.', $column)), $this->zonedDates, true)) {
             $column = new Expression('(' . $this->grammar->wrap($column) . " at time zone 'UTC')");
         }
 
         return parent::addDateBasedWhere($type, $column, $operator, $value, $boolean);
-    }`)
+    }
+
+    public function castBinding($value)
+    {
+        return $value instanceof DateTimeInterface
+            ? DateTimeImmutable::createFromInterface($value)->setTimezone(new DateTimeZone('UTC'))->format(self::DATE_FORMAT)
+            : parent::castBinding($value);
+    }
+
+    protected function flattenValue($value)
+    {
+        $value = parent::flattenValue($value);
+
+        return $value instanceof DateTimeInterface
+            ? DateTimeImmutable::createFromInterface($value)->setTimezone(new DateTimeZone('UTC'))
+            : $value;
+    }
+}`)
   })
 
   it('fills a dbgenerated CURRENT_TIMESTAMP as it fills now(), and no other dbgenerated', () => {
@@ -2219,12 +2720,41 @@ enum Mood: string
     const code = eloquentModels([model], 'App\\Models', undefined, undefined, {
       provider: 'postgresql',
     })
-    expect(code).toContain(`        if (! $this->exists) {
+    expect(code).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Ping extends Model
+{
+    use PrismaDates;
+
+    protected $table = 'Ping';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'at',
+        'later',
+    ];
+
+    protected $casts = [
+        'at' => 'datetime',
+        'later' => 'datetime',
+    ];
+
+    public function save(array $options = [])
+    {
+        if (! $this->exists) {
             if (! array_key_exists('at', $this->attributes)) {
                 $this->setAttribute('at', $this->freshTimestamp());
             }
-        }`)
-    expect(code).not.toContain(`array_key_exists('later'`)
+        }
+
+        return parent::save($options);
+    }
+}`)
   })
 
   it('casts a DateTime[] to a list of Carbon, by the native type of its items', () => {
@@ -2241,20 +2771,74 @@ enum Mood: string
     const code = eloquentModels([model], 'App\\Models', undefined, undefined, {
       provider: 'postgresql',
     })
-    expect(code).toContain(`    protected $casts = [
+    expect(code).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Calendar extends Model
+{
+    protected $table = 'Calendar';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'moments',
+        'days',
+        'bells',
+    ];
+
+    protected $casts = [
         'moments' => AsPrismaDateList::class,
         'days' => AsPrismaDateList::class . ':date',
         'bells' => AsPrismaDateList::class . ':time',
-    ];`)
-    expect(code).not.toContain('use PrismaDates;')
+    ];
+}`)
     const files = eloquentSupportFiles([model], 'App\\Models', 'postgresql')
     expect(files.map((file) => file.fileName)).toStrictEqual(['AsPrismaDateList.php'])
-    expect(files[0]?.code).toContain(
-      `        return '{' . implode(',', array_map(fn ($item) => '"' . Date::parse($item)->setTimezone('UTC')->format($format) . '"', $value)) . '}';`,
-    )
-    expect(files[0]?.code).toContain(
-      `        $items = str_getcsv(substr((string) $value, 1, -1), ',', '"', '\\\\');`,
-    )
+    expect(files[0]?.code).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Contracts\\Database\\Eloquent\\CastsAttributes;
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Support\\Facades\\Date;
+
+class AsPrismaDateList implements CastsAttributes
+{
+    public function __construct(private string $kind = 'timestamp')
+    {
+    }
+
+    public function get(Model $model, string $key, mixed $value, array $attributes): ?array
+    {
+        if ($value === null) {
+            return null;
+        }
+        $items = str_getcsv(substr((string) $value, 1, -1), ',', '"', '\\\\');
+
+        return $items === [null] || $items === [''] ? [] : array_map(fn (string $item) => match ($this->kind) {
+            'date' => Date::parse(substr($item, 0, 10), 'UTC'),
+            'time' => Date::parse('1970-01-01 ' . preg_replace('/[+-]\\d\\d(:?\\d\\d)?$/', '', $item), 'UTC'),
+            default => Date::parse($item, 'UTC'),
+        }, $items);
+    }
+
+    public function set(Model $model, string $key, mixed $value, array $attributes): ?string
+    {
+        if ($value === null || is_string($value)) {
+            return $value;
+        }
+        $format = match ($this->kind) {
+            'date' => 'Y-m-d',
+            'time' => 'H:i:s.vP',
+            default => 'Y-m-d H:i:s.vP',
+        };
+
+        return '{' . implode(',', array_map(fn ($item) => '"' . Date::parse($item)->setTimezone('UTC')->format($format) . '"', $value)) . '}';
+    }
+}`)
   })
 
   it('names a relation Eloquent would read as something else', () => {
@@ -2316,19 +2900,124 @@ describe('corners of a schema, each run in examples/eloquent', () => {
     })
 
     const single = eloquentModels([setting], 'App\\Models')
-    expect(single).toContain(`    protected $primaryKey = 'key';
+    expect(single).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Setting extends Model
+{
+    protected $table = 'Setting';
+
+    protected $primaryKey = 'key';
 
     protected $keyType = 'string';
 
-    public $incrementing = false;`)
-    expect(single).toContain(`    protected $fillable = [
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
         'key',
         'value',
-    ];`)
+    ];
+}`)
     // An optional @unique cannot name a row: the required pair does.
     const pair = eloquentModels([rate], 'App\\Models')
-    expect(pair).toContain('    protected $primaryKey = null;')
-    expect(pair).toContain(`    const KEY_COLUMNS = ['base', 'quote'];`)
+    expect(pair).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Rate extends Model
+{
+    const KEY_COLUMNS = ['base', 'quote'];
+
+    protected $table = 'Rate';
+
+    protected $primaryKey = null;
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'base',
+        'quote',
+        'note',
+    ];
+
+    public function getKey()
+    {
+        $key = [];
+        foreach (static::KEY_COLUMNS as $column) {
+            $key[$column] = $this->getAttribute($column);
+        }
+
+        return $key;
+    }
+
+    public function newEloquentBuilder($query)
+    {
+        return new CompositeKeyBuilder($query);
+    }
+
+    public function newCollection(array $models = [])
+    {
+        return new CompositeKeyCollection($models);
+    }
+
+    public static function destroy($ids)
+    {
+        $count = 0;
+        foreach ((new static())->newQuery()->whereKey(func_num_args() > 1 ? func_get_args() : $ids)->get() as $model) {
+            if ($model->delete()) {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    protected function setKeysForSaveQuery($query)
+    {
+        foreach (static::KEY_COLUMNS as $column) {
+            $query->where($column, '=', $this->original[$column] ?? $this->getAttribute($column));
+        }
+
+        return $query;
+    }
+
+    protected function setKeysForSelectQuery($query)
+    {
+        foreach (static::KEY_COLUMNS as $column) {
+            $query->where($column, '=', $this->original[$column] ?? $this->getAttribute($column));
+        }
+
+        return $query;
+    }
+
+    public function delete()
+    {
+        $this->mergeAttributesFromCachedCasts();
+
+        if (! $this->exists) {
+            return null;
+        }
+
+        if ($this->fireModelEvent('deleting') === false) {
+            return false;
+        }
+
+        $this->touchOwners();
+        $this->performDeleteOnModel();
+        $this->fireModelEvent('deleted', false);
+
+        return true;
+    }
+}`)
   })
 
   it('fills a uuid() or ulid() that is not the key, and a now(), as the model saves', () => {
@@ -2362,8 +3051,32 @@ describe('corners of a schema, each run in examples/eloquent', () => {
     const sqlite = eloquentModels([order], 'App\\Models', undefined, undefined, {
       provider: 'sqlite',
     })
-    expect(sqlite).toContain('use Illuminate\\Support\\Str;')
-    expect(sqlite).toContain(`    public function save(array $options = [])
+    expect(sqlite).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Support\\Str;
+
+class Order extends Model
+{
+    use PrismaDates;
+
+    protected $table = 'Order';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'public_id',
+        'token',
+        'placed_at',
+    ];
+
+    protected $casts = [
+        'placed_at' => 'datetime',
+    ];
+
+    public function save(array $options = [])
     {
         if (! $this->exists) {
             if (! array_key_exists('public_id', $this->attributes)) {
@@ -2378,14 +3091,54 @@ describe('corners of a schema, each run in examples/eloquent', () => {
         }
 
         return parent::save($options);
-    }`)
+    }
+}`)
     // Prisma Client fills now() itself on every database, from its own clock in UTC.
     const postgres = eloquentModels([order], 'App\\Models', undefined, undefined, {
       provider: 'postgresql',
     })
-    expect(postgres).toContain(
-      `                $this->setAttribute('placed_at', $this->freshTimestamp());`,
-    )
+    expect(postgres).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Support\\Str;
+
+class Order extends Model
+{
+    use PrismaDates;
+
+    protected $table = 'Order';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'public_id',
+        'token',
+        'placed_at',
+    ];
+
+    protected $casts = [
+        'placed_at' => 'datetime',
+    ];
+
+    public function save(array $options = [])
+    {
+        if (! $this->exists) {
+            if (! array_key_exists('public_id', $this->attributes)) {
+                $this->setAttribute('public_id', (string) Str::ulid());
+            }
+            if (! array_key_exists('token', $this->attributes)) {
+                $this->setAttribute('token', (string) Str::uuid7());
+            }
+            if (! array_key_exists('placed_at', $this->attributes)) {
+                $this->setAttribute('placed_at', $this->freshTimestamp());
+            }
+        }
+
+        return parent::save($options);
+    }
+}`)
   })
 
   it('stamps a second @updatedAt with the time Eloquent gives UPDATED_AT', () => {
@@ -2403,7 +3156,30 @@ describe('corners of a schema, each run in examples/eloquent', () => {
       ],
     })
 
-    expect(eloquentModels([model], 'App\\Models')).toContain(`    public function updateTimestamps()
+    expect(eloquentModels([model], 'App\\Models')).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Setting extends Model
+{
+    use PrismaDates;
+
+    const CREATED_AT = null;
+    const UPDATED_AT = 'updatedAt';
+
+    protected $table = 'Setting';
+
+    protected $fillable = [
+        'synced_at',
+    ];
+
+    protected $casts = [
+        'synced_at' => 'datetime',
+    ];
+
+    public function updateTimestamps()
     {
         $givenSyncedAt = $this->isDirty('synced_at');
         parent::updateTimestamps();
@@ -2412,7 +3188,8 @@ describe('corners of a schema, each run in examples/eloquent', () => {
         }
 
         return $this;
-    }`)
+    }
+}`)
   })
 
   it('casts a Decimal through AsDecimal, and a date without a time to a date', () => {
@@ -2426,11 +3203,32 @@ describe('corners of a schema, each run in examples/eloquent', () => {
       ],
     })
 
-    expect(eloquentModels([model], 'App\\Models')).toContain(`    protected $casts = [
+    expect(eloquentModels([model], 'App\\Models')).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Price extends Model
+{
+    use PrismaDates;
+
+    protected $table = 'Price';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'amount',
+        'exact',
+        'day',
+    ];
+
+    protected $casts = [
         'amount' => AsDecimal::class,
         'exact' => AsDecimal::class,
         'day' => AsPrismaDate::class,
-    ];`)
+    ];
+}`)
   })
 
   it('keeps a date or a time given as the text the column holds, a time on PostgreSQL in UTC', () => {
@@ -2450,20 +3248,78 @@ describe('corners of a schema, each run in examples/eloquent', () => {
           file.code,
         ]),
       )
-    expect(files('postgresql')['AsPrismaDate.php'])
-      .toContain(`        if (is_string($value) && preg_match('/^\\d{4}-\\d{2}-\\d{2}$/', $value)) {
+    expect(files('postgresql')['AsPrismaDate.php']).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Contracts\\Database\\Eloquent\\CastsAttributes;
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Support\\Facades\\Date;
+
+class AsPrismaDate implements CastsAttributes
+{
+    public function get(Model $model, string $key, mixed $value, array $attributes): mixed
+    {
+        return $value === null ? null : Date::parse(substr((string) $value, 0, 10), 'UTC');
+    }
+
+    public function set(Model $model, string $key, mixed $value, array $attributes): ?string
+    {
+        if (is_string($value) && preg_match('/^\\d{4}-\\d{2}-\\d{2}$/', $value)) {
             return $value;
-        }`)
-    expect(files('postgresql')['AsPrismaTime.php'])
-      .toContain(`        if (is_string($value) && preg_match('/^\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?$/', $value)) {
+        }
+
+        return $value === null ? null : Date::parse($value)->setTimezone('UTC')->format('Y-m-d');
+    }
+}`)
+    expect(files('postgresql')['AsPrismaTime.php']).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Contracts\\Database\\Eloquent\\CastsAttributes;
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Support\\Facades\\Date;
+
+class AsPrismaTime implements CastsAttributes
+{
+    public function get(Model $model, string $key, mixed $value, array $attributes): mixed
+    {
+        return $value === null ? null : Date::parse('1970-01-01 ' . preg_replace('/[+-]\\d\\d(:?\\d\\d)?$/', '', (string) $value), 'UTC');
+    }
+
+    public function set(Model $model, string $key, mixed $value, array $attributes): ?string
+    {
+        if (is_string($value) && preg_match('/^\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?$/', $value)) {
             return $value . '+00:00';
         }
 
-        return $value === null ? null : Date::parse($value)->setTimezone('UTC')->format('H:i:s.vP');`)
-    expect(files('mysql')['AsPrismaTime.php']).toContain(`            return $value;
+        return $value === null ? null : Date::parse($value)->setTimezone('UTC')->format('H:i:s.vP');
+    }
+}`)
+    expect(files('mysql')['AsPrismaTime.php']).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Contracts\\Database\\Eloquent\\CastsAttributes;
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Support\\Facades\\Date;
+
+class AsPrismaTime implements CastsAttributes
+{
+    public function get(Model $model, string $key, mixed $value, array $attributes): mixed
+    {
+        return $value === null ? null : Date::parse('1970-01-01 ' . preg_replace('/[+-]\\d\\d(:?\\d\\d)?$/', '', (string) $value), 'UTC');
+    }
+
+    public function set(Model $model, string $key, mixed $value, array $attributes): ?string
+    {
+        if (is_string($value) && preg_match('/^\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?$/', $value)) {
+            return $value;
         }
 
-        return $value === null ? null : Date::parse($value)->setTimezone('UTC')->format('H:i:s.v');`)
+        return $value === null ? null : Date::parse($value)->setTimezone('UTC')->format('H:i:s.v');
+    }
+}`)
   })
 
   it('names the key of a relation wherever it is not the key Eloquent takes', () => {
@@ -2499,12 +3355,65 @@ describe('corners of a schema, each run in examples/eloquent', () => {
 
     const models = [legacy, note]
     // `id` is a column of Legacy, but its key is `code`: Eloquent would take that.
-    expect(eloquentModels([note], 'App\\Models', models)).toContain(
-      `        return $this->belongsTo(Legacy::class, 'legacyId', 'id');`,
-    )
-    expect(eloquentModels([legacy], 'App\\Models', models)).toContain(
-      `        return $this->hasMany(Note::class, 'legacyId', 'id');`,
-    )
+    expect(eloquentModels([note], 'App\\Models', models)).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Database\\Eloquent\\Relations\\BelongsTo;
+
+class Note extends Model
+{
+    protected $table = 'Note';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'legacyId',
+    ];
+
+    protected $casts = [
+        'legacyId' => 'integer',
+    ];
+
+    public function legacy(): BelongsTo
+    {
+        return $this->belongsTo(Legacy::class, 'legacyId', 'id');
+    }
+}`)
+    expect(eloquentModels([legacy], 'App\\Models', models)).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Database\\Eloquent\\Relations\\HasMany;
+
+class Legacy extends Model
+{
+    protected $table = 'Legacy';
+
+    protected $primaryKey = 'code';
+
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'code',
+        'id',
+    ];
+
+    protected $casts = [
+        'id' => 'integer',
+    ];
+
+    public function notes(): HasMany
+    {
+        return $this->hasMany(Note::class, 'legacyId', 'id');
+    }
+}`)
   })
 
   it("writes Laravel's classes in full where a model or enum of the namespace has the name", () => {
@@ -2550,27 +3459,83 @@ describe('corners of a schema, each run in examples/eloquent', () => {
     }
 
     const result = eloquentModels([model], 'App\\Models', [model, hasMany], [str])
-    expect(result).toContain(`namespace App\\Models;
+    expect(result).toBe(`<?php
+
+namespace App\\Models;
 
 use Illuminate\\Database\\Eloquent\\Concerns\\HasUlids;
 
-class Model extends \\Illuminate\\Database\\Eloquent\\Model`)
-    expect(result).toContain(`        'kind' => Str::class,`)
-    expect(result).toContain(`        return (string) \\Illuminate\\Support\\Str::ulid();`)
-    expect(result)
-      .toContain(`    public function items(): \\Illuminate\\Database\\Eloquent\\Relations\\HasMany
+class Model extends \\Illuminate\\Database\\Eloquent\\Model
+{
+    use HasUlids;
+
+    protected $table = 'Model';
+
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'kind',
+    ];
+
+    protected $casts = [
+        'kind' => Str::class,
+    ];
+
+    public function newUniqueId()
+    {
+        return (string) \\Illuminate\\Support\\Str::ulid();
+    }
+
+    public function items(): \\Illuminate\\Database\\Eloquent\\Relations\\HasMany
     {
         return $this->hasMany(HasMany::class, 'modelId');
-    }`)
+    }
+}`)
   })
 
   it('serializes Bytes as base64, which json_encode takes', () => {
-    expect(eloquentBytesCast('App\\Models')).toContain(
-      `class AsBytes implements CastsAttributes, SerializesCastableAttributes`,
-    )
-    expect(eloquentBytesCast('App\\Models')).toContain(
-      `        return $value === null ? null : base64_encode($value);`,
-    )
+    expect(eloquentBytesCast('App\\Models')).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Contracts\\Database\\Eloquent\\CastsAttributes;
+use Illuminate\\Contracts\\Database\\Eloquent\\SerializesCastableAttributes;
+use Illuminate\\Database\\Eloquent\\Model;
+
+class AsBytes implements CastsAttributes, SerializesCastableAttributes
+{
+    public function get(Model $model, string $key, mixed $value, array $attributes): ?string
+    {
+        if (is_resource($value)) {
+            rewind($value);
+
+            return stream_get_contents($value);
+        }
+
+        return $value;
+    }
+
+    public function set(Model $model, string $key, mixed $value, array $attributes): mixed
+    {
+        if ($value === null || is_resource($value)) {
+            return $value;
+        }
+        $stream = fopen('php://memory', 'r+b');
+        fwrite($stream, (string) $value);
+        rewind($stream);
+
+        return $stream;
+    }
+
+    public function serialize(Model $model, string $key, mixed $value, array $attributes): ?string
+    {
+        return $value === null ? null : base64_encode($value);
+    }
+}`)
   })
 
   it('writes beside the models only the casts and the query builder they name', () => {
@@ -2596,10 +3561,36 @@ class Model extends \\Illuminate\\Database\\Eloquent\\Model`)
       [makeModel({ name: 'P', fields: [makeField({ name: 'price', type: 'Decimal' })] })],
       'App\\Models',
     )
-    expect(cast?.code).toContain(`class AsDecimal implements CastsAttributes`)
-    expect(cast?.code).toContain(`        if (str_contains($number, '.')) {
+    expect(cast?.code).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Contracts\\Database\\Eloquent\\CastsAttributes;
+use Illuminate\\Database\\Eloquent\\Model;
+
+class AsDecimal implements CastsAttributes
+{
+    public function get(Model $model, string $key, mixed $value, array $attributes): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        $number = (string) $value;
+        if (is_float($value) && str_contains($number, 'E')) {
+            $number = number_format($value, 20, '.', '');
+        }
+        if (str_contains($number, '.')) {
             $number = rtrim(rtrim($number, '0'), '.');
-        }`)
+        }
+
+        return $number === '-0' ? '0' : $number;
+    }
+
+    public function set(Model $model, string $key, mixed $value, array $attributes): mixed
+    {
+        return is_float($value) ? (string) $value : $value;
+    }
+}`)
   })
 
   it('takes a composite key as an array of every column of it, and refuses a part of one', () => {
@@ -2613,15 +3604,110 @@ class Model extends \\Illuminate\\Database\\Eloquent\\Model`)
       ],
       'App\\Models',
     )
-    expect(builder?.code).toContain('class CompositeKeyBuilder extends Builder')
-    for (const method of ['find', 'findMany', 'findOrFail', 'whereKey', 'whereKeyNot']) {
-      expect(builder?.code).toContain(`    public function ${method}(`)
+    expect(builder?.code).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Builder;
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Database\\Eloquent\\ModelNotFoundException;
+use Illuminate\\Support\\Collection;
+use InvalidArgumentException;
+
+class CompositeKeyBuilder extends Builder
+{
+    public function find($id, $columns = ['*'])
+    {
+        return $this->isKey($id) ? $this->whereKey($id)->first($columns) : $this->findMany($id, $columns);
     }
-    expect(builder?.code).toContain(
-      `        if (! is_array($key) || count($key) !== count($columns) || array_diff($columns, array_keys($key)) !== []) {
+
+    public function findMany($ids, $columns = ['*'])
+    {
+        $keys = $this->keys($ids);
+
+        return $keys === [] ? $this->model->newCollection() : $this->whereKey($keys)->get($columns);
+    }
+
+    public function findOrFail($id, $columns = ['*'])
+    {
+        $result = $this->find($id, $columns);
+        $keys = array_values(array_unique(array_map('json_encode', $this->keys($id))));
+        $found = $result instanceof Model ? 1 : ($result === null ? 0 : count($result));
+        if ($found !== count($keys)) {
+            throw (new ModelNotFoundException())->setModel($this->model::class, $keys);
+        }
+
+        return $result;
+    }
+
+    public function whereKey($id)
+    {
+        $keys = $this->keys($id);
+        if ($keys === []) {
+            return $this->whereRaw('0 = 1');
+        }
+
+        return $this->where(function (Builder $query) use ($keys) {
+            foreach ($keys as $key) {
+                $query->orWhere(function (Builder $query) use ($key) {
+                    foreach ($key as $column => $value) {
+                        $query->where($this->model->qualifyColumn($column), '=', $value);
+                    }
+                });
+            }
+        });
+    }
+
+    public function whereKeyNot($id)
+    {
+        $keys = $this->keys($id);
+
+        return $keys === [] ? $this : $this->whereNot(fn (Builder $query) => $query->whereKey($keys));
+    }
+
+    protected function isKey(mixed $id): bool
+    {
+        return $id instanceof Model || (is_array($id) && $id !== [] && ! array_is_list($id));
+    }
+
+    /** @return list<array<string, mixed>> */
+    protected function keys(mixed $id): array
+    {
+        if ($this->isKey($id)) {
+            return [$this->key($id)];
+        }
+        if ($id instanceof Collection) {
+            $id = $id->all();
+        }
+        if (! is_array($id) || ! array_is_list($id)) {
+            throw new InvalidArgumentException($this->refusal($id));
+        }
+
+        return array_map(fn ($key) => $this->key($key), $id);
+    }
+
+    /** @return array<string, mixed> */
+    protected function key(mixed $id): array
+    {
+        $key = $id instanceof Model ? $id->getKey() : $id;
+        $columns = $this->model::KEY_COLUMNS;
+        if (! is_array($key) || count($key) !== count($columns) || array_diff($columns, array_keys($key)) !== []) {
             throw new InvalidArgumentException($this->refusal($key));
-        }`,
-    )
+        }
+
+        return $key;
+    }
+
+    protected function refusal(mixed $id): string
+    {
+        return sprintf(
+            'A key of %s names every one of its columns (%s), not %s.',
+            $this->model::class,
+            implode(', ', $this->model::KEY_COLUMNS),
+            json_encode($id),
+        );
+    }
+}`)
   })
 
   it('keys a collection of models with a composite key by the JSON of the key', () => {
@@ -2635,10 +3721,102 @@ class Model extends \\Illuminate\\Database\\Eloquent\\Model`)
       ],
       'App\\Models',
     )
-    expect(collection?.code).toContain('class CompositeKeyCollection extends Collection')
-    expect(collection?.code).toContain(`        ksort($attribute);
+    expect(collection?.code).toBe(`<?php
 
-        return json_encode(array_map(fn ($value) => is_scalar($value) ? (string) $value : $value, $attribute));`)
+namespace App\\Models;
+
+use Illuminate\\Contracts\\Support\\Arrayable;
+use Illuminate\\Database\\Eloquent\\Collection;
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Database\\Eloquent\\ModelNotFoundException;
+use Illuminate\\Support\\Arr;
+use Illuminate\\Support\\Collection as BaseCollection;
+
+class CompositeKeyCollection extends Collection
+{
+    public function find($key, $default = null)
+    {
+        if (! $this->isKeyList($key)) {
+            $wanted = $this->getDictionaryKey($key);
+
+            return Arr::first($this->items, fn (Model $model) => $this->getDictionaryKey($model) === $wanted, $default);
+        }
+        $wanted = $this->dictionaryKeys($key);
+
+        return $this->filter(fn (Model $model) => in_array($this->getDictionaryKey($model), $wanted, true))->values();
+    }
+
+    public function findOrFail($key)
+    {
+        $result = $this->find($key);
+        $wanted = $this->isKeyList($key) ? array_values(array_unique($this->dictionaryKeys($key))) : [$this->getDictionaryKey($key)];
+        $found = $result instanceof Model ? 1 : ($result instanceof self ? $result->count() : 0);
+        if ($found === count($wanted)) {
+            return $result;
+        }
+        $exception = new ModelNotFoundException();
+        if ($model = head($this->items)) {
+            $exception->setModel($model::class, $wanted);
+        }
+
+        throw $exception;
+    }
+
+    public function fresh($with = [])
+    {
+        if ($this->isEmpty()) {
+            return new static();
+        }
+        $fresh = $this->first()->newQueryWithoutScopes()
+            ->with(is_string($with) ? func_get_args() : $with)
+            ->whereKey($this->modelKeys())
+            ->get()
+            ->getDictionary();
+
+        return $this->filter(fn (Model $model) => $model->exists && isset($fresh[$this->getDictionaryKey($model)]))
+            ->map(fn (Model $model) => $fresh[$this->getDictionaryKey($model)]);
+    }
+
+    public function only($keys)
+    {
+        return $keys === null ? new static($this->items) : new static(array_values(Arr::only($this->getDictionary(), $this->dictionaryKeys($keys))));
+    }
+
+    public function except($keys)
+    {
+        return $keys === null ? new static($this->items) : new static(array_values(Arr::except($this->getDictionary(), $this->dictionaryKeys($keys))));
+    }
+
+    protected function getDictionaryKey($attribute)
+    {
+        if ($attribute instanceof Model) {
+            $attribute = $attribute->getKey();
+        }
+        if (! is_array($attribute)) {
+            return parent::getDictionaryKey($attribute);
+        }
+        ksort($attribute);
+
+        return json_encode(array_map(fn ($value) => is_scalar($value) ? (string) $value : $value, $attribute));
+    }
+
+    protected function isKeyList(mixed $key): bool
+    {
+        return ! $key instanceof Model && ($key instanceof Arrayable || (is_array($key) && array_is_list($key)));
+    }
+
+    /** @return list<string> */
+    protected function dictionaryKeys(mixed $keys): array
+    {
+        if ($keys instanceof BaseCollection) {
+            $keys = $keys->all();
+        } elseif ($keys instanceof Arrayable && ! $keys instanceof Model) {
+            $keys = $keys->toArray();
+        }
+
+        return array_map(fn ($key) => $this->getDictionaryKey($key), $this->isKeyList($keys) ? $keys : [$keys]);
+    }
+}`)
   })
 
   it('names a model or enum that has the name of a class written beside the models', () => {

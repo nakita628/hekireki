@@ -493,7 +493,7 @@ export function ModelView({
   }
 
   const exportRows = (action: string | number) => {
-    if (!page) return
+    if (page === null) return
     if (action === 'csv') {
       downloadFile(`${model.name}.csv`, new Blob([toCsv(columns, page.rows)], { type: 'text/csv' }))
     }

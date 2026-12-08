@@ -274,7 +274,7 @@ export function enumSchemas(blocks: readonly PrismaBlock[]) {
       .flatMap((block) =>
         block.lines.flatMap((line) => {
           const match = attribute.exec(line)
-          return match ? [{ name: block.name, schema: prismaString(match[1] ?? '') }] : []
+          return match !== null ? [{ name: block.name, schema: prismaString(match[1] ?? '') }] : []
         }),
       )
       .map(({ name, schema }) => [name, schema]),
@@ -446,7 +446,7 @@ type Key =
 // all required — as one column (an IdTable), several (a CompositeIdTable) or none (a plain Table).
 function modelKey(model: DMMF.Model, indexes: readonly IndexInfo[]): Key {
   const index = entityKey(model, indexes)
-  if (!index) return { kind: 'none' }
+  if (index === null) return { kind: 'none' }
   const byName = new Map(model.fields.map((f) => [f.name, f]))
   const fields = fieldNames(index).flatMap((name) => {
     const field = byName.get(name)
@@ -529,7 +529,7 @@ const DEFAULT_NATIVE_TYPES: { readonly [type: string]: string } = {
 }
 
 function storedType(field: DMMF.Field | undefined) {
-  if (!field) return ''
+  if (field === undefined) return ''
   const [name, args] = field.nativeType ?? []
   const native =
     name === undefined ? DEFAULT_NATIVE_TYPES[field.type] : `${name}(${args?.join(',') ?? ''})`
@@ -538,10 +538,12 @@ function storedType(field: DMMF.Field | undefined) {
 
 // The Kotlin type of a field's column.
 function kotlinType(field: DMMF.Field | undefined) {
-  if (!field) return ''
+  if (field === undefined) return ''
   if (field.kind === 'enum') return `enum:${field.type}`
   const map =
-    (field.nativeType ? nativeMapping(...field.nativeType) : null) ?? scalarMapping(field.type)
+    (field.nativeType !== undefined && field.nativeType !== null
+      ? nativeMapping(...field.nativeType)
+      : null) ?? scalarMapping(field.type)
   return `${map.kotlin}:${field.isList}`
 }
 
@@ -578,7 +580,7 @@ function foreignKeys(
       const principal = modelsByName.get(navigation.type)
       const from = navigation.relationFromFields ?? []
       const to = navigation.relationToFields ?? []
-      if (!principal || from.length !== to.length) return []
+      if (principal === undefined || from.length !== to.length) return []
       const principalKey = keyOf(principal)
       const kind = foreignKeyKind(from, to, principalKey)
       const fromFields = from.map((name) => fieldOf(dependent, name))
@@ -608,7 +610,7 @@ function foreignKeys(
             tableName(dependent),
             ...from.map((field) => {
               const found = fieldOf(dependent, field)
-              return found ? columnName(found) : field
+              return found !== undefined ? columnName(found) : field
             }),
           ].join('_'),
           '_fkey',
@@ -736,7 +738,7 @@ function columnNavigation(
   const target = schema.foreignKeys.find(
     (other) => other.dependent === fk.principal && other.inline && other.from[0] === fk.to[0],
   )
-  if (fk.kind === 'column' && target && holdsEntityId(schema, target)) return null
+  if (fk.kind === 'column' && target !== undefined && holdsEntityId(schema, target)) return null
   // A plain column that is part of a key holds an EntityID, and one referencing part of a
   // composite key references an EntityID: the DAO compares the two as different types.
   if (
@@ -759,7 +761,7 @@ function isPlainKeyReference(
 ) {
   if (fk.kind !== 'id') return false
   const principalField = fk.principal.fields.find((f) => f.name === fk.to[0])
-  if (principalField && isSmallserial(principalField)) return true
+  if (principalField !== undefined && isSmallserial(principalField)) return true
   const dependentKey = schema.keyOf(fk.dependent)
   const isOwnKey = dependentKey.kind === 'single' && dependentKey.field.name === fk.from[0]
   return !fk.sameType && !isOwnKey && !isEntityIdColumn(schema, fk)
@@ -782,7 +784,7 @@ function relationFields(schema: SchemaInfo, model: DMMF.Model) {
       ? []
       : [
           ...(fk.dependent === model ? [fk.navigation.name] : []),
-          ...(fk.principal === model && fk.inverse ? [fk.inverse.name] : []),
+          ...(fk.principal === model && fk.inverse !== undefined ? [fk.inverse.name] : []),
         ],
   )
   const fromJoins = hasEntity(schema, model)
@@ -962,7 +964,7 @@ export function planExposed(
   const byDependent = Map.groupBy(read.foreignKeys, (fk) => fk.dependent)
   const byNavigation = new Map(read.foreignKeys.map((fk) => [fk.navigation, fk]))
   const byInverse = new Map(
-    read.foreignKeys.flatMap((fk) => (fk.inverse ? [[fk.inverse, fk] as const] : [])),
+    read.foreignKeys.flatMap((fk) => (fk.inverse !== undefined ? [[fk.inverse, fk] as const] : [])),
   )
   const schema: SchemaInfo = {
     ...read,
@@ -1170,7 +1172,7 @@ function postgresMapping(plan: ExposedPlan, field: DMMF.Field) {
     const e = plan.enums.find((candidate) => candidate.name === field.type)
     const name = enumName(plan, field.type)
     const args = [
-      kotlinString(e ? enumSqlType(plan, e) : sqlQuoted(field.type)),
+      kotlinString(e !== undefined ? enumSqlType(plan, e) : sqlQuoted(field.type)),
       `${exprRef(local(name))}.entries`,
       `${exprRef(local(name))}::dbName`,
     ]
@@ -1181,7 +1183,11 @@ function postgresMapping(plan: ExposedPlan, field: DMMF.Field) {
       'enum',
     )
   }
-  return (field.nativeType ? nativeMapping(...field.nativeType) : null) ?? scalarMapping(field.type)
+  return (
+    (field.nativeType !== undefined && field.nativeType !== null
+      ? nativeMapping(...field.nativeType)
+      : null) ?? scalarMapping(field.type)
+  )
 }
 
 function charMapping(size: string): Mapping {
@@ -1329,7 +1335,7 @@ function pad(value: number, width = 2) {
 // with the offset kept for timetz; see `defaultPlan`.)
 function temporalLiteral(value: string, kind: TemporalKind) {
   const parsed = parseDateTimeDefault(value)
-  if (!parsed) return null
+  if (parsed === null) return null
   const moment = shift(parsed, parsed.offsetMinutes)
   if (moment.year > 9999) return null
   const date = `${pad(moment.year, 4)}-${pad(moment.month)}-${pad(moment.day)}`
@@ -1494,7 +1500,7 @@ function defaultPlan(
     field.isUpdatedAt === true && map.temporal !== null && !field.isList
       ? { kind: 'client' as const, expr: nowExpr(map.temporal) }
       : null
-  if (def === undefined || def === null) return updatedAt
+  if (def === undefined) return updatedAt
   if (isFunctionDefault(def)) return functionDefaultPlan(def, field, map, updatedAt)
   if (isListDefault(def)) return listDefaultPlan(plan, def, field, map)
   return literalDefaultPlan(plan, def, field, map)
@@ -1547,7 +1553,7 @@ function listDefaultPlan(
   const client = elements.every((element) => element !== null)
     ? {
         name: funRef(elements.length === 0 ? KT.emptyList : KT.listOf),
-        args: elements.filter((element) => element !== null),
+        args: elements,
       }
     : null
   return { kind: 'database', sql: sqlArray(labels), client }
@@ -1639,7 +1645,7 @@ function isReferenceColumn(schema: Pick<SchemaInfo, 'keyOf'>, fk: ForeignKey | u
   const key = schema.keyOf(fk.dependent)
   if (key.kind === 'single' && key.field.name === fk.from[0]) return false
   const target = fk.principal.fields.find((f) => f.name === fk.to[0])
-  return !(target && isSmallserial(target))
+  return !(target !== undefined && isSmallserial(target))
 }
 
 // Whether a foreign key's column keeps its own type and is typed EntityID with `entityIdOf`: one
@@ -1660,7 +1666,9 @@ function isEntityIdColumn(
   // A char(n) value reads back padded, which a varchar or text column on the other side would not
   // compare equal to: the DAO would miss rows and write the padding.
   const padded = [target, column].some((f) => f?.nativeType?.[0] === 'Char')
-  return !padded && !(target && isSmallserial(target)) && !isReferencedColumn(schema, fk)
+  return (
+    !padded && !(target !== undefined && isSmallserial(target)) && !isReferencedColumn(schema, fk)
+  )
 }
 
 // Whether another foreign key references a foreign key's column (a unique one), whose plain value
@@ -1715,15 +1723,15 @@ function columnCalls(plan: ExposedPlan, model: DMMF.Model, field: DMMF.Field) {
   const name = kotlinString(exposedColumnName(columnName(field)))
   const def = defaultPlan(plan, model, field, map)
   const smallserial = def?.kind === 'autoincrement' && !field.isList && isSmallserial(field)
-  const principal = fk ? tableRef(plan, fk.principal) : ''
+  const principal = fk !== undefined ? tableRef(plan, fk.principal) : ''
   const wrap = (expr: Expr) =>
     holdsEntityId(plan, fk) ? { name: exprRef(KT.EntityID), args: [expr, principal] } : expr
   const head: Call =
-    isReference && fk
+    isReference && fk !== undefined
       ? referenceHead(field, fk, name, principal)
       : plainColumnHead(field, map, name, smallserial)
   const references: readonly Call[] =
-    fk && !isReference ? [referencesCall(plan, fk, principal)] : []
+    fk !== undefined && !isReference ? [referencesCall(plan, fk, principal)] : []
   const nullable = nullableCalls(field, isReference)
   const defaults = def === null ? [] : [defaultCall(def, smallserial, wrap)]
   const isAutoincrement = def?.kind === 'autoincrement'
@@ -1772,7 +1780,7 @@ function referencesCall(plan: ExposedPlan, fk: ForeignKey, principal: string): C
 
 function uniqueIndexCalls(plan: ExposedPlan, model: DMMF.Model, field: DMMF.Field): Call[] {
   const unique = inlineUniques(plan, model).find((index) => index.fields[0]?.name === field.name)
-  return unique
+  return unique !== undefined
     ? [
         {
           name: 'uniqueIndex',
@@ -1808,7 +1816,7 @@ function render(expr: Expr): string {
 }
 
 function renderChain(calls: readonly Call[]) {
-  return calls.map(render).join('.')
+  return calls.map((call) => render(call)).join('.')
 }
 
 // `expr` on lines starting with `start` (the line's indent and any text before it), each line after
@@ -1887,7 +1895,7 @@ function chainLines(indent: string, calls: readonly Call[]) {
     (last.args.length > 0 || last.lambda !== undefined)
   ) {
     const tail = callLines(`${first}.`, indent, last, '')
-    if (tail.every(fits)) return tail
+    if (tail.every((line) => fits(line))) return tail
   }
   return alignedLines(indent, [first], null, rest)
 }
@@ -1919,7 +1927,7 @@ function resolveCalls(calls: readonly Call[], resolve: (text: string) => string)
 }
 
 function textLines(lines: readonly string[]): Lines {
-  return (resolve) => lines.map(resolve)
+  return (resolve) => lines.map((line) => resolve(line))
 }
 
 function property(indent: string, head: string, calls: readonly Call[]): Lines {
@@ -1949,7 +1957,7 @@ function delegate(
 // `head(args)tail`, the arguments wrapped when the line does not fit.
 function headerLines(indent: string, head: string, args: readonly string[], tail: string): Lines {
   return (resolve) => {
-    const resolved = args.map(resolve)
+    const resolved = args.map((arg) => resolve(arg))
     const single = `${indent}${resolve(head)}(${resolved.join(', ')})${tail}`
     return fits(single)
       ? [single]
@@ -2080,7 +2088,7 @@ function renderFile(packageName: string, types: ReadonlySet<string>, blocks: rea
       const name = simpleName(fullName)
       if (types.has(name)) return false
       const rivals = bySimpleName.get(name) ?? []
-      return (rivals.find(isDefaultImport) ?? rivals[0]) === fullName
+      return (rivals.find((rival) => isDefaultImport(rival)) ?? rivals[0]) === fullName
     }),
   )
   const isSimple = (kind: string, fullName: string, scope: Scope) => {
@@ -2253,7 +2261,7 @@ function indexCalls(plan: ExposedPlan, model: DMMF.Model) {
                       ? ''
                       : ` ${operatorClassName(f.operatorClass, field?.nativeType?.[0])}`
                   const order = f.sortOrder === 'desc' ? ' DESC' : ''
-                  const sql = `${sqlQuoted(field ? columnName(field) : f.name)}${operator}${order}`
+                  const sql = `${sqlQuoted(field !== undefined ? columnName(field) : f.name)}${operator}${order}`
                   return { name: funRef(local('indexExpression')), args: [kotlinString(sql)] }
                 }),
               },
@@ -2408,7 +2416,7 @@ function columnRef(plan: ExposedPlan, model: DMMF.Model, field: string) {
 function relationLines(plan: ExposedPlan, model: DMMF.Model, field: DMMF.Field) {
   const name = kotlinName(entityProperty(plan, model, field.name))
   const outgoing = plan.foreignKeyOf(field)
-  if (outgoing) {
+  if (outgoing !== undefined) {
     const target =
       plan.navigationOf(outgoing) === 'table'
         ? tableRef(plan, model)
@@ -2423,7 +2431,7 @@ function relationLines(plan: ExposedPlan, model: DMMF.Model, field: DMMF.Field) 
     )
   }
   const incoming = plan.inverseKeyOf(field)
-  if (incoming) return incomingRelationLines(plan, field, name, incoming)
+  if (incoming !== undefined) return incomingRelationLines(plan, field, name, incoming)
   return manyToManyRelationLines(plan, model, field, name)
 }
 
@@ -2452,7 +2460,7 @@ function manyToManyRelationLines(
     (r) =>
       (r.a.model === model && r.a.field === field) || (r.b.model === model && r.b.field === field),
   )
-  if (!m2m) return textLines([])
+  if (m2m === undefined) return textLines([])
   const join = exprRef(local(plan.names.joins.get(m2m.relationName) ?? m2m.relationName))
   const isA = m2m.a.model === model && m2m.a.field === field
   if (m2m.a.model !== m2m.b.model) {

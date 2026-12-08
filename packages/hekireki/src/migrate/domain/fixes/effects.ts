@@ -189,7 +189,7 @@ export function cascade(
       state: cascade(context, affected, childKey, removed, subject, [...path, childKey]),
     }
   }
-  return ordered.reduce(step, { state, deleted }).state
+  return ordered.reduce((acc, item) => step(acc, item), { state, deleted }).state
 }
 
 /**
@@ -341,5 +341,5 @@ export function updated(
       [...path, childKey],
     )
   }
-  return into.reduce(step, state)
+  return into.reduce((acc, item) => step(acc, item), state)
 }

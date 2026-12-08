@@ -4,6 +4,7 @@ import { stripAnnotations } from '../annotation/index.js'
 import { constraintName, makePascalCase, makeSnakeCase } from '../naming/case.js'
 import { allocate } from '../naming/index.js'
 import {
+  nativeArgs,
   isAutoincrement,
   isFunctionDefault,
   primaryKeyFields,
@@ -208,7 +209,7 @@ function seaOrmFieldNames(model: DMMF.Model) {
 function columnVariant(models: readonly DMMF.Model[], modelName: string, fieldName: string) {
   const model = models.find((m) => m.name === modelName)
   return (
-    (model ? seaOrmFieldNames(model).get(fieldName)?.variant : undefined) ??
+    (model === undefined ? undefined : seaOrmFieldNames(model).get(fieldName)?.variant) ??
     makePascalCase(fieldName)
   )
 }
@@ -361,8 +362,8 @@ function sizedColumnType(
 }
 
 function nativeColumnType(field: DMMF.Field, provider: string | undefined) {
-  const [nativeName, args] = field.nativeType ?? ['', []]
-  const [first, second] = args ?? []
+  const [nativeName] = field.nativeType ?? ['']
+  const [first, second] = nativeArgs(field)
   const fractional = lookup(FRACTIONAL_NATIVE_TYPES, nativeName)
   const defaultPrecision = provider === 'mysql' ? 0 : 6
   if (fractional !== undefined && first !== undefined && Number(first) !== defaultPrecision) {
@@ -395,9 +396,10 @@ function columnDialect(provider: string | undefined) {
 export function resolveSeaOrmColumnType(field: DMMF.Field, provider?: string) {
   if (field.kind !== 'scalar') return null
   const dialect = columnDialect(provider)
-  const columnType = field.nativeType
-    ? nativeColumnType(field, dialect)
-    : (lookup(SCALAR_COLUMN_TYPES[dialect ?? ''] ?? {}, field.type) ?? null)
+  const columnType =
+    field.nativeType === undefined || field.nativeType === null
+      ? (lookup(SCALAR_COLUMN_TYPES[dialect ?? ''] ?? {}, field.type) ?? null)
+      : nativeColumnType(field, dialect)
   if (columnType === null || !field.isList) return columnType
   return `Array(RcOrArc::new(ColumnType::${columnType}))`
 }
@@ -426,11 +428,16 @@ const TEXT_NATIVE_TYPES: { readonly [nativeType: string]: string } = {
  * ```
  */
 function seaOrmCasts(field: DMMF.Field, provider?: string) {
-  if (columnDialect(provider) !== 'postgresql' || field.kind !== 'scalar' || !field.nativeType) {
+  if (
+    columnDialect(provider) !== 'postgresql' ||
+    field.kind !== 'scalar' ||
+    field.nativeType === undefined ||
+    field.nativeType === null
+  ) {
     return null
   }
-  const [nativeName, args] = field.nativeType
-  const [first] = args ?? []
+  const [nativeName] = field.nativeType
+  const [first] = nativeArgs(field)
   const list = field.isList ? '[]' : ''
   const readAs = lookup(TEXT_NATIVE_TYPES, nativeName)
   if (field.type === 'String' && readAs !== undefined) {
@@ -458,7 +465,7 @@ function generatedIdExpr(field: DMMF.Field) {
 }
 
 function formatRustDefault(def: DMMF.Field['default']) {
-  if (def === undefined || def === null) return null
+  if (def === undefined) return null
   if (typeof def === 'boolean') return def ? 'true' : 'false'
   if (typeof def === 'number') return String(def)
   return typeof def === 'string' ? rustString(def) : null
@@ -1475,13 +1482,12 @@ function joinColumn(
   const pkField = models.find((m) => m.name === modelName)?.fields.find((f) => f.isId)
   // The key's own Rust type, as its entity declares it: a date-time key keeps its form
   // (DateTimeWithTimeZone, Date, DateTimeUtc on a MySQL TIMESTAMP, PrismaDateTime on SQLite).
-  const native = pkField ? rustTypeForNative(pkField, provider) : null
+  const native = pkField === undefined ? null : rustTypeForNative(pkField, provider)
   const rustType = native ?? prismaTypeToRustType(pkField?.type ?? 'String', true)
-  const columnType = pkField
-    ? resolveSeaOrmColumnType({ ...pkField, isList: false }, provider)
-    : null
+  const columnType =
+    pkField === undefined ? null : resolveSeaOrmColumnType({ ...pkField, isList: false }, provider)
   // A key of a type sqlx binds no String to (an `inet`) is cast as on the model's entity.
-  const casts = pkField ? seaOrmCasts({ ...pkField, isList: false }, provider) : null
+  const casts = pkField === undefined ? null : seaOrmCasts({ ...pkField, isList: false }, provider)
   const attribute = seaOrmAttribute('    ', [
     'primary_key',
     'auto_increment = false',

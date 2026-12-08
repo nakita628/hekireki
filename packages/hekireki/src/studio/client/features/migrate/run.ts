@@ -72,7 +72,9 @@ export function useMigrationRun(input: {
   const statementsKey =
     input.plan === null ? null : JSON.stringify(steps.map((step) => step.statements))
   // A run that loses data is backed up first, and waits for a rehearsal of this very plan.
-  const lossy = steps.some((step) => step.destructive) || (input.plan?.checks ?? []).some(losesData)
+  const lossy =
+    steps.some((step) => step.destructive) ||
+    (input.plan?.checks ?? []).some((check) => losesData(check))
   const ownPrepared = prepared?.sql === statementsKey ? prepared : null
 
   /**

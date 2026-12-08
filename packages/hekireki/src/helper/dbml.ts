@@ -128,7 +128,7 @@ function toDBMLColumn(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[]) {
   // An enum column holds the enum's mapped type and its values' mapped names.
   const enumDef = field.kind === 'enum' ? enums.find((e) => e.name === field.type) : undefined
 
-  const baseType = enumDef ? dbNameOf(enumDef) : field.type
+  const baseType = enumDef !== undefined ? dbNameOf(enumDef) : field.type
   const type = field.isList && field.relationName === undefined ? `${baseType}[]` : baseType
 
   const defaultValue = (() => {
@@ -137,7 +137,7 @@ function toDBMLColumn(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[]) {
     if (field.hasDefaultValue && typeof field.default !== 'object') {
       if (field.kind === 'enum') {
         const value = enumDef?.values.find((v) => v.name === field.default)
-        return `'${value ? dbNameOf(value) : String(field.default)}'`
+        return `'${value !== undefined ? dbNameOf(value) : String(field.default)}'`
       }
       return field.type === 'String' || field.type === 'Json'
         ? `'${field.default}'`
@@ -171,7 +171,8 @@ function joinTables(models: readonly DMMF.Model[]) {
     const right = modelByName.get(pair.right)
     const leftId = left?.fields.find((f) => f.isId)
     const rightId = right?.fields.find((f) => f.isId)
-    if (!(left && right && leftId && rightId)) return []
+    if (left === undefined || right === undefined) return []
+    if (leftId === undefined || rightId === undefined) return []
     return [
       {
         name: `_${pair.relationName}`,
@@ -207,11 +208,11 @@ export function makeTables(
     const columns = model.fields
       .filter((field) => field.relationName === undefined)
       .map((field) => toDBMLColumn(field, enums))
-    const columnLines = columns.map(makePrismaColumn).join('\n')
+    const columnLines = columns.map((column) => makePrismaColumn(column)).join('\n')
 
     const columnsOf = (fields: readonly string[]) => fields.map((f) => fieldColumn(model, f))
     const indexes = [
-      ...(model.primaryKey?.fields && model.primaryKey.fields.length > 0
+      ...(model.primaryKey !== null && model.primaryKey.fields.length > 0
         ? [{ columns: columnsOf(model.primaryKey.fields), isPrimaryKey: true }]
         : []),
       ...model.uniqueFields
@@ -219,7 +220,9 @@ export function makeTables(
         .map((c) => ({ columns: columnsOf(c), isUnique: true })),
     ]
     const indexBlock =
-      indexes.length > 0 ? `\n\n  indexes {\n${indexes.map(makeIndex).join('\n')}\n  }` : ''
+      indexes.length > 0
+        ? `\n\n  indexes {\n${indexes.map((index) => makeIndex(index)).join('\n')}\n  }`
+        : ''
 
     const strippedNote = stripAnnotations(model.documentation)
     const noteBlock = strippedNote !== undefined ? `\n\n  Note: ${noteLiteral(strippedNote)}` : ''
@@ -273,7 +276,7 @@ export function makeRelations(models: readonly DMMF.Model[]) {
         const operator: '>' | '<' | '-' = toField?.isList === true ? '>' : '-'
 
         const relationFromName = dbNameOf(model)
-        const relationToName = toModel ? dbNameOf(toModel) : relationTo
+        const relationToName = toModel !== undefined ? dbNameOf(toModel) : relationTo
 
         const fromColumn = combineKeys(
           (field.relationFromFields ?? []).map((f) => fieldColumn(model, f)),
@@ -318,11 +321,14 @@ function dbmlOperator(leftMany: boolean, rightMany: boolean) {
 // (onDelete, composite keys). Logical refs drop the `_fk` suffix that
 // physical FKs carry, since they are not DB-enforced constraints.
 export function annotatedDbmlRefs(models: readonly DMMF.Model[]) {
-  const inferredKeys = new Set(inferredERRelations(models).map(erKey))
+  const inferredKeys = new Set(inferredERRelations(models).map((relation) => erKey(relation)))
   // The annotation names Prisma models and fields; the ref names the tables and columns they map to.
   const end = (side: { readonly model: string; readonly field: string }) => {
     const model = models.find((m) => m.name === side.model)
-    return { table: model ? dbNameOf(model) : side.model, column: fieldColumn(model, side.field) }
+    return {
+      table: model !== undefined ? dbNameOf(model) : side.model,
+      column: fieldColumn(model, side.field),
+    }
   }
   return annotatedERRelations(models)
     .filter((relation) => !inferredKeys.has(erKey(relation)))

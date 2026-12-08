@@ -12,12 +12,6 @@ import { loadSnapshot } from '../usecases/index.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 const SCHEMA = `datasource db {
   provider = "sqlite"
 }
@@ -70,6 +64,12 @@ async function setup(schema = SCHEMA) {
 }
 
 describe('GET /api/docs', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('documents every model of the schema, with its own doc comment', async () => {
     const { docs } = await setup()
     const { status, json } = await docs()
@@ -110,7 +110,13 @@ describe('GET /api/docs', () => {
   it('documents the enums beside the models', async () => {
     const { docs } = await setup()
     const { json } = await docs()
-    expect(json.enumTypes.map((enumType) => enumType.name)).toContain('Role')
+    expect(json.enumTypes.map((enumType) => enumType.name)).toStrictEqual([
+      'Role',
+      'TransactionIsolationLevel',
+      'UserScalarFieldEnum',
+      'PostScalarFieldEnum',
+      'SortOrder',
+    ])
   })
 
   it('answers with empty documentation for a schema that never parsed', async () => {

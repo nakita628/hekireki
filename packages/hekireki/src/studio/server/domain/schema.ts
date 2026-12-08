@@ -224,7 +224,7 @@ const MakeNativeTypeAttributeInput = z
  * // '@db.VarChar(64)'
  */
 export function makeNativeTypeAttribute(input: z.infer<typeof MakeNativeTypeAttributeInput>) {
-  if (!input.nativeType) return null
+  if (input.nativeType === undefined || input.nativeType === null) return null
   const [name, args] = input.nativeType
   return args.length > 0 ? `@db.${name}(${args.join(', ')})` : `@db.${name}`
 }
@@ -542,7 +542,7 @@ function makeModel(input: z.infer<typeof MakeModelInput>) {
     documentation: docs.documentation,
     annotations: docs.annotations,
     fields: model.fields.map((field) => makeField({ field, modelName: model.name, foreignKeys })),
-    primaryKey: model.primaryKey ? [...model.primaryKey.fields] : null,
+    primaryKey: model.primaryKey === null ? null : [...model.primaryKey.fields],
     indexes: blockIndexes,
     attributes: [
       ...blockIndexes.map((i) => i.attribute),

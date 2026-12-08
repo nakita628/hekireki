@@ -132,7 +132,13 @@ describe('adviseChecks', () => {
       value: `'nick-' || "id"`,
       reason: 'from-key',
     })
-    expect(name?.facts).toMatchObject({ model: 'User', field: 'name', type: 'String' })
+    expect(name?.facts).toStrictEqual({
+      model: 'User',
+      field: 'name',
+      subject: 'User.name',
+      what: 'not-null',
+      type: 'String',
+    })
   })
 
   it('fills an added column as its @default would: the literal, or a UUID the database makes', () => {
@@ -153,7 +159,7 @@ describe('adviseChecks', () => {
     })
     expect(
       advise([check('column-added', 'User.token')], new Map(), 'mysql')[0]?.suggestion,
-    ).toMatchObject({ value: 'UUID()' })
+    ).toStrictEqual({ choice: 'sql', value: 'UUID()', reason: 'uuid' })
   })
 
   it('reads a member gone and one come as a rename of it', () => {
@@ -166,7 +172,16 @@ describe('adviseChecks', () => {
       value: 'EDITOR=WRITER',
       reason: 'enum-replaced',
     })
-    expect(role?.facts).toMatchObject({ enum: 'Role', removed: 'EDITOR', member: 'WRITER' })
+    expect(role?.facts).toStrictEqual({
+      model: 'User',
+      field: 'role',
+      subject: 'User.role',
+      what: 'enum',
+      enum: 'Role',
+      removed: 'EDITOR',
+      members: 'ADMIN, WRITER, VIEWER',
+      member: 'WRITER',
+    })
   })
 
   it('moves the values of several members gone to the @default, when no one member replaces them', () => {
@@ -188,7 +203,11 @@ describe('adviseChecks', () => {
       value: 'createdAt',
       reason: 'oldest',
     })
-    expect(nick?.suggestion).toMatchObject({ choice: 'keep-first-null', reason: 'oldest' })
+    expect(nick?.suggestion).toStrictEqual({
+      choice: 'keep-first-null',
+      value: 'createdAt',
+      reason: 'oldest',
+    })
   })
 
   it('clears the orphans of an optional relation, and deletes those of a required one', () => {
@@ -196,9 +215,17 @@ describe('adviseChecks', () => {
       check('foreign-key', 'Post.author → User'),
       check('foreign-key', 'Post.owner → Owner'),
     ])
-    expect(author?.suggestion).toMatchObject({ choice: 'null', reason: 'optional-relation' })
+    expect(author?.suggestion).toStrictEqual({
+      choice: 'null',
+      value: null,
+      reason: 'optional-relation',
+    })
     expect(author?.facts['target']).toBe('User')
-    expect(owner?.suggestion).toMatchObject({ choice: 'delete', reason: 'required-relation' })
+    expect(owner?.suggestion).toStrictEqual({
+      choice: 'delete',
+      value: null,
+      reason: 'required-relation',
+    })
   })
 
   it('reads a dropped column as renamed to the column of its type the table gains', () => {
@@ -363,7 +390,14 @@ describe('adviseChecks', () => {
       value: `CAST(NULLIF(TRIM("views"), '') AS INTEGER)`,
       reason: 'convert-number',
     })
-    expect(cast('postgresql')?.facts).toMatchObject({ from: 'text', to: 'Int' })
+    expect(cast('postgresql')?.facts).toStrictEqual({
+      model: 'Post',
+      field: 'views',
+      subject: 'Post.views',
+      what: 'column-recreated',
+      from: 'text',
+      to: 'Int',
+    })
     expect(cast('mysql')?.suggestion?.value).toBe("CAST(NULLIF(TRIM(`views`), '') AS SIGNED)")
   })
 

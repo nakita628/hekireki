@@ -35,7 +35,7 @@ describe('sea-orm', () => {
       join(harness, 'src', 'entities'),
       join(harness, 'src', 'variants', 'sqlite'),
       join(harness, 'src', 'variants', 'mysql'),
-    ].flatMap(rustFiles)
+    ].flatMap((directory) => rustFiles(directory))
     expect(files.length).toBeGreaterThan(0)
 
     const result = spawnSync('rustfmt', ['--edition', '2021', '--check', ...files], {

@@ -357,7 +357,7 @@ function generatedValues(plan: unknown): readonly (readonly [string, string])[] 
     ...(binding.success && call !== null
       ? [[binding.data.name, `${call.name}(${call.args.map(String).join(', ')})`] as const]
       : []),
-    ...Object.values(plan).flatMap(generatedValues),
+    ...Object.values(plan).flatMap((value) => generatedValues(value)),
   ]
 }
 
@@ -443,7 +443,7 @@ export function planStatements(plan: unknown): readonly PlannedStatement[] {
         { sql: raw.data.sql, params: raw.data.args.map((value) => paramOf(value, generated)) },
       ]
     }
-    return Object.values(node).flatMap(walk)
+    return Object.values(node).flatMap((value) => walk(value))
   }
   return walk(plan)
 }

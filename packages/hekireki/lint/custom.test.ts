@@ -1,7 +1,5 @@
-import path from 'node:path'
-
 import { RuleTester } from 'oxlint/plugins-dev'
-import { describe, expect, it, test } from 'vite-plus/test'
+import { describe, expect, it } from 'vite-plus/test'
 
 import { documentedOptions } from './codegen.js'
 import plugin, { handlerDocNames, layerModuleOf, layerNamespaceOf } from './custom.js'
@@ -14,10 +12,10 @@ RuleTester.describe = (name, fn) => {
   describe(name, fn)
 }
 RuleTester.it = (name, fn) => {
-  test(name, fn)
+  it(name, fn)
 }
 RuleTester.itOnly = (name, fn) => {
-  test.only(name, fn)
+  it.only(name, fn)
 }
 /* oxlint-enable jest/valid-title, jest/valid-describe-callback, jest/expect-expect, jest/no-focused-tests */
 
@@ -584,7 +582,7 @@ tester.run('domain-only-from-usecases', rule('domain-only-from-usecases'), {
 
 // The rule looks for the test file on disk: the cases name real files of this package.
 function fromPackage(file: string) {
-  return path.resolve(import.meta.dirname, '..', file)
+  return decodeURIComponent(new URL(`../${file}`, import.meta.url).pathname)
 }
 
 tester.run('domain-require-test', rule('domain-require-test'), {

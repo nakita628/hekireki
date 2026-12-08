@@ -279,7 +279,7 @@ function transactionOf(expression: CallExpression, now: number) {
       : callOf(element, now),
   )
   const refused = calls.find((call) => !call.ok)
-  if (refused !== undefined && !refused.ok) return refused
+  if (refused !== undefined) return refused
   const read = options === undefined ? done(undefined) : valueOf(options, 1, now)
   return read.ok
     ? done({

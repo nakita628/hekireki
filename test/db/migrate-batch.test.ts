@@ -117,7 +117,7 @@ for (const target of TARGETS) {
         ],
         state.dir,
       )
-      expect({ status: planned.status, out: planned.out }).toMatchObject({ status: 0 })
+      expect(planned.status, planned.out).toBe(0)
       const statements = statementsOf(readFileSync(join(state.dir, 'plan.sql'), 'utf8'))
       // 17 rows in batches of 5 are four statements and the one that sweeps; 6 duplicates, two and one.
       expect(statements.filter((sql) => sql.includes(q('Event')))).toHaveLength(5)

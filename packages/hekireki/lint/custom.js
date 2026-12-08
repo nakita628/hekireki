@@ -109,7 +109,7 @@ export function handlerDocNames(body) {
 // The names a doc does not mention.
 function unmentioned(doc, names) {
   const absent = (name) => !doc.includes(name)
-  return names.filter(absent)
+  return names.filter((name) => absent(name))
 }
 
 /**

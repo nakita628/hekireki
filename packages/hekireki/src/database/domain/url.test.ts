@@ -45,8 +45,8 @@ describe('makeDatabaseUrlChoice', () => {
     ).toBe(
       'prisma.config.ts reads the database URL from env("DB"), but DB is not set.\n   Set it in .env or the environment, or pass --url <connection string>.',
     )
-    expect(makeDatabaseUrlChoice({ ...none, where: 'the schema' }).reason).toContain(
-      'No database URL found.',
+    expect(makeDatabaseUrlChoice({ ...none, where: 'the schema' }).reason).toBe(
+      'No database URL found.\n   Set `url` in hekireki.config.ts, name the variable in prisma.config.ts (`datasource: { url: env("DATABASE_URL") }`) and set it in .env or the environment, or pass --url <connection string>.',
     )
   })
 })

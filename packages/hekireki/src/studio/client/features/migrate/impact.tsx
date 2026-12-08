@@ -130,7 +130,7 @@ export function Impact({
   readonly steps: Plan['steps']
 }) {
   const t = useMessages(IMPACT)
-  const losses = checks.filter(losesData)
+  const losses = checks.filter((check) => losesData(check))
   const fixes = steps.filter((step) => step.kind === 'fix').length
   return (
     <div

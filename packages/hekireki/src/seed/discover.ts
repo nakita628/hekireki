@@ -91,7 +91,8 @@ function makeAdapter(dialect: Dialect, url: string, cwd: string, schemaDir: stri
 function clientEntry(schemaDir: string, output: string) {
   const base = path.join(path.resolve(schemaDir, output), 'client')
   return (
-    ['.ts', '.mts', '.js', '.mjs'].map((ext) => `${base}${ext}`).find(existsSync) ?? `${base}.ts`
+    ['.ts', '.mts', '.js', '.mjs'].map((ext) => `${base}${ext}`).find((file) => existsSync(file)) ??
+    `${base}.ts`
   )
 }
 

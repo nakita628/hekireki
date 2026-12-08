@@ -253,7 +253,7 @@ function Canvas({
             />
           )}
           <Panel position="top-right" className="flex gap-2">
-            {onRefresh ? (
+            {onRefresh !== null ? (
               <Button variant="ghost" className="bg-surface" onPress={onRefresh}>
                 <LuRefreshCw size={15} />
                 Refresh

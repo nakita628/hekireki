@@ -37,7 +37,7 @@ export function docs(options: GeneratorOptions) {
         message: `output for Hekireki-Docs names the directory the docs are written into; "${dir}" ends in "${path.extname(dir)}".`,
       })
     }
-    const config = options.generator.config ?? {}
+    const config = options.generator.config
     const unread = Object.keys(config).filter((name) => name !== 'theme')
     if (unread.length > 0) {
       return yield* new GeneratorConfigError({

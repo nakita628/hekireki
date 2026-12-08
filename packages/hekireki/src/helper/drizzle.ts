@@ -509,7 +509,9 @@ export function resolveExportNames(
     const preferred = usable(base) ? base : `${base}${suffix}`
     const free = usable(preferred)
       ? preferred
-      : Array.from({ length: taken.size + 2 }, (_, i) => `${preferred}${i + 2}`).find(usable)
+      : Array.from({ length: taken.size + 2 }, (_, i) => `${preferred}${i + 2}`).find((name) =>
+          usable(name),
+        )
     const name = free ?? preferred
     taken.add(name)
     return name
@@ -542,7 +544,7 @@ function resolveVarNameByType(
   imports: DrizzleImports,
 ) {
   const target = models.find((m) => m.name === type)
-  return target ? resolveVarName(target, imports) : camelIdentifier(type)
+  return target !== undefined ? resolveVarName(target, imports) : camelIdentifier(type)
 }
 
 function isFieldDefault(v: unknown) {
@@ -597,7 +599,7 @@ function mysqlBitType(field: DMMF.Field) {
 function resolveScalarType(field: DMMF.Field, provider: DbProvider) {
   const bit = provider === 'mysql' ? mysqlBitType(field) : null
   if (bit !== null) return bit
-  if (field.nativeType && provider !== 'sqlite') {
+  if (field.nativeType !== undefined && field.nativeType !== null && provider !== 'sqlite') {
     const [nativeName, nativeArgs] = field.nativeType
     const override =
       provider === 'postgresql'
@@ -619,9 +621,8 @@ function makeColumnExpr(
 
   if (field.kind === 'enum') {
     const enumDef = enums.find((e) => e.name === field.type)
-    const enumValues = enumDef
-      ? enumDef.values.map((v) => `'${v.dbName ?? v.name}'`).join(', ')
-      : ''
+    const enumValues =
+      enumDef !== undefined ? enumDef.values.map((v) => `'${v.dbName ?? v.name}'`).join(', ') : ''
     if (provider === 'postgresql') {
       // References the top-level declaration from makeEnumDeclarations: an
       // inline pgEnum(...) per column is invisible to drizzle-kit, so the
@@ -687,7 +688,9 @@ function nowDefaultChain(field: DMMF.Field, provider: DbProvider): DefaultChain 
 }
 
 function mysqlNowPrecision(field: DMMF.Field) {
-  return field.nativeType ? (field.nativeType[1][0] ?? '0') : '3'
+  return field.nativeType !== undefined && field.nativeType !== null
+    ? (field.nativeType[1][0] ?? '0')
+    : '3'
 }
 
 function uuidDefaultChain(version: string | number | undefined): DefaultChain {
@@ -802,7 +805,7 @@ function resolveDefaultValue(
 ): DefaultChain {
   const dflt = field.default
   const fieldType = field.type
-  if (dflt === undefined || dflt === null) return { chain: '', imports: [] }
+  if (dflt === undefined) return { chain: '', imports: [] }
   // An enum default arrives as the Prisma-level value name; the column stores
   // the @map-ped database value.
   if (field.kind === 'enum' && typeof dflt === 'string') {
@@ -959,12 +962,15 @@ function makeTableConstraints(
   foreignKeyNames: ReadonlyMap<string, string>,
 ) {
   const sqliteKey = model.fields.find((field) => isNullableSqliteKey(field, model, provider))
-  const keyColumns = sqliteKey ? [sqliteKey.name] : model.primaryKey?.fields
-  if (keyColumns) imports.core.add('primaryKey')
+  const keyColumns = sqliteKey !== undefined ? [sqliteKey.name] : model.primaryKey?.fields
+  if (keyColumns !== undefined) imports.core.add('primaryKey')
   const columns = keyColumns?.map((f) => `table.${f}`).join(', ')
   // MySQL's primary key is always named PRIMARY, and drizzle's `primaryKey` there takes no name; a
   // single SQLite key goes unnamed, so drizzle-kit writes it inline as Prisma does.
-  const pkName = provider === 'mysql' || sqliteKey ? '' : `name: ${tsString(`${tableName}_pkey`)}, `
+  const pkName =
+    provider === 'mysql' || sqliteKey !== undefined
+      ? ''
+      : `name: ${tsString(`${tableName}_pkey`)}, `
   const pkLine = columns === undefined ? null : `primaryKey({ ${pkName}columns: [${columns}] })`
 
   // DMMF leaves an `@ignore` field out of the model, but not out of an index that lists it: the
@@ -1099,7 +1105,9 @@ function isOnForeignKeyCycle(model: DMMF.Model, models: readonly DMMF.Model[]) {
       .map((f) => f.type) ?? []
   const reaches = (from: readonly string[], seen: ReadonlySet<string>): boolean => {
     if (from.includes(model.name)) return true
-    const next = [...new Set(from.flatMap(targets))].filter((name) => !seen.has(name))
+    const next = [...new Set(from.flatMap((name) => targets(name)))].filter(
+      (name) => !seen.has(name),
+    )
     return next.length > 0 && reaches(next, new Set([...seen, ...next]))
   }
   const first = targets(model.name)
@@ -1245,7 +1253,7 @@ function pkColumnExpr(
   imports: DrizzleImports,
 ) {
   const pkField = models.find((m) => m.name === modelName)?.fields.find((f) => f.isId)
-  const baseExpr = pkField ? resolveScalarType(pkField, provider) : 'text()'
+  const baseExpr = pkField !== undefined ? resolveScalarType(pkField, provider) : 'text()'
   addColumnImport(baseExpr, imports)
   return withColumnName(baseExpr, colName)
 }
@@ -1336,7 +1344,8 @@ function manyToManyOptions(
   const joinVar = joinVarName(field.relationName ?? `${left}To${right}`, imports)
   const inverse = backRelation(field, model, models)
   // A self-relation's end reads the rows that hold its own key: column A for the end on side A.
-  const [own, other] = inverse && isJoinSideA(field, model, inverse) ? ['A', 'B'] : ['B', 'A']
+  const [own, other] =
+    inverse !== undefined && isJoinSideA(field, model, inverse) ? ['A', 'B'] : ['B', 'A']
   return call([
     `from: r.${modelVar}.${keyName(model.name, models)}.through(r.${joinVar}.${own})`,
     `to: r.${targetVar}.${keyName(field.type, models)}.through(r.${joinVar}.${other})`,
@@ -1361,9 +1370,11 @@ function makeRelationField(
   const modelVar = resolveVarName(model, imports)
   const alias = relationAlias(field, relFields)
 
-  if (field.relationFromFields && field.relationFromFields.length > 0) {
+  if (field.relationFromFields !== undefined && field.relationFromFields.length > 0) {
     const toFields =
-      field.relationToFields && field.relationToFields.length > 0 ? field.relationToFields : ['id']
+      field.relationToFields !== undefined && field.relationToFields.length > 0
+        ? field.relationToFields
+        : ['id']
     return `${field.name}: r.one.${targetVar}${call([
       `from: ${columnRefs(modelVar, field.relationFromFields)}`,
       `to: ${columnRefs(targetVar, toFields)}`,
@@ -1380,9 +1391,9 @@ function makeRelationField(
   }
 
   const inverse = backRelation(field, model, models)
-  if (inverse?.relationFromFields && inverse.relationFromFields.length > 0) {
+  if (inverse?.relationFromFields !== undefined && inverse.relationFromFields.length > 0) {
     const fromFields =
-      inverse.relationToFields && inverse.relationToFields.length > 0
+      inverse.relationToFields !== undefined && inverse.relationToFields.length > 0
         ? inverse.relationToFields
         : ['id']
     return `${field.name}: r.one.${targetVar}${call([

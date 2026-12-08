@@ -13,14 +13,13 @@ describe('polylinePath', () => {
   })
 
   it('rounds every corner it turns', () => {
-    const path = polylinePath([
-      { x: 0, y: 0 },
-      { x: 100, y: 0 },
-      { x: 100, y: 100 },
-    ])
-    expect(path.startsWith('M0 0')).toBe(true)
-    expect(path).toContain('Q')
-    expect(path.endsWith('L100 100')).toBe(true)
+    expect(
+      polylinePath([
+        { x: 0, y: 0 },
+        { x: 100, y: 0 },
+        { x: 100, y: 100 },
+      ]),
+    ).toBe('M0 0L 95,0Q 100,0 100,5L100 100')
   })
 
   it('runs three points on one line straight through', () => {

@@ -10,10 +10,6 @@ import { resolveTypeScript } from './resolve.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
-})
-
 function tmp() {
   const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-seed-resolve-'))
   dirs.push(dir)
@@ -33,6 +29,10 @@ function recorder() {
 }
 
 describe('resolveTypeScript', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
   it('passes bare specifiers through untouched, whatever the parent', () => {
     const dir = tmp()
     const spy = recorder()
@@ -153,6 +153,10 @@ describe('resolveTypeScript', () => {
 })
 
 describe('withTypeScriptImports', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
   // Inside vitest every `import()` goes through Vite's own resolver, which reads TypeScript
   // without extensions anyway; so the hook is exercised in a plain Node.js process, importing the
   // source module directly (Node 24 strips the types).

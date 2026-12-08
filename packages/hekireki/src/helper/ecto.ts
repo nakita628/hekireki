@@ -114,7 +114,7 @@ function isUniqueIdentifierColumn(field: DMMF.Field) {
 // outside @primary_key.
 function uniqueIdentifierType(field: DMMF.Field, isKey: boolean) {
   const def = field.default
-  const isFilled = typeof def === 'object' && def !== null && 'name' in def && def.name === 'uuid'
+  const isFilled = typeof def === 'object' && 'name' in def && def.name === 'uuid'
   return isKey && !isFilled ? 'binary_id' : 'Tds.Ecto.UUID'
 }
 
@@ -204,7 +204,7 @@ function getPrimaryKeyConfig(field: DMMF.Field) {
 
 function isNowDefault(field: DMMF.Field) {
   const def = field.default
-  return typeof def === 'object' && def !== null && 'name' in def && def.name === 'now'
+  return typeof def === 'object' && 'name' in def && def.name === 'now'
 }
 
 // A DateTime field a `timestamps()` call can hold.
@@ -247,7 +247,10 @@ function makeTimestampsLines(fields: readonly DMMF.Field[], appName: string) {
       isStamped(f) && INSERTED_AT_ALIASES.has(f.name) && isNowDefault(f) && f.isUpdatedAt !== true,
   )
   const updated = fields.filter((f) => isStamped(f) && f.isUpdatedAt === true)
-  const exclude = new Set([...(inserted ? [inserted.name] : []), ...updated.map((f) => f.name)])
+  const exclude = new Set([
+    ...(inserted === undefined ? [] : [inserted.name]),
+    ...updated.map((f) => f.name),
+  ])
   // Ecto's name for the field, unless another field of the model has it.
   const named = (field: DMMF.Field, ecto: string) =>
     fields.some((f) => f !== field && makeSnakeCase(f.name) === ecto)
@@ -255,10 +258,12 @@ function makeTimestampsLines(fields: readonly DMMF.Field[], appName: string) {
       : ecto
   const [first, ...others] = updated
   const stamps = [
-    ...(inserted
-      ? [{ key: 'inserted_at', field: inserted, name: named(inserted, 'inserted_at') }]
-      : []),
-    ...(first ? [{ key: 'updated_at', field: first, name: named(first, 'updated_at') }] : []),
+    ...(inserted === undefined
+      ? []
+      : [{ key: 'inserted_at', field: inserted, name: named(inserted, 'inserted_at') }]),
+    ...(first === undefined
+      ? []
+      : [{ key: 'updated_at', field: first, name: named(first, 'updated_at') }]),
     ...others.map((field) => ({
       key: 'updated_at',
       field,
@@ -278,7 +283,10 @@ function makeTimestampsLines(fields: readonly DMMF.Field[], appName: string) {
     dateTimeModule(inserted) === dateTimeModule(first)
   const calls = together
     ? [
-        { module: dateTimeModule(inserted), options: stamps.slice(0, 2).flatMap(options) },
+        {
+          module: dateTimeModule(inserted),
+          options: stamps.slice(0, 2).flatMap((stamp) => options(stamp)),
+        },
         ...stamps.slice(2).map((stamp) => ({
           module: dateTimeModule(stamp.field),
           options: ['inserted_at: false', ...options(stamp)],
@@ -318,10 +326,10 @@ function getBelongsToFkType(
   appName: string,
 ) {
   const targetModel = allModels.find((m) => m.name === targetModelName)
-  if (!targetModel) return null
+  if (targetModel === undefined) return null
   const targetPk = targetModel.fields.find((f) => f.isId)
   const referenced = targetModel.fields.find((f) => f.name === referencedFieldName) ?? targetPk
-  if (!referenced) return null
+  if (referenced === undefined) return null
 
   const pkConfig = referenced.isId ? getPrimaryKeyConfig(referenced) : null
 
@@ -489,7 +497,7 @@ function stringDefaultOption(f: DMMF.Field, def: string) {
 function ectoDefaultOption(f: DMMF.Field) {
   const def = f.default
   const type = prismaTypeToEctoType(f.type)
-  if (def === undefined || def === null) return null
+  if (def === undefined) return null
   if (typeof def === 'object' && 'name' in def) return functionDefaultOption(def)
   if (typeof def === 'string') return stringDefaultOption(f, def)
   // Ecto rejects an integer default on a :float field
@@ -528,7 +536,7 @@ function jsonToElixirLiteral(value: unknown): string {
   if (value === false) return 'false'
   if (typeof value === 'number') return elixirNumber(value)
   if (typeof value === 'string') return toElixirString(value)
-  if (Array.isArray(value)) return `[${value.map(jsonToElixirLiteral).join(', ')}]`
+  if (Array.isArray(value)) return `[${value.map((item) => jsonToElixirLiteral(item)).join(', ')}]`
   if (typeof value === 'object') {
     return `%{${Object.entries(value)
       .map(([k, v]) => `${toElixirString(k)} => ${jsonToElixirLiteral(v)}`)
@@ -561,7 +569,7 @@ function ectoCalls(documentation: string | undefined) {
         problems.push(
           `the @ecto. call "${call}" does not close its parentheses on its line; an @ecto. call is one /// line`,
         )
-      } else if (!m) {
+      } else if (m === null) {
         problems.push(`the @ecto. call "${call}" is not name or name(arguments)`)
       } else {
         calls.push({ name: m[1] ?? '', args: (m[2] ?? '').trim() })
@@ -602,7 +610,7 @@ const FIELD_FUNCTIONS = new Set([
 // without a primary key Ecto generates or the timestamps Ecto fills.
 function castFields(model: DMMF.Model) {
   const idField = model.fields.find((f) => f.isId)
-  const omitId = idField ? getPrimaryKeyConfig(idField).omitIdFieldInSchema : false
+  const omitId = idField === undefined ? false : getPrimaryKeyConfig(idField).omitIdFieldInSchema
   const { exclude } = makeTimestampsLines(model.fields, '')
   return model.fields.filter(
     (f) => f.kind !== 'object' && !(f.isId && omitId) && !exclude.has(f.name),
@@ -619,7 +627,7 @@ function foreignKeyOf(model: DMMF.Model, field: DMMF.Field, allModels: readonly 
   const other = allModels.find((m) => m.name === field.type)
   // The other end of this relation, not another relation of the same name on that model.
   const holder = backRelation(field, model, allModels)
-  return other && holder && (holder.relationFromFields?.length ?? 0) > 0
+  return other !== undefined && holder !== undefined && (holder.relationFromFields?.length ?? 0) > 0
     ? { side: 'inverse' as const, owner: other, holder }
     : null
 }
@@ -690,10 +698,10 @@ function scalarCallsProblems(
 
 export function ectoProblems(models: readonly DMMF.Model[]) {
   const dateTypes = new Set<string>(
-    models.flatMap((model) => dateTimeFields(model).map(dateTimeModule)),
+    models.flatMap((model) => dateTimeFields(model).map((field) => dateTimeModule(field))),
   )
-  const jsonType = models.some(hasJsonField)
-  const inetType = models.some(hasInetField)
+  const jsonType = models.some((model) => hasJsonField(model))
+  const inetType = models.some((model) => hasInetField(model))
   return models.flatMap((model) => {
     if (
       inetType &&
@@ -840,7 +848,7 @@ function changesetLines(model: DMMF.Model, allModels: readonly DMMF.Model[], opt
 
   const ownRequired = new Set(
     cast
-      .filter((c) => c.calls.find((call) => call.name === 'validate_required'))
+      .filter((c) => c.calls.some((call) => call.name === 'validate_required'))
       .map((c) => c.atom),
   )
   const required = cast
@@ -915,7 +923,7 @@ function changesetLines(model: DMMF.Model, allModels: readonly DMMF.Model[], opt
     )
     // Ecto has no association for a key of several columns: the same constraint, with the error
     // on the relation's name, is a foreign_key_constraint.
-    if (assoc) {
+    if (assoc !== undefined) {
       return [
         `${field.relationFromFields?.length === 1 ? 'assoc_constraint' : 'foreign_key_constraint'}(${withArgs(`:${makeSnakeCase(field.name)}`, named(assoc.args, name))})`,
       ]
@@ -923,7 +931,7 @@ function changesetLines(model: DMMF.Model, allModels: readonly DMMF.Model[], opt
     const own = ectoCalls(fieldsByName.get(first)?.documentation).calls.find(
       (call) => call.name === 'foreign_key_constraint',
     )
-    return own || (provider !== 'sqlite' && options.relationMode !== 'prisma')
+    return own !== undefined || (provider !== 'sqlite' && options.relationMode !== 'prisma')
       ? [
           `foreign_key_constraint(${withArgs(`:${makeSnakeCase(first)}`, named(own?.args ?? '', name))})`,
         ]
@@ -944,7 +952,7 @@ function changesetLines(model: DMMF.Model, allModels: readonly DMMF.Model[], opt
       (onDelete === 'Restrict' || onDelete === 'NoAction') &&
       provider !== 'sqlite' &&
       options.relationMode !== 'prisma'
-    if (!(call || refused)) return []
+    if (!(call !== undefined || refused)) return []
     const name = foreignKeyName(key.owner, key.holder)
     const atom = `:${makeSnakeCase(field.name)}`
     if (key.holder.relationFromFields?.length === 1) {
@@ -1082,7 +1090,7 @@ function typeSpecLines(
   const typeSpecFields = [
     ...(pk.omitIdFieldInSchema ? [`id: ${pk.typeSpec}`] : []),
     ...keyFkTypeSpecs,
-    ...schemaFields.map(typeSpecField),
+    ...schemaFields.map((f) => typeSpecField(f)),
     ...timestampTypes,
     ...associations.belongsTo.map(
       (a) => `${makeSnakeCase(a.name)}: ${appName}.${makePascalCase(a.targetModel)}.t() | nil`,
@@ -1257,12 +1265,12 @@ function ectoSchema(model: DMMF.Model, ctx: EctoContext) {
   // A model with no @id or @@id is keyed by its first unique fields, as a composite key is,
   // so the associations of the other models that name it have a schema to load.
   const idField = model.fields.find((f) => f.isId)
-  const pk = idField ? getPrimaryKeyConfig(idField) : NO_PRIMARY_KEY
+  const pk = idField === undefined ? NO_PRIMARY_KEY : getPrimaryKeyConfig(idField)
   // The fields that are the key where @primary_key declares none: an @id Ecto does not generate,
   // or each field of a composite key. Each is a `field(..., primary_key: true)`, a foreign key
   // among them too, or Ecto sees no primary key and refuses to update or delete a row.
-  const idKeyFieldNames = idField && !pk.omitIdFieldInSchema ? [idField.name] : []
-  const keyFieldNames = new Set(idField ? idKeyFieldNames : primaryKeyFields(model))
+  const idKeyFieldNames = idField !== undefined && !pk.omitIdFieldInSchema ? [idField.name] : []
+  const keyFieldNames = new Set(idField === undefined ? primaryKeyFields(model) : idKeyFieldNames)
   const fields = model.fields.map((f) => ({ ...f }))
   const fieldsByName = new Map(fields.map((f) => [f.name, f]))
   const timestamps = makeTimestampsLines(fields, appName)

@@ -1610,17 +1610,38 @@ model TableNameThatIsQuiteLongForTheSequenceToFit1234 {
 }`,
     )
 
-    expect(code).toContain('from sqlalchemy import BigInteger, Index, MetaData, Sequence\n')
-    expect(code).toContain(
-      `    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    expect(code).toBe(`from sqlalchemy import BigInteger, Index, MetaData, Sequence
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Counter(Base):
+    __tablename__ = "Counter"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     metric_id: Mapped[int] = mapped_column(server_default=Sequence("Counter_metric_id_seq", metadata=Base.metadata).next_value())
     total: Mapped[int] = mapped_column(BigInteger, server_default=Sequence("Counter_total_seq", metadata=Base.metadata).next_value())
-`,
+
+    __table_args__ = (
+        Index("Counter_metric_id_key", "metric_id", unique=True),
+        Index("Counter_total_key", "total", unique=True),
     )
+
+class TableNameThatIsQuiteLongForTheSequenceToFit1234(Base):
+    __tablename__ = "TableNameThatIsQuiteLongForTheSequenceToFit1234"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    column_name_that_is_also_long_for_it_abc: Mapped[int] = mapped_column(server_default=Sequence("TableNameThatIsQuiteLongForTh_column_name_that_is_also_long_seq", metadata=Base.metadata).next_value())
+
+    __table_args__ = (
+        Index("TableNameThatIsQuiteLongForTheSequenceToFit1234_column_name_key", "column_name_that_is_also_long_for_it_abc", unique=True),
+    )
+`)
+
     // PostgreSQL shortens the longer of the two names until the sequence's fits in 63.
-    expect(code).toContain(
-      'server_default=Sequence("TableNameThatIsQuiteLongForTh_column_name_that_is_also_long_seq", metadata=Base.metadata).next_value())',
-    )
   })
 
   it('names the sequence in UTF-8 bytes, as PostgreSQL cuts it', () => {
@@ -1634,9 +1655,24 @@ model TableNameThatIsQuiteLongForTheSequenceToFit1234 {
 }`,
     )
 
-    expect(code).toContain(
-      'server_default=Sequence("カウンターカウンターカウンターカ_metric_id_seq", metadata=Base.metadata).next_value())',
+    expect(code).toBe(`from sqlalchemy import Index, MetaData, Sequence
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Counter(Base):
+    __tablename__ = "カウンターカウンターカウンターカウンター"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    metric_id: Mapped[int] = mapped_column(server_default=Sequence("カウンターカウンターカウンターカ_metric_id_seq", metadata=Base.metadata).next_value())
+
+    __table_args__ = (
+        Index("カウンターカウンターカウンターカウンタ_key", "metric_id", unique=True),
     )
+`)
   })
 
   it('keeps a model named Sequence or FetchedValue from shadowing the import', () => {
@@ -1655,19 +1691,53 @@ model TableNameThatIsQuiteLongForTheSequenceToFit1234 {
 }`,
     )
 
-    expect(postgres).toContain(
-      `class Sequence_(Base):
+    expect(postgres).toBe(`from sqlalchemy import Index, MetaData, Sequence
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Sequence_(Base):
     __tablename__ = "Sequence"
-`,
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    total: Mapped[int] = mapped_column(server_default=Sequence("Sequence_total_seq", metadata=Base.metadata).next_value())
+
+    __table_args__ = (
+        Index("Sequence_total_key", "total", unique=True),
     )
-    expect(postgres).toContain(
-      'server_default=Sequence("Sequence_total_seq", metadata=Base.metadata)',
-    )
-    expect(mysql).toContain(
-      `class FetchedValue_(Base):
+`)
+
+    expect(mysql).toBe(`from sqlalchemy import FetchedValue, UniqueConstraint
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.schema import CreateColumn
+from typing import Any
+
+
+@compiles(CreateColumn, "mysql", "mariadb")
+def _auto_increment_column(create: CreateColumn, compiler: Any, **kw: Any) -> str:
+    ddl: str = compiler.visit_create_column(create, **kw)
+    return f"{ddl} AUTO_INCREMENT" if create.element.info.get("auto_increment") else ddl
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class FetchedValue_(Base):
     __tablename__ = "FetchedValue"
-`,
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    total: Mapped[int] = mapped_column(server_default=FetchedValue(), info={"auto_increment": True})
+
+    __table_args__ = (
+        UniqueConstraint("total", name="FetchedValue_total_key"),
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
     )
+`)
   })
 
   it("is CockroachDB's unique_rowid(), on the BigInt it allows", () => {
@@ -1679,10 +1749,24 @@ model TableNameThatIsQuiteLongForTheSequenceToFit1234 {
 }`,
     )
 
-    expect(code).toContain('from sqlalchemy import BigInteger, Index, MetaData, text\n')
-    expect(code).toContain(
-      '    total: Mapped[int] = mapped_column(BigInteger, server_default=text("unique_rowid()"))\n',
+    expect(code).toBe(`from sqlalchemy import BigInteger, Index, MetaData, text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Counter(Base):
+    __tablename__ = "Counter"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    total: Mapped[int] = mapped_column(BigInteger, server_default=text("unique_rowid()"))
+
+    __table_args__ = (
+        Index("Counter_total_key", "total", unique=True),
     )
+`)
   })
 
   it('makes a non-key sequence() on CockroachDB the identity column Prisma makes', () => {
@@ -1694,8 +1778,24 @@ model TableNameThatIsQuiteLongForTheSequenceToFit1234 {
 }`,
     )
 
-    expect(code).toContain('from sqlalchemy import BigInteger, Identity, Index, MetaData\n')
-    expect(code).toContain('    total: Mapped[int] = mapped_column(BigInteger, Identity())\n')
+    expect(code).toBe(`from sqlalchemy import BigInteger, Identity, Index, MetaData
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Counter(Base):
+    __tablename__ = "Counter"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    total: Mapped[int] = mapped_column(BigInteger, Identity())
+
+    __table_args__ = (
+        Index("Counter_total_key", "total", unique=True),
+    )
+`)
   })
 
   it("is MySQL's AUTO_INCREMENT, which the model leaves to the database", () => {
@@ -1794,9 +1894,25 @@ class Indexed(Base):
 }`,
     )
 
-    expect(code).toContain('    seq: Mapped[int] = mapped_column(server_default=FetchedValue())\n')
-    expect(code).not.toContain('CreateColumn')
-    expect(code).not.toContain('compiles')
+    expect(code).toBe(`from sqlalchemy import FetchedValue, Index
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Indexed(Base):
+    __tablename__ = "Indexed"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    seq: Mapped[int] = mapped_column(server_default=FetchedValue())
+
+    __table_args__ = (
+        Index("Indexed_seq_idx", "seq"),
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
+    )
+`)
   })
 
   it("is SQL Server's IDENTITY, which the model leaves to the database", () => {
@@ -1808,10 +1924,24 @@ class Indexed(Base):
 }`,
     )
 
-    expect(code).toContain(
-      '    metric_id: Mapped[int] = mapped_column(server_default=FetchedValue())\n',
+    expect(code).toBe(`from sqlalchemy import FetchedValue, Index, MetaData
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Counter(Base):
+    __tablename__ = "Counter"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    metric_id: Mapped[int] = mapped_column(server_default=FetchedValue())
+
+    __table_args__ = (
+        Index("Counter_metric_id_key", "metric_id", unique=True),
     )
-    expect(code).not.toContain('Sequence')
+`)
   })
 
   it("leaves a view's column as it is: the table's alone takes a sequence", () => {
@@ -1833,7 +1963,35 @@ view CounterView {
     )
 
     expect(code.split('Sequence(')).toHaveLength(2)
-    expect(code).toContain('Sequence("Counter_metric_id_seq", metadata=Base.metadata)')
+    expect(code).toBe(`from sqlalchemy import Index, MetaData, Sequence
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Counter(Base):
+    __tablename__ = "Counter"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    metric_id: Mapped[int] = mapped_column(server_default=Sequence("Counter_metric_id_seq", metadata=Base.metadata).next_value())
+
+    __table_args__ = (
+        Index("Counter_metric_id_key", "metric_id", unique=True),
+    )
+
+class CounterView(Base):
+    __tablename__ = "CounterView"
+    # A database view: its own MetaData keeps it out of Base.metadata, so create_all(), drop_all()
+    # and Alembic's autogenerate leave it alone. Read it; do not write to it.
+    metadata = MetaData()
+
+    id: Mapped[int] = mapped_column()
+    metric_id: Mapped[int]
+
+    __mapper_args__ = {"primary_key": [id]}
+`)
   })
 })
 
@@ -1945,9 +2103,40 @@ model Tag {
     const { models, enums, indexes } = datamodelOf(result)
     const code = generateSingleFile(models, enums, indexes)
 
-    expect(code).toContain('nanoid_table = Table(\n    "_Nanoid",')
-    expect(code).toContain('secondary=nanoid_table')
-    expect(code).not.toMatch(/^nanoid = /mu)
+    expect(code)
+      .toBe(`from sqlalchemy import Column, ForeignKey, Index, Integer, MetaData, PrimaryKeyConstraint, Table, Text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+import nanoid
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+    type_annotation_map = {str: Text}
+
+nanoid_table = Table(
+    "_Nanoid",
+    Base.metadata,
+    Column("A", Text, ForeignKey("Link.id", ondelete="CASCADE", onupdate="CASCADE", name="_Nanoid_A_fkey"), nullable=False),
+    Column("B", Integer, ForeignKey("Tag.id", ondelete="CASCADE", onupdate="CASCADE", name="_Nanoid_B_fkey"), nullable=False),
+    PrimaryKeyConstraint("A", "B", name="_Nanoid_AB_pkey"),
+    Index("_Nanoid_B_index", "B"),
+)
+
+
+class Link(Base):
+    __tablename__ = "Link"
+
+    id: Mapped[str] = mapped_column(primary_key=True, default=lambda: nanoid.generate())
+
+    tags: Mapped[list["Tag"]] = relationship(secondary=nanoid_table, back_populates="links")
+
+class Tag(Base):
+    __tablename__ = "Tag"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+
+    links: Mapped[list["Link"]] = relationship(secondary=nanoid_table, back_populates="tags")
+`)
   })
 
   it('makes cuid(), cuid(2), nanoid() and nanoid(n) in the client, on keys and other columns', () => {
@@ -2616,19 +2805,34 @@ class Transfer(Base):
 
     const code = generateSingleFile(models)
     // Required: RESTRICT, which the session leaves to the database instead of nulling the key.
-    expect(code).toContain(
-      'buyer_id: Mapped[int] = mapped_column("buyerId", ForeignKey("accounts.id", ondelete="RESTRICT", onupdate="CASCADE", name="Order_buyerId_fkey"))',
-    )
-    expect(code).toContain(
-      'orders: Mapped[list["Order"]] = relationship(foreign_keys="Order.buyer_id", passive_deletes="all", back_populates="buyer")',
-    )
     // Optional: SET NULL, which is what the session does on its own.
-    expect(code).toContain(
-      'reviewer_id: Mapped[Optional[int]] = mapped_column("reviewerId", ForeignKey("accounts.id", ondelete="SET NULL", onupdate="CASCADE", name="Order_reviewerId_fkey"))',
-    )
-    expect(code).toContain(
-      'notes: Mapped[list["Order"]] = relationship(foreign_keys="Order.reviewer_id", back_populates="reviewer")',
-    )
+    expect(code).toBe(`from sqlalchemy import ForeignKey, MetaData
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from typing import Optional
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Account(Base):
+    __tablename__ = "accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+
+    orders: Mapped[list["Order"]] = relationship(foreign_keys="Order.buyer_id", passive_deletes="all", back_populates="buyer")
+    notes: Mapped[list["Order"]] = relationship(foreign_keys="Order.reviewer_id", back_populates="reviewer")
+
+class Order(Base):
+    __tablename__ = "Order"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    buyer_id: Mapped[int] = mapped_column("buyerId", ForeignKey("accounts.id", ondelete="RESTRICT", onupdate="CASCADE", name="Order_buyerId_fkey"))
+    reviewer_id: Mapped[Optional[int]] = mapped_column("reviewerId", ForeignKey("accounts.id", ondelete="SET NULL", onupdate="CASCADE", name="Order_reviewerId_fkey"))
+
+    buyer: Mapped["Account"] = relationship(foreign_keys="Order.buyer_id", back_populates="orders")
+    reviewer: Mapped[Optional["Account"]] = relationship(foreign_keys="Order.reviewer_id", back_populates="notes")
+`)
   })
 
   it('cascades a 1-1 delete in the session and leaves the rest to the database', () => {
@@ -2657,9 +2861,29 @@ class Transfer(Base):
       ]),
     ]
 
-    expect(generateSingleFile(models)).toContain(
-      'profile: Mapped[Optional["Profile"]] = relationship(cascade="all, delete", passive_deletes=True, back_populates="account")',
-    )
+    expect(generateSingleFile(models)).toBe(`from sqlalchemy import ForeignKey, MetaData
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Account(Base):
+    __tablename__ = "accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+
+    profile: Mapped[Optional["Profile"]] = relationship(cascade="all, delete", passive_deletes=True, back_populates="account")
+
+class Profile(Base):
+    __tablename__ = "Profile"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    account_id: Mapped[int] = mapped_column("accountId", ForeignKey("accounts.id", ondelete="CASCADE", onupdate="CASCADE", name="Profile_accountId_fkey"))
+
+    account: Mapped["Account"] = relationship(back_populates="profile")
+`)
   })
 
   // Prisma Client writes `ann.following.connect(bob)` as A = bob, B = ann: the field whose name
@@ -2722,10 +2946,23 @@ class Account(Base):
     ]
 
     const code = generateSingleFile(models)
-    expect(code).toContain('    data: Mapped[dict[str, Any]] = mapped_column(JSONB)\n')
-    expect(code).toContain(
-      '    extra: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB(none_as_null=True))\n',
-    )
+    expect(code).toBe(`from sqlalchemy import MetaData
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from typing import Any, Optional
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Row(Base):
+    __tablename__ = "Row"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    extra: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB(none_as_null=True))
+`)
   })
 })
 
@@ -3511,13 +3748,30 @@ model DailyErrors {
       }),
     )
     const code = generateSingleFile(models, enums, indexes, 'postgresql')
-    expect(code).toContain(
-      `id: Mapped[str] = mapped_column(primary_key=True, default="sso_config", server_default=text("'sso_config'"))`,
-    )
-    expect(code).toContain(
-      `team_id: Mapped[str] = mapped_column(primary_key=True, default="", server_default=text("''"))`,
-    )
-    expect(code).toMatch(/^from sqlalchemy import .*\btext\b/mu)
+    expect(code).toBe(`from sqlalchemy import MetaData, Text, text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from typing import Any
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+    type_annotation_map = {str: Text}
+
+
+class SSOConfig(Base):
+    __tablename__ = "SSOConfig"
+
+    id: Mapped[str] = mapped_column(primary_key=True, default="sso_config", server_default=text("'sso_config'"))
+    settings: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+class DailyErrors(Base):
+    __tablename__ = "DailyErrors"
+
+    date_: Mapped[str] = mapped_column("date", primary_key=True)
+    team_id: Mapped[str] = mapped_column(primary_key=True, default="", server_default=text("''"))
+    status_code: Mapped[str] = mapped_column(primary_key=True)
+`)
   })
 })
 
@@ -3539,8 +3793,19 @@ model Row {
       }),
     )
     const code = generateSingleFile(models, enums, indexes, 'postgresql')
-    expect(code).not.toMatch(/^from sqlalchemy import .*\btext\b/mu)
-    expect(code).not.toContain('server_default')
+    expect(code).toBe(`from sqlalchemy import MetaData
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Row(Base):
+    __tablename__ = "Row"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+`)
   })
 })
 
@@ -3573,12 +3838,35 @@ model Item {
       () => undefined,
       relationMaps(prismaBlocks(schema)),
     )
-    expect(code).toContain(
-      'ForeignKey("Account.id", ondelete="RESTRICT", onupdate="CASCADE", name="item_owner_fk")',
+    expect(code).toBe(`from sqlalchemy import ForeignKey, MetaData
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Account(Base):
+    __tablename__ = "Account"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+
+    owned: Mapped[list["Item"]] = relationship(foreign_keys="Item.ref", passive_deletes="all", overlaps="held,holder", back_populates="owner")
+    held: Mapped[list["Item"]] = relationship(foreign_keys="Item.ref", passive_deletes="all", overlaps="owned,owner", back_populates="holder")
+
+class Item(Base):
+    __tablename__ = "Item"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    ref: Mapped[int] = mapped_column(ForeignKey("Account.id", ondelete="RESTRICT", onupdate="CASCADE", name="item_owner_fk"))
+
+    __table_args__ = (
+        ForeignKeyConstraint(["ref"], ["Account.id"], ondelete="RESTRICT", onupdate="CASCADE", name="item_holder_fk"),
     )
-    expect(code).toContain(
-      'ForeignKeyConstraint(["ref"], ["Account.id"], ondelete="RESTRICT", onupdate="CASCADE", name="item_holder_fk")',
-    )
+
+    owner: Mapped["Account"] = relationship(foreign_keys="Item.ref", overlaps="held,holder", back_populates="owned")
+    holder: Mapped["Account"] = relationship(foreign_keys="Item.ref", overlaps="owned,owner", back_populates="held")
+`)
   })
 
   it('gives the column the foreign key of the relation to a table, not one to a view', () => {
@@ -3614,8 +3902,42 @@ model Item {
       () => undefined,
       relationMaps(prismaBlocks(schema)),
     )
-    expect(code).not.toContain('ForeignKey("Summary.id"')
-    expect(code).toContain('name="item_account_fk"')
+    expect(code).toBe(`from sqlalchemy import ForeignKey, MetaData
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Account(Base):
+    __tablename__ = "Account"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+
+    items: Mapped[list["Item"]] = relationship(passive_deletes="all", overlaps="items,summary", back_populates="account")
+
+class Item(Base):
+    __tablename__ = "Item"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    ref: Mapped[int] = mapped_column(ForeignKey("Account.id", ondelete="RESTRICT", onupdate="CASCADE", name="item_account_fk"))
+
+    summary: Mapped["Summary"] = relationship(primaryjoin="foreign(Item.ref) == Summary.id", viewonly=True)
+    account: Mapped["Account"] = relationship(overlaps="items,summary", back_populates="items")
+
+class Summary(Base):
+    __tablename__ = "Summary"
+    # A database view: its own MetaData keeps it out of Base.metadata, so create_all(), drop_all()
+    # and Alembic's autogenerate leave it alone. Read it; do not write to it.
+    metadata = MetaData()
+
+    id: Mapped[int] = mapped_column()
+
+    __mapper_args__ = {"primary_key": [id]}
+
+    items: Mapped[list["Item"]] = relationship(primaryjoin="foreign(Item.ref) == Summary.id", viewonly=True)
+`)
   })
 })
 
@@ -3656,7 +3978,28 @@ model A {
 }
 `,
     )
-    expect(code).toContain('    __mapper_args__ = {"primary_key": [email]}')
+    expect(code).toBe(`from sqlalchemy import Index, MetaData, Text, literal_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+    type_annotation_map = {str: Text}
+
+
+class A(Base):
+    __tablename__ = "A"
+
+    email: Mapped[str] = mapped_column()
+    alive: Mapped[bool]
+
+    __table_args__ = (
+        Index("A_email_key", "email", unique=True),
+        Index("a_email_alive", "email", unique=True, postgresql_where=literal_column("(alive)")),
+    )
+
+    __mapper_args__ = {"primary_key": [email]}
+`)
   })
 
   it('writes a Boolean as 1 or 0 and a name in brackets on SQL Server, which has no boolean literal', () => {
@@ -3672,7 +4015,25 @@ model A {
 }
 `,
       ),
-    ).toContain('Index("Account_n_idx", "n", mssql_where=literal_column("([alive] = 1)")),')
+    ).toBe(`from sqlalchemy import Index, MetaData, literal_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Account(Base):
+    __tablename__ = "Account"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    alive: Mapped[bool]
+    n: Mapped[int]
+
+    __table_args__ = (
+        Index("Account_n_idx", "n", mssql_where=literal_column("([alive] = 1)")),
+    )
+`)
   })
 
   it('writes postgresql_where=literal_column(...) on PostgreSQL', () => {
@@ -3784,7 +4145,27 @@ model LogEntry {
 }
 `
     const result = datamodelOf(getDMMF({ datamodel: [['schema.prisma', schema]] }))
-    expect(generateSingleFile(result.models, result.enums, result.indexes, 'mysql')).toContain(`
+    expect(generateSingleFile(result.models, result.enums, result.indexes, 'mysql'))
+      .toBe(`from sqlalchemy import Index, String, Text, VARBINARY, literal_column
+from sqlalchemy.dialects.mysql import LONGBLOB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    type_annotation_map = {bytes: LONGBLOB}
+
+
+class LogEntry(Base):
+    __tablename__ = "LogEntry"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    note: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(String(255))
+    code: Mapped[str] = mapped_column(Text)
+    short: Mapped[str] = mapped_column(String(20))
+    data: Mapped[bytes]
+    bin: Mapped[bytes] = mapped_column(VARBINARY(20))
+
     __table_args__ = (
         Index("LogEntry_code_key", literal_column("\`code\`(50)"), unique=True),
         Index("LogEntry_note_idx", literal_column("\`note\`(100)")),
@@ -3834,7 +4215,26 @@ ${models}`
   @@index([a, b(sort: Desc)], map: "odd\\"idx")
 }`,
     )
-    expect(code).toContain('Index("odd\\"idx", "a\\"b", literal_column("\\"c\\\\d\\"").desc()),')
+    expect(code).toBe(`from sqlalchemy import Index, MetaData, Text, literal_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+    type_annotation_map = {str: Text}
+
+
+class Odd(Base):
+    __tablename__ = "Odd"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    a: Mapped[str] = mapped_column("a"b")
+    b: Mapped[str] = mapped_column("c\\d")
+
+    __table_args__ = (
+        Index("odd\\"idx", "a\\"b", literal_column("\\"c\\\\d\\"").desc()),
+    )
+`)
   })
 
   it('writes a descending column in double quotes on PostgreSQL', () => {
@@ -3871,7 +4271,41 @@ class LogEntry(Base):
   })
 
   it('writes a descending column in backticks on MySQL', () => {
-    expect(sortCode('mysql', LOG_ENTRY)).toContain(`
+    expect(sortCode('mysql', LOG_ENTRY))
+      .toBe(`from sqlalchemy import Dialect, Index, String, TypeDecorator, literal_column
+from sqlalchemy.dialects.mysql import DATETIME
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from typing import Optional
+from datetime import datetime, timezone
+
+
+class UtcDateTime(TypeDecorator[datetime]):
+    impl = DATETIME
+    cache_ok = True
+
+    def process_bind_param(self, value: Optional[datetime], dialect: Dialect) -> Optional[datetime]:
+        if value is None or value.tzinfo is None:
+            return value
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+    def process_result_value(self, value: Optional[datetime], dialect: Dialect) -> Optional[datetime]:
+        return None if value is None else value.replace(tzinfo=timezone.utc)
+
+
+class Base(DeclarativeBase):
+    type_annotation_map = {datetime: UtcDateTime(fsp=3), str: String(191)}
+
+
+class LogEntry(Base):
+    __tablename__ = "LogEntry"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    uuid: Mapped[str]
+    action: Mapped[str]
+    timestamp: Mapped[datetime] = mapped_column("logged_at")
+    score: Mapped[int]
+    rank: Mapped[int]
+
     __table_args__ = (
         Index("LogEntry_score_key", literal_column("\`score\`").desc(), unique=True),
         Index("log_entry_uuid_idx", "uuid", "action", literal_column("\`logged_at\`").desc()),
@@ -3883,7 +4317,42 @@ class LogEntry(Base):
   })
 
   it('writes a descending column in brackets on SQL Server', () => {
-    expect(sortCode('sqlserver', LOG_ENTRY)).toContain(`
+    expect(sortCode('sqlserver', LOG_ENTRY))
+      .toBe(`from sqlalchemy import Dialect, Index, MetaData, Text, TypeDecorator, literal_column
+from sqlalchemy.dialects.postgresql import TIMESTAMP
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from typing import Optional
+from datetime import datetime, timezone
+
+
+class UtcDateTime(TypeDecorator[datetime]):
+    impl = TIMESTAMP
+    cache_ok = True
+
+    def process_bind_param(self, value: Optional[datetime], dialect: Dialect) -> Optional[datetime]:
+        if value is None or value.tzinfo is None:
+            return value
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+    def process_result_value(self, value: Optional[datetime], dialect: Dialect) -> Optional[datetime]:
+        return None if value is None else value.replace(tzinfo=timezone.utc)
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+    type_annotation_map = {datetime: UtcDateTime(precision=3), str: Text}
+
+
+class LogEntry(Base):
+    __tablename__ = "LogEntry"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    uuid: Mapped[str]
+    action: Mapped[str]
+    timestamp: Mapped[datetime] = mapped_column("logged_at")
+    score: Mapped[int]
+    rank: Mapped[int]
+
     __table_args__ = (
         Index("LogEntry_score_key", literal_column("[score]").desc(), unique=True),
         Index("log_entry_uuid_idx", "uuid", "action", literal_column("[logged_at]").desc()),
@@ -3894,7 +4363,50 @@ class LogEntry(Base):
   })
 
   it('writes a descending column in double quotes on SQLite', () => {
-    expect(sortCode('sqlite', LOG_ENTRY)).toContain(`
+    expect(sortCode('sqlite', LOG_ENTRY))
+      .toBe(`from sqlalchemy import Dialect, Index, String, Text, TypeDecorator, literal_column
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from typing import Any, Optional
+from datetime import datetime, timezone
+
+
+class UtcDateTime(TypeDecorator[datetime]):
+    impl = String
+    cache_ok = True
+
+    def process_bind_param(self, value: Optional[datetime], dialect: Dialect) -> Optional[str]:
+        if value is None:
+            return None
+        aware = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        return aware.astimezone(timezone.utc).isoformat(timespec="milliseconds")
+
+    def process_result_value(self, value: Optional[str], dialect: Dialect) -> Optional[datetime]:
+        if value is None:
+            return None
+        read = datetime.fromisoformat(value)
+        return read.replace(tzinfo=timezone.utc) if read.tzinfo is None else read.astimezone(timezone.utc)
+
+
+@compiles(UtcDateTime)
+def utc_date_time_ddl(type_: UtcDateTime, compiler: Any, **kw: Any) -> str:
+    return "DATETIME"
+
+
+class Base(DeclarativeBase):
+    type_annotation_map = {datetime: UtcDateTime, str: Text}
+
+
+class LogEntry(Base):
+    __tablename__ = "LogEntry"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    uuid: Mapped[str]
+    action: Mapped[str]
+    timestamp: Mapped[datetime] = mapped_column("logged_at")
+    score: Mapped[int]
+    rank: Mapped[int]
+
     __table_args__ = (
         Index("LogEntry_score_key", literal_column("\\"score\\"").desc(), unique=True),
         Index("log_entry_uuid_idx", "uuid", "action", literal_column("\\"logged_at\\"").desc()),
@@ -3960,8 +4472,21 @@ class Pairs(Base):
   @@id([a, b])
 }`,
     )
-    expect(code).not.toContain('PrimaryKeyConstraint')
-    expect(code).not.toContain('__table_args__')
+    expect(code).toBe(`from sqlalchemy import MetaData
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Pairs(Base):
+    __tablename__ = "pairs"
+
+    a: Mapped[int] = mapped_column(primary_key=True)
+    b: Mapped[int] = mapped_column(primary_key=True)
+    c: Mapped[int]
+`)
   })
 
   it('names the database columns, ahead of the indexes and the table options, on MySQL', () => {
@@ -3976,7 +4501,15 @@ class Pairs(Base):
   @@index([role, orgId])
 }`,
       ),
-    ).toContain(`class Membership(Base):
+    ).toBe(`from sqlalchemy import Index, PrimaryKeyConstraint, String
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    type_annotation_map = {str: String(191)}
+
+
+class Membership(Base):
     __tablename__ = "Membership"
 
     org_id: Mapped[int] = mapped_column(primary_key=True)
@@ -4008,7 +4541,15 @@ model Note {
   version Version @relation(fields: [number, docId], references: [number, docId])
 }`,
       ),
-    ).toContain(`class Version(Base):
+    ).toBe(`from sqlalchemy import ForeignKey, ForeignKeyConstraint, PrimaryKeyConstraint
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Version(Base):
     __tablename__ = "Version"
 
     doc_id: Mapped[int] = mapped_column("docId", primary_key=True)
@@ -4017,6 +4558,22 @@ model Note {
     __table_args__ = (
         PrimaryKeyConstraint("number", "docId"),
     )
+
+    notes: Mapped[list["Note"]] = relationship(passive_deletes="all", back_populates="version")
+
+class Note(Base):
+    __tablename__ = "Note"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    number: Mapped[int]
+    doc_id: Mapped[int] = mapped_column("docId")
+
+    __table_args__ = (
+        ForeignKeyConstraint(["number", "docId"], ["Version.number", "Version.docId"], ondelete="RESTRICT", onupdate="CASCADE", name="Note_number_docId_fkey"),
+        {"sqlite_autoincrement": True},
+    )
+
+    version: Mapped["Version"] = relationship(back_populates="notes")
 `)
   })
 })
@@ -4060,7 +4617,26 @@ ${models}`
 }`
 
   it('writes the method and the operator classes on PostgreSQL', () => {
-    expect(methodCode('postgresql', DOC)).toContain(`
+    expect(methodCode('postgresql', DOC)).toBe(`from sqlalchemy import ARRAY, Index, MetaData, Text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from typing import Any
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+    type_annotation_map = {str: Text}
+
+
+class Doc(Base):
+    __tablename__ = "Doc"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    tags: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=True)
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    title: Mapped[str] = mapped_column("doc_title")
+    body: Mapped[str]
+
     __table_args__ = (
         Index("doc_tags_gin", "tags", postgresql_using="gin"),
         Index("doc_data_gin", "data", postgresql_using="gin", postgresql_ops={"data": "jsonb_path_ops"}),
@@ -4082,7 +4658,26 @@ ${models}`
   @@index([data], map: "doc_data_gin", type: Gin)
 }`,
       ),
-    ).toContain('Index("doc_data_gin", "data", postgresql_using="gin"),')
+    ).toBe(`from sqlalchemy import Index, MetaData
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from typing import Any
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Doc(Base):
+    __tablename__ = "Doc"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+    __table_args__ = (
+        Index("doc_data_gin", "data", postgresql_using="gin"),
+    )
+`)
   })
 
   it('writes them with a partial condition, a descending column and a unique', () => {
@@ -4101,7 +4696,24 @@ ${models}`
   @@unique([email], where: { alive: true }, map: "account_email_key")
 }`,
       ),
-    ).toContain(`
+    ).toBe(`from sqlalchemy import ARRAY, Index, MetaData, Text, literal_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+    type_annotation_map = {str: Text}
+
+
+class Account(Base):
+    __tablename__ = "Account"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    email: Mapped[str]
+    name: Mapped[str]
+    tags: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=True)
+    alive: Mapped[bool]
+
     __table_args__ = (
         Index("account_tags_gin", "tags", postgresql_using="gin", postgresql_ops={"tags": "array_ops"}, postgresql_where=literal_column("(\\"alive\\" = true)")),
         Index("account_name_idx", "email", literal_column("\\"name\\" text_pattern_ops").desc()),
@@ -4140,9 +4752,29 @@ model auth_group_permissions {
   group_id Int
   group    auth_group @relation(fields: [group_id], references: [id], map: "auth_group_permissions_group_id_b120cbf9_fk_auth_group_id")
 }`),
-    ).toContain(
-      'group_id: Mapped[int] = mapped_column(ForeignKey("auth_group.id", ondelete="RESTRICT", onupdate="CASCADE", name="auth_group_permissions_group_id_b120cbf9_fk_auth_group_id"))',
-    )
+    ).toBe(`from sqlalchemy import ForeignKey, MetaData
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class AuthGroup(Base):
+    __tablename__ = "auth_group"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+
+    permissions: Mapped[list["AuthGroupPermissions"]] = relationship(passive_deletes="all", back_populates="group")
+
+class AuthGroupPermissions(Base):
+    __tablename__ = "auth_group_permissions"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    group_id: Mapped[int] = mapped_column(ForeignKey("auth_group.id", ondelete="RESTRICT", onupdate="CASCADE", name="auth_group_permissions_group_id_b120cbf9_fk_auth_group_id"))
+
+    group: Mapped["AuthGroup"] = relationship(back_populates="permissions")
+`)
   })
 
   // The name is written as a Python string: a quote or a backslash in it is escaped.
@@ -4157,7 +4789,29 @@ model b {
   a_id Int
   a    a   @relation(fields: [a_id], references: [id], map: "fk_\\"q\\\\b'")
 }`),
-    ).toContain(`name="fk_\\"q\\\\b'"))`)
+    ).toBe(`from sqlalchemy import ForeignKey, MetaData
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class A(Base):
+    __tablename__ = "a"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+
+    bs: Mapped[list["B"]] = relationship(passive_deletes="all", back_populates="a")
+
+class B(Base):
+    __tablename__ = "b"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    a_id: Mapped[int] = mapped_column(ForeignKey("a.id", ondelete="RESTRICT", onupdate="CASCADE", name="fk_\\"q\\\\b'"))
+
+    a: Mapped["A"] = relationship(back_populates="bs")
+`)
   })
 
   it('names a composite foreign key as its @relation(map:) says', () => {
@@ -4174,9 +4828,36 @@ model Team {
   code   String
   org    Org    @relation(fields: [region, code], references: [region, code], map: "team_org_fk")
 }`),
-    ).toContain(
-      'ForeignKeyConstraint(["region", "code"], ["Org.region", "Org.code"], ondelete="RESTRICT", onupdate="CASCADE", name="team_org_fk"),',
+    ).toBe(`from sqlalchemy import ForeignKey, ForeignKeyConstraint, MetaData, Text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+    type_annotation_map = {str: Text}
+
+
+class Org(Base):
+    __tablename__ = "Org"
+
+    region: Mapped[str] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(primary_key=True)
+
+    teams: Mapped[list["Team"]] = relationship(passive_deletes="all", back_populates="org")
+
+class Team(Base):
+    __tablename__ = "Team"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    region: Mapped[str]
+    code: Mapped[str]
+
+    __table_args__ = (
+        ForeignKeyConstraint(["region", "code"], ["Org.region", "Org.code"], ondelete="RESTRICT", onupdate="CASCADE", name="team_org_fk"),
     )
+
+    org: Mapped["Org"] = relationship(back_populates="teams")
+`)
   })
 
   it('names a foreign key with no map: as Prisma Migrate does', () => {
@@ -4190,7 +4871,29 @@ model auth_group_permissions {
   group_id Int
   group    auth_group @relation(fields: [group_id], references: [id])
 }`),
-    ).toContain('name="auth_group_permissions_group_id_fkey"')
+    ).toBe(`from sqlalchemy import ForeignKey, MetaData
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class AuthGroup(Base):
+    __tablename__ = "auth_group"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+
+    permissions: Mapped[list["AuthGroupPermissions"]] = relationship(passive_deletes="all", back_populates="group")
+
+class AuthGroupPermissions(Base):
+    __tablename__ = "auth_group_permissions"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    group_id: Mapped[int] = mapped_column(ForeignKey("auth_group.id", ondelete="RESTRICT", onupdate="CASCADE", name="auth_group_permissions_group_id_fkey"))
+
+    group: Mapped["AuthGroup"] = relationship(back_populates="permissions")
+`)
   })
 })
 
@@ -4210,7 +4913,7 @@ model Pair {
 
   it('declares PrefixedPrimaryKey once and keys each model on it', () => {
     const code = generateFor('mysql', prefixed)
-    expect(code).toContain(`from sqlalchemy import PrimaryKeyConstraint, String, Text
+    expect(code).toBe(`from sqlalchemy import PrimaryKeyConstraint, String, Text
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from typing import Any
@@ -4233,15 +4936,34 @@ def _prefixed_primary_key(constraint: PrefixedPrimaryKey, compiler: Any, **kw: A
         for column in constraint.columns
     )
     return f"PRIMARY KEY ({columns})"
-`)
-    expect(code).toContain(`    key: Mapped[str] = mapped_column(Text, primary_key=True)
+
+
+class Base(DeclarativeBase):
+    type_annotation_map = {str: String(191)}
+
+
+class Doc(Base):
+    __tablename__ = "Doc"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
     body: Mapped[str]
 
     __table_args__ = (
         PrefixedPrimaryKey("key", mysql_length={"key": 100}),
         {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
-    )`)
-    expect(code).toContain('        PrefixedPrimaryKey("a", "b", mysql_length={"a": 50}),\n')
+    )
+
+class Pair(Base):
+    __tablename__ = "Pair"
+
+    a: Mapped[str] = mapped_column(Text, primary_key=True)
+    b: Mapped[int] = mapped_column(primary_key=True)
+
+    __table_args__ = (
+        PrefixedPrimaryKey("a", "b", mysql_length={"a": 50}),
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
+    )
+`)
   })
 
   it('leaves a length that covers the column, and every other provider, a plain key', () => {
@@ -4249,17 +4971,52 @@ def _prefixed_primary_key(constraint: PrefixedPrimaryKey, compiler: Any, **kw: A
       'mysql',
       'model Whole {\n  code String @id(length: 20) @db.VarChar(20)\n}',
     )
-    expect(whole).not.toContain('PrefixedPrimaryKey')
-    expect(whole).toContain('    code: Mapped[str] = mapped_column(String(20), primary_key=True)\n')
+    expect(whole).toBe(`from sqlalchemy import String
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Whole(Base):
+    __tablename__ = "Whole"
+
+    code: Mapped[str] = mapped_column(String(20), primary_key=True)
+
+    __table_args__ = (
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
+    )
+`)
+
     // The same key, with its length, written for PostgreSQL, which keys no prefix.
     const { models, enums, indexes } = datamodelOf(
       getDMMF({
         datamodel: [['schema.prisma', `datasource db {\n  provider = "mysql"\n}\n${prefixed}`]],
       }),
     )
-    expect(generateSingleFile(models, enums, indexes, 'postgresql')).not.toContain(
-      'PrefixedPrimaryKey',
-    )
+    expect(generateSingleFile(models, enums, indexes, 'postgresql'))
+      .toBe(`from sqlalchemy import MetaData, Text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+    type_annotation_map = {str: Text}
+
+
+class Doc(Base):
+    __tablename__ = "Doc"
+
+    key: Mapped[str] = mapped_column(primary_key=True)
+    body: Mapped[str]
+
+class Pair(Base):
+    __tablename__ = "Pair"
+
+    a: Mapped[str] = mapped_column(primary_key=True)
+    b: Mapped[int] = mapped_column(primary_key=True)
+`)
   })
 
   it('renames a model named after the class', () => {
@@ -4267,8 +5024,45 @@ def _prefixed_primary_key(constraint: PrefixedPrimaryKey, compiler: Any, **kw: A
       'mysql',
       'model PrefixedPrimaryKey {\n  id String @id(length: 50) @db.Text\n}',
     )
-    expect(code).toContain('class PrefixedPrimaryKey_(Base):')
-    expect(code).toContain('        PrefixedPrimaryKey("id", mysql_length={"id": 50}),\n')
+    expect(code).toBe(`from sqlalchemy import PrimaryKeyConstraint, Text
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from typing import Any
+
+
+class PrefixedPrimaryKey(PrimaryKeyConstraint):
+    """A primary key MySQL keys on a prefix of a column, as Prisma Migrate writes \`@id(length: N)\`."""
+
+
+PrefixedPrimaryKey.argument_for("mysql", "length", None)
+
+
+@compiles(PrefixedPrimaryKey, "mysql", "mariadb")
+def _prefixed_primary_key(constraint: PrefixedPrimaryKey, compiler: Any, **kw: Any) -> str:
+    lengths = constraint.dialect_options["mysql"]["length"] or {}
+    columns = ", ".join(
+        f"{compiler.preparer.quote(column.name)}({lengths[column.name]})"
+        if column.name in lengths
+        else compiler.preparer.quote(column.name)
+        for column in constraint.columns
+    )
+    return f"PRIMARY KEY ({columns})"
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class PrefixedPrimaryKey_(Base):
+    __tablename__ = "PrefixedPrimaryKey"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+
+    __table_args__ = (
+        PrefixedPrimaryKey("id", mysql_length={"id": 50}),
+        {"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"},
+    )
+`)
   })
 })
 

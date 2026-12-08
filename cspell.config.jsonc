@@ -42,6 +42,8 @@
     "examples/better-auth/*/better-auth.schema.ts",
     // `pnpm seed:sql` output: faker text, committed so the example can be loaded without Node.js.
     "examples/*/prisma/seed.sql",
+    // The values a seed draws, written out whole: faker text in several locales.
+    "packages/hekireki/src/seed/values.test.ts",
     // The date checks kept beside an example while it is compared with Prisma Client (git-ignored).
     "examples/*/.datecheck",
     "packages/hekireki/docs/studio-api.md",

@@ -77,7 +77,7 @@ const TARGETS: readonly Target[] = [
         query: async (sql) => {
           const [rows] = await connection.query(sql)
           const flat: readonly unknown[] = Array.isArray(rows) ? rows.flat() : []
-          return flat.filter(isRow)
+          return flat.filter((row) => isRow(row))
         },
         close: () => connection.end(),
       }
@@ -206,11 +206,28 @@ describe.each(TARGETS)('hekireki seed on $dialect', (target) => {
   it.skipIf(target.url === undefined)(
     'inserts every table of hekireki.config.ts in one transaction',
     async () => {
-      const run = seed(['--config', config, '--url', url, '--reset'])
-      expect(run.out).toContain('Seeded')
+      const run = seed(['--config', config, '--url', url, '--seed', '7', '--reset'])
       // The schema has a prisma-client generator and the repository has the adapters, so the
-      // rows go through the generated Prisma Client, not the driver.
-      expect(run.out).toContain('Prisma Client: generated/client')
+      // rows go through the generated Prisma Client, not the driver. The counts and writes are
+      // those of seed 7 on each database.
+      const postgresql = target.dialect === 'postgresql'
+      expect(run.out).toBe(
+        [
+          `⚡️ Seeded ${postgresql ? 412 : 406} rows (seed 7, locale ja, en)`,
+          `   Schema: ${schema}`,
+          `   Config: ${config}`,
+          `   Prisma Client: generated/client, ${postgresql ? 61 : 62} writes in one transaction`,
+          '   User            20 rows',
+          '   Profile         20 rows',
+          '   Post            60 rows',
+          '   Tag              3 rows',
+          '   Comment        150 rows',
+          '   Follow          60 rows',
+          '   Category         3 rows',
+          `   _PostToTag      ${postgresql ? 96 : 90} rows`,
+          '',
+        ].join('\n'),
+      )
       expect(run.status).toBe(0)
       const counts = await Promise.all(
         TABLES.map(
@@ -285,7 +302,19 @@ describe.each(TARGETS)('hekireki seed on $dialect', (target) => {
     async () => {
       const again = seed(['--config', config, '--url', url])
       expect(again.status).not.toBe(0)
-      expect(again.out).toContain('pass --reset')
+      expect(again.out).toBe(
+        [
+          '',
+          'ERROR',
+          '  ',
+          'Invalid `prisma.user.createMany()` invocation:',
+          '',
+          '',
+          `Unique constraint failed on the constraint: \`${target.dialect === 'postgresql' ? 'users_pkey' : 'PRIMARY'}\``,
+          '   The tables already hold rows; pass --reset to empty the seeded tables first.',
+          '',
+        ].join('\n'),
+      )
       const reset = seed(['--config', config, '--url', url, '--seed', '8', '--reset'])
       expect(reset.status).toBe(0)
       expect(count(await db().query(`SELECT count(*) AS n FROM ${q('users')}`))).toBe(20)

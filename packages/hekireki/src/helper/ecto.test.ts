@@ -2232,13 +2232,37 @@ model Note {
   eventId String @db.UniqueIdentifier
   event   Event  @relation(fields: [eventId], references: [id])
 }`)
-    expect(code).toContain(
-      '  @primary_key {:id, Tds.Ecto.UUID, autogenerate: {Ecto.UUID, :generate, [[version: 7]]}}\n  @foreign_key_type :binary_id\n',
-    )
-    expect(code).toContain('    field(:event_id, :binary_id, source: :eventId)\n')
-    expect(code).toContain(
-      '    belongs_to(:event, App.Event, foreign_key: :event_id, define_field: false, type: :binary_id)\n',
-    )
+    expect(code).toBe(`defmodule App.Event do
+  use Ecto.Schema
+
+  @primary_key {:id, Tds.Ecto.UUID, autogenerate: {Ecto.UUID, :generate, [[version: 7]]}}
+  @foreign_key_type :binary_id
+
+  @type t :: %__MODULE__{
+          id: Ecto.UUID.t(),
+          notes: [App.Note.t()]
+        }
+
+  schema "Event" do
+    has_many(:notes, App.Note, foreign_key: :event_id)
+  end
+end
+
+defmodule App.Note do
+  use Ecto.Schema
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          event: App.Event.t() | nil
+        }
+
+  schema "Note" do
+    field(:event_id, :binary_id, source: :eventId)
+    belongs_to(:event, App.Event, foreign_key: :event_id, define_field: false, type: :binary_id)
+  end
+end`)
   })
 
   it('makes a key Ecto does not make, a part of a compound key and their foreign keys :binary_id', () => {
@@ -2263,11 +2287,58 @@ model Plug {
   serial String @db.UniqueIdentifier
   device Device @relation(fields: [serial], references: [serial])
 }`)
-    expect(code).not.toContain(':string')
-    expect(code).toContain('field(:id, :binary_id, primary_key: true, read_after_writes: true)')
-    expect(code).toContain('field(:serial, :binary_id)')
-    expect(code).toContain('field(:device_id, :binary_id, primary_key: true, source: :deviceId)')
-    expect(code).toContain('foreign_key: :serial, type: :binary_id, references: :serial')
+    expect(code).toBe(`defmodule App.Device do
+  use Ecto.Schema
+
+  @primary_key false
+
+  @type t :: %__MODULE__{
+          id: Ecto.UUID.t(),
+          serial: Ecto.UUID.t(),
+          ports: [App.Port.t()],
+          plugs: [App.Plug.t()]
+        }
+
+  schema "Device" do
+    field(:id, :binary_id, primary_key: true, read_after_writes: true)
+    field(:serial, :binary_id)
+    has_many(:ports, App.Port, foreign_key: :device_id, references: :id)
+    has_many(:plugs, App.Plug, foreign_key: :serial, references: :serial)
+  end
+end
+
+defmodule App.Port do
+  use Ecto.Schema
+
+  @primary_key false
+
+  @type t :: %__MODULE__{
+          device_id: Ecto.UUID.t(),
+          number: integer(),
+          device: App.Device.t() | nil
+        }
+
+  schema "Port" do
+    field(:number, :integer, primary_key: true)
+    field(:device_id, :binary_id, primary_key: true, source: :deviceId)
+    belongs_to(:device, App.Device, foreign_key: :device_id, define_field: false, type: :binary_id)
+  end
+end
+
+defmodule App.Plug do
+  use Ecto.Schema
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          device: App.Device.t() | nil
+        }
+
+  schema "Plug" do
+    belongs_to(:device, App.Device, foreign_key: :serial, type: :binary_id, references: :serial)
+  end
+end`)
   })
 
   it('keeps the fields of a compound foreign key and the fields it references :binary_id', () => {
@@ -3305,9 +3376,20 @@ end`)
       ],
     })
 
-    expect(ectoSchemas([ticket], 'App', [ticket])).toContain(
-      '    field(:code, :string, autogenerate: {Ecto.ULID, :generate, []})',
-    )
+    expect(ectoSchemas([ticket], 'App', [ticket])).toBe(`defmodule App.Ticket do
+  use Ecto.Schema
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          code: String.t()
+        }
+
+  schema "Ticket" do
+    field(:code, :string, autogenerate: {Ecto.ULID, :generate, []})
+  end
+end`)
   })
 })
 
@@ -3381,7 +3463,20 @@ end`)
       fields: [autoincrementId, makeField({ name: 'email', type: 'String', isUnique: true })],
     })
 
-    expect(ectoSchemas([model], 'App')).not.toContain('changeset')
+    expect(ectoSchemas([model], 'App')).toBe(`defmodule App.User do
+  use Ecto.Schema
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          email: String.t()
+        }
+
+  schema "User" do
+    field(:email, :string)
+  end
+end`)
   })
 
   it('takes a bare @ecto on a model for the changeset the schema implies, and a model line as a step', () => {
@@ -3408,7 +3503,7 @@ end`)
 
     const result = ectoSchemas([model], 'App', undefined, undefined, { provider: 'sqlite' })
 
-    expect(result).toContain(`defmodule App.Account do
+    expect(result).toBe(`defmodule App.Account do
   @moduledoc """
   Someone who signs in.
   """
@@ -3439,12 +3534,6 @@ end`)
     |> validate_confirmation(:password, message: "does not match")
   end
 end`)
-    expect(result).toContain(`  def changeset(account, attrs) do
-    account
-    |> cast(attrs, [:password])
-    |> validate_required([:password])
-    |> validate_confirmation(:password, message: "does not match")
-  end`)
   })
 
   it('names each unique constraint as the database reports it', () => {
@@ -3477,16 +3566,70 @@ end`)
     ]
 
     expect(ectoSchemas([model], 'App', undefined, undefined, { provider: 'postgresql', indexes }))
-      .toContain(`    |> unique_constraint(:slug, message: "既に使われています", name: "reviews_slug_key")
+      .toBe(`defmodule App.Review do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          slug: String.t(),
+          code: String.t(),
+          product_id: integer(),
+          account_id: integer()
+        }
+
+  schema "reviews" do
+    field(:slug, :string)
+    field(:code, :string, source: :review_code)
+    field(:product_id, :integer)
+    field(:account_id, :integer)
+  end
+
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
+  def changeset(review, attrs) do
+    review
+    |> cast(attrs, [:slug, :code, :product_id, :account_id])
+    |> validate_required([:slug, :code, :product_id, :account_id])
+    |> unique_constraint(:slug, message: "既に使われています", name: "reviews_slug_key")
     |> unique_constraint(:code, name: "reviews_code_uq")
     |> unique_constraint([:product_id, :account_id], name: "reviews_product_id_account_id_key")
-  end`)
+  end
+end`)
     // ecto_sqlite3 reports `<table>_<columns>_index`, the name Ecto derives on its own.
     expect(ectoSchemas([model], 'App', undefined, undefined, { provider: 'sqlite' }))
-      .toContain(`    |> unique_constraint(:slug, message: "既に使われています")
+      .toBe(`defmodule App.Review do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          slug: String.t(),
+          code: String.t(),
+          product_id: integer(),
+          account_id: integer()
+        }
+
+  schema "reviews" do
+    field(:slug, :string)
+    field(:code, :string, source: :review_code)
+    field(:product_id, :integer)
+    field(:account_id, :integer)
+  end
+
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
+  def changeset(review, attrs) do
+    review
+    |> cast(attrs, [:slug, :code, :product_id, :account_id])
+    |> validate_required([:slug, :code, :product_id, :account_id])
+    |> unique_constraint(:slug, message: "既に使われています")
     |> unique_constraint(:code)
     |> unique_constraint([:product_id, :account_id])
-  end`)
+  end
+end`)
   })
 
   it('cuts a derived name to what the database takes, as Prisma Migrate does', () => {
@@ -3549,9 +3692,34 @@ end`)
     })
 
     expect(ectoSchemas([model], 'App', undefined, undefined, { provider: 'postgresql' }))
-      .toContain(`    |> unique_constraint(:slug, message: "name: is taken", name: "reviews_slug_key")
+      .toBe(`defmodule App.Review do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          slug: String.t(),
+          product_id: integer(),
+          account_id: integer()
+        }
+
+  schema "reviews" do
+    field(:slug, :string)
+    field(:product_id, :integer)
+    field(:account_id, :integer)
+  end
+
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
+  def changeset(review, attrs) do
+    review
+    |> cast(attrs, [:slug, :product_id, :account_id])
+    |> validate_required([:slug, :product_id, :account_id])
+    |> unique_constraint(:slug, message: "name: is taken", name: "reviews_slug_key")
     |> unique_constraint([:product_id, :account_id], message: "レビュー済みです", name: "reviews_product_id_account_id_key")
-  end`)
+  end
+end`)
   })
 
   it('does not name the struct after the attrs it is given', () => {
@@ -3561,7 +3729,25 @@ end`)
       fields: [autoincrementId],
     })
 
-    expect(ectoSchemas([model], 'App')).toContain('  def changeset(attrs_struct, attrs) do')
+    expect(ectoSchemas([model], 'App')).toBe(`defmodule App.Attrs do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer()
+        }
+
+  schema "Attrs" do
+  end
+
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
+  def changeset(attrs_struct, attrs) do
+    attrs_struct
+    |> cast(attrs, [])
+  end
+end`)
   })
 
   describe('foreign keys', () => {
@@ -3634,11 +3820,33 @@ end`)
 
     it('names each as Prisma Migrate does, and puts a relation asking for it on the association', () => {
       // posts_author_id_fkey and post_editor_fk are what `prisma migrate diff --script` writes.
-      expect(changeset(post, 'postgresql')).toContain(`    |> cast(attrs, [:author_id, :editor_id])
+      expect(changeset(post, 'postgresql')).toBe(`defmodule App.Post do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          author: App.Account.t() | nil,
+          editor: App.Account.t() | nil
+        }
+
+  schema "posts" do
+    field(:editor_id, :id, source: :editorId)
+    belongs_to(:author, App.Account, foreign_key: :author_id)
+    belongs_to(:editor, App.Account, foreign_key: :editor_id, define_field: false)
+  end
+
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
+  def changeset(post, attrs) do
+    post
+    |> cast(attrs, [:author_id, :editor_id])
     |> validate_required([:author_id])
     |> foreign_key_constraint(:author_id, message: "no such author", name: "posts_author_id_fkey")
     |> assoc_constraint(:editor, name: "post_editor_fk")
-  end`)
+  end
+end`)
     })
 
     it('names the key a has_many is followed by for its no_assoc_constraint', () => {
@@ -3646,18 +3854,61 @@ end`)
         ectoSchemas([{ ...account, documentation: '@ecto' }], 'App', [account, post], undefined, {
           provider: 'postgresql',
         }),
-      )
-        .toContain(`    |> no_assoc_constraint(:posts, message: "has posts", name: "posts_author_id_fkey")
-  end`)
+      ).toBe(`defmodule App.Account do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          posts: [App.Post.t()],
+          edits: [App.Post.t()]
+        }
+
+  schema "Account" do
+    has_many(:posts, App.Post, foreign_key: :author_id)
+    has_many(:edits, App.Post, foreign_key: :editor_id)
+  end
+
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
+  def changeset(account, attrs) do
+    account
+    |> cast(attrs, [])
+    |> no_assoc_constraint(:posts, message: "has posts", name: "posts_author_id_fkey")
+  end
+end`)
     })
 
     it('writes none SQLite could match, nor one relationMode prisma leaves out of the database', () => {
       // ecto_sqlite3 reports a violated foreign key with no name: only what a line asks is written.
-      expect(changeset(post, 'sqlite')).toContain(`    |> cast(attrs, [:author_id, :editor_id])
+      expect(changeset(post, 'sqlite')).toBe(`defmodule App.Post do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          author: App.Account.t() | nil,
+          editor: App.Account.t() | nil
+        }
+
+  schema "posts" do
+    field(:editor_id, :id, source: :editorId)
+    belongs_to(:author, App.Account, foreign_key: :author_id)
+    belongs_to(:editor, App.Account, foreign_key: :editor_id, define_field: false)
+  end
+
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
+  def changeset(post, attrs) do
+    post
+    |> cast(attrs, [:author_id, :editor_id])
     |> validate_required([:author_id])
     |> foreign_key_constraint(:author_id, message: "no such author")
     |> assoc_constraint(:editor)
-  end`)
+  end
+end`)
       const comment = makeModel({
         name: 'Comment',
         documentation: '@ecto',
@@ -3674,10 +3925,53 @@ end`)
           }),
         ],
       })
-      expect(changeset(comment, 'postgresql')).toContain(
-        '    |> foreign_key_constraint(:author_id, name: "Comment_authorId_fkey")',
-      )
-      expect(changeset(comment, 'postgresql', 'prisma')).not.toContain('foreign_key_constraint')
+      expect(changeset(comment, 'postgresql')).toBe(`defmodule App.Comment do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          author: App.Account.t() | nil
+        }
+
+  schema "Comment" do
+    field(:author_id, :id, source: :authorId)
+    belongs_to(:author, App.Account, foreign_key: :author_id, define_field: false)
+  end
+
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
+  def changeset(comment, attrs) do
+    comment
+    |> cast(attrs, [:author_id])
+    |> validate_required([:author_id])
+    |> foreign_key_constraint(:author_id, name: "Comment_authorId_fkey")
+  end
+end`)
+      expect(changeset(comment, 'postgresql', 'prisma')).toBe(`defmodule App.Comment do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          author: App.Account.t() | nil
+        }
+
+  schema "Comment" do
+    field(:author_id, :id, source: :authorId)
+    belongs_to(:author, App.Account, foreign_key: :author_id, define_field: false)
+  end
+
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
+  def changeset(comment, attrs) do
+    comment
+    |> cast(attrs, [:author_id])
+    |> validate_required([:author_id])
+  end
+end`)
     })
 
     it('cuts a name of several bytes a character to the database’s limit in bytes', () => {
@@ -3779,13 +4073,89 @@ end`)
       const userChangeset = (provider: string, relationMode = 'foreignKeys') =>
         ectoSchemas([user], 'App', models, undefined, { provider, relationMode })
 
-      expect(userChangeset('postgresql')).toContain(`    user
+      expect(userChangeset('postgresql')).toBe(`defmodule App.User do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          orders: [App.Order.t()],
+          invoices: [App.Invoice.t()],
+          sessions: [App.Session.t()],
+          visits: [App.Visit.t()]
+        }
+
+  schema "User" do
+    has_many(:orders, App.Order, foreign_key: :user_id)
+    has_many(:invoices, App.Invoice, foreign_key: :user_id)
+    has_many(:sessions, App.Session, foreign_key: :user_id)
+    has_many(:visits, App.Visit, foreign_key: :user_id)
+  end
+
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
+  def changeset(user, attrs) do
+    user
     |> cast(attrs, [])
     |> no_assoc_constraint(:orders, name: "Order_userId_fkey")
     |> no_assoc_constraint(:invoices, name: "Invoice_userId_fkey")
-  end`)
-      expect(userChangeset('sqlite')).not.toContain('no_assoc_constraint')
-      expect(userChangeset('postgresql', 'prisma')).not.toContain('no_assoc_constraint')
+  end
+end`)
+      expect(userChangeset('sqlite')).toBe(`defmodule App.User do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          orders: [App.Order.t()],
+          invoices: [App.Invoice.t()],
+          sessions: [App.Session.t()],
+          visits: [App.Visit.t()]
+        }
+
+  schema "User" do
+    has_many(:orders, App.Order, foreign_key: :user_id)
+    has_many(:invoices, App.Invoice, foreign_key: :user_id)
+    has_many(:sessions, App.Session, foreign_key: :user_id)
+    has_many(:visits, App.Visit, foreign_key: :user_id)
+  end
+
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
+  def changeset(user, attrs) do
+    user
+    |> cast(attrs, [])
+  end
+end`)
+      expect(userChangeset('postgresql', 'prisma')).toBe(`defmodule App.User do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          orders: [App.Order.t()],
+          invoices: [App.Invoice.t()],
+          sessions: [App.Session.t()],
+          visits: [App.Visit.t()]
+        }
+
+  schema "User" do
+    has_many(:orders, App.Order, foreign_key: :user_id)
+    has_many(:invoices, App.Invoice, foreign_key: :user_id)
+    has_many(:sessions, App.Session, foreign_key: :user_id)
+    has_many(:visits, App.Visit, foreign_key: :user_id)
+  end
+
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
+  def changeset(user, attrs) do
+    user
+    |> cast(attrs, [])
+  end
+end`)
     })
 
     it('puts a key of several columns, which Ecto has no association for, on the relation’s name', () => {
@@ -3846,14 +4216,61 @@ end`)
         ectoSchemas([model], 'App', [pair, child], undefined, { provider: 'postgresql' })
 
       // Child_pa_pb_fkey is what `prisma migrate diff --script` names the key.
-      expect(generate(pair))
-        .toContain(`    |> foreign_key_constraint(:children, name: "Child_pa_pb_fkey")
+      expect(generate(pair)).toBe(`defmodule App.Pair do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key false
+
+  @type t :: %__MODULE__{
+          a: integer(),
+          b: integer()
+        }
+
+  schema "Pair" do
+    field(:a, :integer, primary_key: true)
+    field(:b, :integer, primary_key: true)
+  end
+
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
+  def changeset(pair, attrs) do
+    pair
+    |> cast(attrs, [:a, :b])
+    |> validate_required([:a, :b])
+    |> foreign_key_constraint(:children, name: "Child_pa_pb_fkey")
     |> foreign_key_constraint(:favourite, message: "is someone’s favourite", name: "Child_fa_fb_fkey")
-  end`)
-      expect(generate(child))
-        .toContain(`    |> foreign_key_constraint(:pair, message: "no such pair", name: "Child_pa_pb_fkey")
+  end
+end`)
+      expect(generate(child)).toBe(`defmodule App.Child do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          pa: integer(),
+          pb: integer(),
+          fa: integer() | nil,
+          fb: integer() | nil
+        }
+
+  schema "Child" do
+    field(:pa, :integer)
+    field(:pb, :integer)
+    field(:fa, :integer)
+    field(:fb, :integer)
+  end
+
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
+  def changeset(child, attrs) do
+    child
+    |> cast(attrs, [:pa, :pb, :fa, :fb])
+    |> validate_required([:pa, :pb])
+    |> foreign_key_constraint(:pair, message: "no such pair", name: "Child_pa_pb_fkey")
     |> foreign_key_constraint(:fa, name: "Child_fa_fb_fkey")
-  end`)
+  end
+end`)
       expect(ectoProblems([pair, child])).toStrictEqual([])
     })
 
@@ -3922,7 +4339,25 @@ end`)
       ],
     })
 
-    expect(ectoSchemas([model], 'App')).toContain(`  def changeset(note, attrs) do
+    expect(ectoSchemas([model], 'App')).toBe(`defmodule App.Note do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          body: String.t(),
+          title: String.t()
+        }
+
+  schema "Note" do
+    field(:body, :string)
+    field(:title, :string)
+  end
+
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
+  def changeset(note, attrs) do
     note
     |> cast(attrs, [:body, :title], empty_values: [])
     |> validate_not_null([:body])
@@ -3948,8 +4383,28 @@ end`)
       fields: [autoincrementId, makeField({ name: 'at', type: 'String' })],
     })
 
-    expect(ectoSchemas([model], 'App')).toContain(`  def changeset(end_struct, attrs) do
-    end_struct`)
+    expect(ectoSchemas([model], 'App')).toBe(`defmodule App.End do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          at: String.t()
+        }
+
+  schema "End" do
+    field(:at, :string)
+  end
+
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
+  def changeset(end_struct, attrs) do
+    end_struct
+    |> cast(attrs, [:at])
+    |> validate_required([:at])
+  end
+end`)
   })
 })
 
@@ -4055,18 +4510,267 @@ describe('ectoDateTypes', () => {
   // Prisma Migrate writes a literal default on SQLite as `2024-01-15 10:30:00 +00:00`, which
   // DateTime.from_iso8601/1 rejects for the space before the offset.
   it('drops the space before an offset before reading text', () => {
-    expect(ectoDateTypes('App', 'sqlite', all)).toContain(
-      '    value = String.replace(value, ~r/\\s+(?=[+-]\\d\\d:?\\d\\d\\z)/, "")\n\n    case DateTime.from_iso8601(value) do',
-    )
+    expect(ectoDateTypes('App', 'sqlite', all)).toBe(`defmodule App.PrismaDateTime do
+  use Ecto.Type
+
+  @impl true
+  def type, do: :string
+
+  @impl true
+  def cast(value) do
+    with {:ok, datetime} <- Ecto.Type.cast(:utc_datetime_usec, value), do: {:ok, utc(datetime)}
+  end
+
+  @impl true
+  def load(%DateTime{} = value), do: {:ok, utc(value)}
+  def load(%NaiveDateTime{} = value), do: {:ok, value |> DateTime.from_naive!("Etc/UTC") |> utc()}
+  def load(value) when is_integer(value), do: {:ok, value |> DateTime.from_unix!(:millisecond) |> utc()}
+
+  def load(value) when is_binary(value) do
+    value = String.replace(value, ~r/\\s+(?=[+-]\\d\\d:?\\d\\d\\z)/, "")
+
+    case DateTime.from_iso8601(value) do
+      {:ok, datetime, _offset} -> load(datetime)
+      {:error, :missing_offset} -> load(NaiveDateTime.from_iso8601!(value))
+      {:error, _} -> load_other(value)
+    end
+  end
+
+  def load(_), do: :error
+
+  @impl true
+  def dump(%DateTime{} = value) do
+    {:ok, value |> utc() |> DateTime.to_iso8601() |> String.replace_suffix("Z", "+00:00")}
+  end
+
+  def dump(_), do: :error
+
+  @impl true
+  def equal?(%DateTime{} = left, %DateTime{} = right), do: DateTime.compare(left, right) == :eq
+  def equal?(left, right), do: left == right
+
+  @impl true
+  def autogenerate do
+    called = System.monotonic_time(:microsecond)
+
+    case Process.get(__MODULE__) do
+      {read, now} when called - read < 1_000 ->
+        now
+
+      _ ->
+        now = utc(DateTime.utc_now())
+        Process.put(__MODULE__, {called, now})
+        now
+    end
+  end
+
+  defp load_other(value) do
+    cond do
+      value =~ ~r/\\A-?\\d+\\z/ -> load(String.to_integer(value))
+      match?({:ok, _}, Date.from_iso8601(value)) -> load(NaiveDateTime.new!(Date.from_iso8601!(value), ~T[00:00:00]))
+      true -> :error
+    end
+  end
+
+  defp utc(value) do
+    %DateTime{microsecond: {microsecond, _}} = datetime = DateTime.shift_zone!(value, "Etc/UTC")
+    %{datetime | microsecond: {div(microsecond, 1000) * 1000, 3}}
+  end
+end
+
+defmodule App.PrismaDate do
+  use Ecto.Type
+
+  @impl true
+  def type, do: :date
+
+  @impl true
+  def cast(%Date{} = value), do: {:ok, value}
+
+  def cast(value) do
+    case Ecto.Type.cast(:utc_datetime_usec, value) do
+      {:ok, datetime} -> {:ok, DateTime.to_date(datetime)}
+      _ -> Ecto.Type.cast(:date, value)
+    end
+  end
+
+  @impl true
+  def load(%Date{} = value), do: {:ok, value}
+  def load(_), do: :error
+
+  @impl true
+  def dump(%Date{} = value), do: {:ok, value}
+  def dump(_), do: :error
+
+  @impl true
+  def autogenerate, do: Date.utc_today()
+end
+
+defmodule App.PrismaTime do
+  use Ecto.Type
+
+  @impl true
+  def type, do: :time_usec
+
+  @impl true
+  def cast(%Time{} = value), do: {:ok, milliseconds(value)}
+
+  def cast(value) do
+    instant = if is_binary(value) and value =~ ~r/\\A\\d{2}:/, do: "1970-01-01T" <> value, else: value
+
+    case Ecto.Type.cast(:utc_datetime_usec, instant) do
+      {:ok, datetime} -> {:ok, datetime |> DateTime.to_time() |> milliseconds()}
+      _ -> with {:ok, time} <- Ecto.Type.cast(:time_usec, value), do: {:ok, milliseconds(time)}
+    end
+  end
+
+  @impl true
+  def load(%Time{} = value), do: {:ok, milliseconds(value)}
+  def load(_), do: :error
+
+  @impl true
+  def dump(%Time{} = value), do: {:ok, milliseconds(value)}
+  def dump(_), do: :error
+
+  @impl true
+  def autogenerate, do: milliseconds(Time.utc_now())
+
+  defp milliseconds(%Time{microsecond: {microsecond, _}} = time) do
+    %{time | microsecond: {div(microsecond, 1000) * 1000, 3}}
+  end
+end`)
   })
 
   it('writes no documentation of its own into the modules', () => {
-    for (const provider of ['sqlite', 'postgresql', 'mysql'] as const) {
-      const code = ectoDateTypes('App', provider, all)
-      expect(code).not.toContain('@moduledoc')
-      expect(code).not.toContain('@doc')
-      expect(code.split('\n').filter((line) => line.trimStart().startsWith('#'))).toStrictEqual([])
-    }
+    const code = `defmodule App.PrismaDateTime do
+  use Ecto.Type
+
+  @impl true
+  def type, do: :utc_datetime_usec
+
+  @impl true
+  def cast(value) do
+    with {:ok, datetime} <- Ecto.Type.cast(:utc_datetime_usec, value), do: {:ok, utc(datetime)}
+  end
+
+  @impl true
+  def load(%DateTime{} = value), do: {:ok, utc(value)}
+  def load(%NaiveDateTime{} = value), do: {:ok, value |> DateTime.from_naive!("Etc/UTC") |> utc()}
+  def load(value) when is_integer(value), do: {:ok, value |> DateTime.from_unix!(:millisecond) |> utc()}
+
+  def load(value) when is_binary(value) do
+    value = String.replace(value, ~r/\\s+(?=[+-]\\d\\d:?\\d\\d\\z)/, "")
+
+    case DateTime.from_iso8601(value) do
+      {:ok, datetime, _offset} -> load(datetime)
+      {:error, :missing_offset} -> load(NaiveDateTime.from_iso8601!(value))
+      {:error, _} -> load_other(value)
+    end
+  end
+
+  def load(_), do: :error
+
+  @impl true
+  def dump(%DateTime{} = value), do: {:ok, utc(value)}
+
+  def dump(_), do: :error
+
+  @impl true
+  def equal?(%DateTime{} = left, %DateTime{} = right), do: DateTime.compare(left, right) == :eq
+  def equal?(left, right), do: left == right
+
+  @impl true
+  def autogenerate do
+    called = System.monotonic_time(:microsecond)
+
+    case Process.get(__MODULE__) do
+      {read, now} when called - read < 1_000 ->
+        now
+
+      _ ->
+        now = utc(DateTime.utc_now())
+        Process.put(__MODULE__, {called, now})
+        now
+    end
+  end
+
+  defp load_other(value) do
+    cond do
+      value =~ ~r/\\A-?\\d+\\z/ -> load(String.to_integer(value))
+      match?({:ok, _}, Date.from_iso8601(value)) -> load(NaiveDateTime.new!(Date.from_iso8601!(value), ~T[00:00:00]))
+      true -> :error
+    end
+  end
+
+  defp utc(value) do
+    %DateTime{microsecond: {microsecond, _}} = datetime = DateTime.shift_zone!(value, "Etc/UTC")
+    %{datetime | microsecond: {div(microsecond, 1000) * 1000, 3}}
+  end
+end
+
+defmodule App.PrismaDate do
+  use Ecto.Type
+
+  @impl true
+  def type, do: :date
+
+  @impl true
+  def cast(%Date{} = value), do: {:ok, value}
+
+  def cast(value) do
+    case Ecto.Type.cast(:utc_datetime_usec, value) do
+      {:ok, datetime} -> {:ok, DateTime.to_date(datetime)}
+      _ -> Ecto.Type.cast(:date, value)
+    end
+  end
+
+  @impl true
+  def load(%Date{} = value), do: {:ok, value}
+  def load(_), do: :error
+
+  @impl true
+  def dump(%Date{} = value), do: {:ok, value}
+  def dump(_), do: :error
+
+  @impl true
+  def autogenerate, do: Date.utc_today()
+end
+
+defmodule App.PrismaTime do
+  use Ecto.Type
+
+  @impl true
+  def type, do: :time_usec
+
+  @impl true
+  def cast(%Time{} = value), do: {:ok, milliseconds(value)}
+
+  def cast(value) do
+    instant = if is_binary(value) and value =~ ~r/\\A\\d{2}:/, do: "1970-01-01T" <> value, else: value
+
+    case Ecto.Type.cast(:utc_datetime_usec, instant) do
+      {:ok, datetime} -> {:ok, datetime |> DateTime.to_time() |> milliseconds()}
+      _ -> with {:ok, time} <- Ecto.Type.cast(:time_usec, value), do: {:ok, milliseconds(time)}
+    end
+  end
+
+  @impl true
+  def load(%Time{} = value), do: {:ok, milliseconds(value)}
+  def load(_), do: :error
+
+  @impl true
+  def dump(%Time{} = value), do: {:ok, milliseconds(value)}
+  def dump(_), do: :error
+
+  @impl true
+  def autogenerate, do: milliseconds(Time.utc_now())
+
+  defp milliseconds(%Time{microsecond: {microsecond, _}} = time) do
+    %{time | microsecond: {div(microsecond, 1000) * 1000, 3}}
+  end
+end`
+    expect(ectoDateTypes('App', 'postgresql', all)).toBe(code)
+    expect(ectoDateTypes('App', 'mysql', all)).toBe(code)
   })
 })
 

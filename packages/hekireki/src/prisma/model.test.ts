@@ -260,11 +260,13 @@ model Tag {
   const { models } = result.datamodel
 
   it('names each relation field of a model, in declaration order, with its other end', () => {
-    expect(relationEnds(named(models, 'User'), models).map(endSummary)).toStrictEqual([
-      { kind: 'hasMany', field: 'reports', inverse: 'manager' },
-      { kind: 'belongsTo', field: 'manager', inverse: 'reports' },
-      { kind: 'hasOne', field: 'profile', inverse: 'user' },
-      { kind: 'manyToMany', field: 'tags', inverse: 'users', isSideA: false },
-    ])
+    expect(relationEnds(named(models, 'User'), models).map((end) => endSummary(end))).toStrictEqual(
+      [
+        { kind: 'hasMany', field: 'reports', inverse: 'manager' },
+        { kind: 'belongsTo', field: 'manager', inverse: 'reports' },
+        { kind: 'hasOne', field: 'profile', inverse: 'user' },
+        { kind: 'manyToMany', field: 'tags', inverse: 'users', isSideA: false },
+      ],
+    )
   })
 })
