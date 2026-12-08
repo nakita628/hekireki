@@ -396,7 +396,7 @@ describe('buildSeaOrmAttributes: a default the database fills (#276)', () => {
         [],
         'mysql',
       ).join('\n'),
-    ).not.toContain('default_expr')
+    ).toBe(`    #[sea_orm(column_type = "custom(\\"time(3)\\")")]`)
   })
 
   it('writes the SQL of a dbgenerated() default, and nothing for an empty one', () => {
@@ -2213,7 +2213,22 @@ impl ActiveModelBehavior for ActiveModel {}
         field({ name: 'active', type: 'Boolean', nativeType: ['TinyInt', ['1']] }),
       ],
     }
-    expect(generateEntityFile(flag, [flag], [], {}, 'mysql')).toContain('    pub active: bool,\n')
+    expect(generateEntityFile(flag, [flag], [], {}, 'mysql')).toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "Log")]
+pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: i32,
+    pub active: bool,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
   })
 
   it('gives the join table of an implicit many-to-many the i16 of a @db.SmallInt key', () => {
@@ -2222,12 +2237,38 @@ impl ActiveModelBehavior for ActiveModel {}
       name: 'Tag',
       fields: [field({ name: 'id', isId: true, nativeType: ['SmallInt', []] })],
     }
-    expect(generateM2MEntity('Log', 'Tag', 'LogToTag', [model, tag])).toContain(`pub struct Model {
+    expect(generateM2MEntity('Log', 'Tag', 'LogToTag', [model, tag]))
+      .toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "_LogToTag")]
+pub struct Model {
     #[sea_orm(primary_key, auto_increment = false, column_name = "A")]
     pub log_id: i32,
     #[sea_orm(primary_key, auto_increment = false, column_name = "B")]
     pub tag_id: i16,
 }
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::log::Entity",
+        from = "Column::LogId",
+        to = "super::log::Column::Id",
+        fk_name = "_LogToTag_A_fkey"
+    )]
+    Log,
+    #[sea_orm(
+        belongs_to = "super::tag::Entity",
+        from = "Column::TagId",
+        to = "super::tag::Column::Id",
+        fk_name = "_LogToTag_B_fkey"
+    )]
+    Tag,
+}
+
+impl ActiveModelBehavior for ActiveModel {}
 `)
   })
 })
@@ -2442,7 +2483,13 @@ impl ActiveModelBehavior for ActiveModel {}
       field({ name: 'name' }),
       field({ name: 'data', type: 'Bytes' }),
     ])
-    expect(generateEntityFile(file, [file], [], {}, 'sqlite')).toContain(`pub struct Model {
+    expect(generateEntityFile(file, [file], [], {}, 'sqlite'))
+      .toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "File")]
+pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i32,
     #[sea_orm(column_type = "Text")]
@@ -2450,22 +2497,74 @@ impl ActiveModelBehavior for ActiveModel {}
     #[sea_orm(column_type = "Blob")]
     pub data: Vec<u8>,
 }
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {}
+
+impl ActiveModelBehavior for ActiveModel {}
 `)
   })
 
   it('casts the join column of an inet key as the key is cast on its entity', () => {
     const host = model('Host', [id({ ...native('Inet'), type: 'String', default: undefined })])
     const tag = model('Tag', [field({ name: 'id', isId: true })])
-    expect(generateM2MEntity('Host', 'Tag', 'HostToTag', [host, tag], {}, 'postgresql')).toContain(
-      'select_as = "name",\n        save_as = "inet"',
-    )
+    expect(generateM2MEntity('Host', 'Tag', 'HostToTag', [host, tag], {}, 'postgresql'))
+      .toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "_HostToTag")]
+pub struct Model {
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        column_name = "A",
+        column_type = "Inet",
+        select_as = "name",
+        save_as = "inet"
+    )]
+    pub host_id: String,
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        column_name = "B",
+        column_type = "Text"
+    )]
+    pub tag_id: String,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::host::Entity",
+        from = "Column::HostId",
+        to = "super::host::Column::Id",
+        fk_name = "_HostToTag_A_fkey"
+    )]
+    Host,
+    #[sea_orm(
+        belongs_to = "super::tag::Entity",
+        from = "Column::TagId",
+        to = "super::tag::Column::Id",
+        fk_name = "_HostToTag_B_fkey"
+    )]
+    Tag,
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
   })
 
   it("gives the join table of an implicit many-to-many each key's column", () => {
     const post = model('Post', [id(native('UnsignedInt'))])
     const tag = model('Tag', [field({ name: 'id', isId: true })])
     expect(generateM2MEntity('Post', 'Tag', 'PostToTag', [post, tag], {}, 'mysql'))
-      .toContain(`pub struct Model {
+      .toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "_PostToTag")]
+pub struct Model {
     #[sea_orm(primary_key, auto_increment = false, column_name = "A")]
     pub post_id: u32,
     #[sea_orm(
@@ -2476,15 +2575,64 @@ impl ActiveModelBehavior for ActiveModel {}
     )]
     pub tag_id: String,
 }
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::post::Entity",
+        from = "Column::PostId",
+        to = "super::post::Column::Id",
+        fk_name = "_PostToTag_A_fkey"
+    )]
+    Post,
+    #[sea_orm(
+        belongs_to = "super::tag::Entity",
+        from = "Column::TagId",
+        to = "super::tag::Column::Id",
+        fk_name = "_PostToTag_B_fkey"
+    )]
+    Tag,
+}
+
+impl ActiveModelBehavior for ActiveModel {}
 `)
     expect(generateM2MEntity('Post', 'Tag', 'PostToTag', [post, tag], {}, 'postgresql'))
-      .toContain(`    #[sea_orm(
+      .toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "_PostToTag")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false, column_name = "A")]
+    pub post_id: u32,
+    #[sea_orm(
         primary_key,
         auto_increment = false,
         column_name = "B",
         column_type = "Text"
     )]
     pub tag_id: String,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::post::Entity",
+        from = "Column::PostId",
+        to = "super::post::Column::Id",
+        fk_name = "_PostToTag_A_fkey"
+    )]
+    Post,
+    #[sea_orm(
+        belongs_to = "super::tag::Entity",
+        from = "Column::TagId",
+        to = "super::tag::Column::Id",
+        fk_name = "_PostToTag_B_fkey"
+    )]
+    Tag,
+}
+
+impl ActiveModelBehavior for ActiveModel {}
 `)
   })
 })
@@ -2525,7 +2673,20 @@ model auth_membership {
       .join('')
 
   it('names a foreign key with the name @relation(map:) gives it', () => {
-    expect(entity('auth_group_permissions')).toContain(`    #[sea_orm(
+    expect(entity('auth_group_permissions')).toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "auth_group_permissions")]
+pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: i32,
+    pub group_id: i32,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
         belongs_to = "super::auth_group::Entity",
         from = "Column::GroupId",
         to = "super::auth_group::Column::Id",
@@ -2533,11 +2694,34 @@ model auth_membership {
         on_delete = "Restrict",
         fk_name = "auth_group_permissions_group_id_b120cbf9_fk_auth_group_id"
     )]
-    Group,`)
+    Group,
+}
+
+impl Related<super::auth_group::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Group.def()
+    }
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
   })
 
   it('names a foreign key the schema does not name as Prisma does: <table>_<columns>_fkey', () => {
-    expect(entity('auth_membership')).toContain(`    #[sea_orm(
+    expect(entity('auth_membership')).toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "auth_memberships")]
+pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: i32,
+    pub group_id: i32,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
         belongs_to = "super::auth_group::Entity",
         from = "Column::GroupId",
         to = "super::auth_group::Column::Id",
@@ -2545,7 +2729,17 @@ model auth_membership {
         on_delete = "Restrict",
         fk_name = "auth_memberships_group_id_fkey"
     )]
-    Group,`)
+    Group,
+}
+
+impl Related<super::auth_group::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Group.def()
+    }
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
   })
 })
 
@@ -2575,7 +2769,38 @@ model b {
         generateEntityFile(model, datamodel.models, [], {}, 'postgresql', new Set(), maps),
       )
       .join('')
-    expect(code).toContain(`fk_name = "fk_\\"q\\\\b'"`)
+    expect(code).toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "b")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: i32,
+    pub a_id: i32,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::a::Entity",
+        from = "Column::AId",
+        to = "super::a::Column::Id",
+        on_update = "Cascade",
+        on_delete = "Restrict",
+        fk_name = "fk_\\"q\\\\b'"
+    )]
+    A,
+}
+
+impl Related<super::a::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::A.def()
+    }
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
   })
 })
 

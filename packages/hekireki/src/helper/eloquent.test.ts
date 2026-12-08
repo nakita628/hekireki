@@ -1356,12 +1356,27 @@ class Ticket extends Model
       eloquentModels([ticket], 'App\\Models', undefined, undefined, { provider: 'cockroachdb' }),
     ).toBe(expected)
     // MySQL, SQLite and SQL Server have no `returning`: the key stays the caller's.
-    expect(
-      eloquentModels([ticket], 'App\\Models', undefined, undefined, { provider: 'mysql' }),
-    ).toContain('    public $incrementing = false;\n')
-    expect(
-      eloquentModels([ticket], 'App\\Models', undefined, undefined, { provider: 'mysql' }),
-    ).not.toContain('insertAndSetId')
+    expect(eloquentModels([ticket], 'App\\Models', undefined, undefined, { provider: 'mysql' }))
+      .toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Ticket extends Model
+{
+    protected $table = 'Ticket';
+
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+    ];
+}`)
   })
 
   it('keeps incrementing false for a non-autoincrement Int primary key', () => {
@@ -1481,6 +1496,22 @@ class PrismaKeyBuilder extends Builder
   // A DateTime key of a model with a many-to-many is left to Eloquent, as is a @db.Date or @db.Time
   // one: a join table hands the key over in each driver's own form, and a date or a time of day is
   // no instant to write in Prisma's form.
+  const belongsToMany = {
+    use: '\nuse Illuminate\\Database\\Eloquent\\Relations\\BelongsToMany;',
+    slot: `
+
+    public function tags(): BelongsToMany
+    {
+        return $this->belongsToMany(Tag::class, '_SlotToTag', 'A', 'B');
+    }`,
+    tag: `
+
+    public function slots(): BelongsToMany
+    {
+        return $this->belongsToMany(Slot::class, '_SlotToTag', 'B', 'A');
+    }`,
+  }
+  const none = { use: '', slot: '', tag: '' }
   it.each([
     [
       'of a model with a many-to-many',
@@ -1494,18 +1525,21 @@ class PrismaKeyBuilder extends Builder
           relationName: 'SlotToTag',
         }),
       ],
+      belongsToMany,
     ],
     [
       'on a @db.Date',
       makeField({ name: 'at', type: 'DateTime', isId: true, nativeType: ['Date', []] }),
       [],
+      none,
     ],
     [
       'on a @db.Time',
       makeField({ name: 'at', type: 'DateTime', isId: true, nativeType: ['Time', ['3']] }),
       [],
+      none,
     ],
-  ])('leaves a DateTime key %s to Eloquent', (_, key, relations) => {
+  ])('leaves a DateTime key %s to Eloquent', (_, key, relations, many) => {
     const slot = makeModel({ name: 'Slot', fields: [key, ...relations] })
     const tag = makeModel({
       name: 'Tag',
@@ -1520,11 +1554,47 @@ class PrismaKeyBuilder extends Builder
         }),
       ],
     })
-    const code = eloquentModels([slot, tag], 'App\\Models')
-    expect(code).not.toContain("protected $keyType = 'string';")
-    expect(code).not.toContain('getRouteKey')
-    expect(code).not.toContain('PrismaKeyBuilder')
-    expect(code).not.toContain("'at' => 'datetime'")
+    expect(eloquentModels([slot, tag], 'App\\Models')).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;${many.use}
+
+class Slot extends Model
+{
+    use PrismaDates;
+
+    protected $table = 'Slot';
+
+    protected $primaryKey = 'at';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'at',
+    ];${many.slot}
+}
+
+<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;${many.use}
+
+class Tag extends Model
+{
+    protected $table = 'Tag';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+    ];${many.tag}
+}`)
   })
 
   it('declares a DateTime key a string, casts it, and queries it through PrismaKeyBuilder', () => {

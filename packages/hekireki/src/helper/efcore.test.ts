@@ -2049,10 +2049,97 @@ model auth_group_owner {
 `
     const { plan } = fixture(schema, { ...DEFAULT_OPTIONS, source: schema })
     const code = contextFile(plan).code
-    expect(code).toContain(
-      '.HasConstraintName("auth_group_permissions_group_id_b120cbf9_fk_auth_group_id");',
-    )
-    expect(code).toContain('.HasConstraintName("auth_group_owner_group_id_fkey");')
+    expect(code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<AuthGroup> AuthGroups { get; set; }
+
+    public virtual DbSet<AuthGroupPermissions> AuthGroupPermissions { get; set; }
+
+    public virtual DbSet<AuthGroupOwner> AuthGroupOwners { get; set; }
+
+    public static void MapEnums(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+    }
+
+    public static void MapEnums(NpgsqlDataSourceBuilder dataSource)
+    {
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<AuthGroup>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("auth_group_pkey");
+
+            entity.ToTable("auth_group");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+        });
+
+        modelBuilder.Entity<AuthGroupPermissions>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("auth_group_permissions_pkey");
+
+            entity.ToTable("auth_group_permissions");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.GroupId).HasColumnName("group_id");
+
+            entity.HasOne(d => d.Group).WithMany(p => p.Permissions)
+                .HasForeignKey(d => d.GroupId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("auth_group_permissions_group_id_b120cbf9_fk_auth_group_id");
+        });
+
+        modelBuilder.Entity<AuthGroupOwner>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("auth_group_owner_pkey");
+
+            entity.ToTable("auth_group_owner");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.GroupId).HasColumnName("group_id");
+
+            entity.HasOne(d => d.Group).WithMany(p => p.Owners)
+                .HasForeignKey(d => d.GroupId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("auth_group_owner_group_id_fkey");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 
   it('maps implicit many-to-many relations onto the _A/_B join tables Prisma creates', () => {
@@ -3541,13 +3628,109 @@ model A {
 `
     const { plan } = fixture(schema, { ...DEFAULT_OPTIONS, source: schema })
     const code = contextFile(plan).code
-    expect(code).toContain('entity.HasKey(e => e.Id).HasName("A_pkey");')
-    expect(code).toContain('.HasFilter("(id > 0)")')
+    expect(code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<A> As { get; set; }
+
+    public static void MapEnums(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+    }
+
+    public static void MapEnums(NpgsqlDataSourceBuilder dataSource)
+    {
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<A>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("A_pkey");
+
+            entity.ToTable("A");
+
+            entity.HasIndex(e => e.Email, "A_email_key").IsUnique();
+
+            entity.HasIndex(e => e.Id, "A_id_idx").HasFilter("(id > 0)");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.Email).HasColumnName("email");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 
   it('keeps its condition with HasFilter, and keys nothing', () => {
     const { plan } = fixture(PARTIAL, { ...DEFAULT_OPTIONS, source: PARTIAL })
-    expect(contextFile(plan).code).toContain(`        modelBuilder.Entity<User>(entity =>
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<User> Users { get; set; }
+
+    public virtual DbSet<Post> Posts { get; set; }
+
+    public virtual DbSet<Tag> Tags { get; set; }
+
+    public static void MapEnums(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+    }
+
+    public static void MapEnums(NpgsqlDataSourceBuilder dataSource)
+    {
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<User>(entity =>
         {
             entity.HasKey(e => e.Id).HasName("User_pkey");
 
@@ -3576,8 +3759,26 @@ model A {
             entity.Property(e => e.Alive).HasColumnName("alive");
             entity.Property(e => e.Note).HasColumnName("note");
         });
-`)
-    expect(contextFile(plan).code).toContain(`        modelBuilder.Entity<Tag>(entity =>
+
+        modelBuilder.Entity<Post>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Post_pkey");
+
+            entity.ToTable("Post");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.AuthorSlug).HasColumnName("authorSlug");
+
+            entity.HasOne(d => d.Author).WithMany(p => p.Posts)
+                .HasPrincipalKey(p => p.Handle)
+                .HasForeignKey(d => d.AuthorSlug)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("Post_authorSlug_fkey");
+        });
+
+        modelBuilder.Entity<Tag>(entity =>
         {
             entity.HasKey(e => e.Label).HasName("Tag_label_key");
 
@@ -3590,6 +3791,12 @@ model A {
             entity.Property(e => e.Code).HasColumnName("code");
             entity.Property(e => e.Label).HasColumnName("label");
         });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
 `)
   })
 
@@ -3597,20 +3804,216 @@ model A {
     const schema = PARTIAL.replace('references: [handle]', 'references: [slug]')
     const { plan } = fixture(schema, { ...DEFAULT_OPTIONS, source: schema })
     const context = contextFile(plan).code
-    expect(context).toContain(`            entity.HasIndex(e => e.Slug, "User_slug_key")
+    expect(context).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<User> Users { get; set; }
+
+    public virtual DbSet<Post> Posts { get; set; }
+
+    public virtual DbSet<Tag> Tags { get; set; }
+
+    public static void MapEnums(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+    }
+
+    public static void MapEnums(NpgsqlDataSourceBuilder dataSource)
+    {
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<User>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("User_pkey");
+
+            entity.ToTable("User");
+
+            entity.HasIndex(e => e.Handle, "User_handle_key").IsUnique();
+
+            entity.HasIndex(e => e.Slug, "User_slug_key")
                 .IsUnique()
                 .HasFilter("(slug <> '')");
+
+            entity.HasIndex(e => e.Alive, "user_alive").HasFilter("(\\"alive\\" = true)");
+
+            entity.HasIndex(e => e.Note, "User_note_idx").HasFilter("(\\"note\\" = 'it''s \\"x\\"')");
+
+            entity.HasIndex(e => e.Email, "User_email_key")
+                .IsUnique()
+                .HasFilter("(note IS NULL AND email NOT LIKE 'a\\\\_%')");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.Email).HasColumnName("email");
+            entity.Property(e => e.Handle).HasColumnName("handle");
+            entity.Property(e => e.Slug).HasColumnName("slug");
+            entity.Property(e => e.Alive).HasColumnName("alive");
+            entity.Property(e => e.Note).HasColumnName("note");
+        });
+
+        modelBuilder.Entity<Post>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Post_pkey");
+
+            entity.ToTable("Post");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.AuthorSlug).HasColumnName("authorSlug");
+
+            entity.HasOne(d => d.Author).WithMany(p => p.Posts)
+                .HasPrincipalKey(p => p.Slug)
+                .HasForeignKey(d => d.AuthorSlug)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("Post_authorSlug_fkey");
+        });
+
+        modelBuilder.Entity<Tag>(entity =>
+        {
+            entity.HasKey(e => e.Label).HasName("Tag_label_key");
+
+            entity.ToTable("Tag");
+
+            entity.HasIndex(e => e.Code, "Tag_code_key")
+                .IsUnique()
+                .HasFilter("(label <> '')");
+
+            entity.Property(e => e.Code).HasColumnName("code");
+            entity.Property(e => e.Label).HasColumnName("label");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
 `)
-    expect(context).not.toContain('HasAlternateKey(e => e.Slug)')
   })
 
   it('keeps its condition on SQLite', () => {
     const schema = PARTIAL.replace('"postgresql"', '"sqlite"')
     const { plan } = fixture(schema, { ...DEFAULT_OPTIONS, provider: 'sqlite', source: schema })
-    expect(contextFile(plan).code)
-      .toContain(`            entity.HasIndex(e => e.Email, "User_email_key")
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<User> Users { get; set; }
+
+    public virtual DbSet<Post> Posts { get; set; }
+
+    public virtual DbSet<Tag> Tags { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<User>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("User_pkey");
+
+            entity.ToTable("User");
+
+            entity.HasAlternateKey(e => e.Handle).HasName("User_handle_key");
+
+            entity.HasIndex(e => e.Slug, "User_slug_key")
+                .IsUnique()
+                .HasFilter("(slug <> '')");
+
+            entity.HasIndex(e => e.Alive, "user_alive").HasFilter("(\\"alive\\" = true)");
+
+            entity.HasIndex(e => e.Note, "User_note_idx").HasFilter("(\\"note\\" = 'it''s \\"x\\"')");
+
+            entity.HasIndex(e => e.Email, "User_email_key")
                 .IsUnique()
                 .HasFilter("(note IS NULL AND email NOT LIKE 'a\\\\_%')");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.Email).HasColumnName("email");
+            entity.Property(e => e.Handle).HasColumnName("handle");
+            entity.Property(e => e.Slug).HasColumnName("slug");
+            entity.Property(e => e.Alive).HasColumnName("alive");
+            entity.Property(e => e.Note).HasColumnName("note");
+        });
+
+        modelBuilder.Entity<Post>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Post_pkey");
+
+            entity.ToTable("Post");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.AuthorSlug).HasColumnName("authorSlug");
+
+            entity.HasOne(d => d.Author).WithMany(p => p.Posts)
+                .HasPrincipalKey(p => p.Handle)
+                .HasForeignKey(d => d.AuthorSlug)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("Post_authorSlug_fkey");
+        });
+
+        modelBuilder.Entity<Tag>(entity =>
+        {
+            entity.HasKey(e => e.Label).HasName("Tag_label_key");
+
+            entity.ToTable("Tag");
+
+            entity.HasIndex(e => e.Code, "Tag_code_key")
+                .IsUnique()
+                .HasFilter("(label <> '')");
+
+            entity.Property(e => e.Code).HasColumnName("code");
+            entity.Property(e => e.Label).HasColumnName("label");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
 `)
   })
 })
@@ -3877,7 +4280,42 @@ model T {
 `,
       { ...DEFAULT_OPTIONS, provider: 'mysql' },
     )
-    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.Name)
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<T> Ts { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<T>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("T_pkey");
+
+            entity.ToTable("T");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.Name)
                 .HasMaxLength(191)
                 .HasColumnName("name");
             entity.Property(e => e.Title)
@@ -3920,7 +4358,15 @@ model T {
                 .HasColumnName("mb");
             entity.Property(e => e.Raw)
                 .HasColumnType("longblob")
-                .HasColumnName("raw");`)
+                .HasColumnName("raw");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 
   // MySQL indexes a TEXT or BLOB column, and a column given a length:, by a prefix of it, which
@@ -3976,7 +4422,47 @@ model Kid {
       { ...DEFAULT_OPTIONS, provider: 'mysql' },
     )
     const code = contextFile(plan).code
-    expect(code).toContain(`            entity.HasIndex(e => e.Uq, "T_uq_key")
+    expect(code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<T> Ts { get; set; }
+
+    public virtual DbSet<K> Ks { get; set; }
+
+    public virtual DbSet<C> Cs { get; set; }
+
+    public virtual DbSet<P> Ps { get; set; }
+
+    public virtual DbSet<Kid> Kids { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<T>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("T_pkey");
+
+            entity.ToTable("T");
+
+            entity.HasIndex(e => e.Uq, "T_uq_key")
                 .IsUnique()
                 .HasPrefixLength(50);
 
@@ -3990,8 +4476,15 @@ model Kid {
 
             entity.HasIndex(e => new { e.Lt, e.Raw }, "T_lt_raw_idx").HasPrefixLength(50, 8);
 
-            entity.HasIndex(e => e.Whole, "T_whole_idx");`)
-    expect(code).toContain(`            entity.Property(e => e.Body)
+            entity.HasIndex(e => e.Whole, "T_whole_idx");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.Title)
+                .HasMaxLength(191)
+                .HasColumnName("title");
+            entity.Property(e => e.Body)
                 .HasColumnType("text")
                 .HasColumnName("body");
             entity.Property(e => e.Lt)
@@ -3999,16 +4492,86 @@ model Kid {
                 .HasColumnName("lt");
             entity.Property(e => e.Raw)
                 .HasColumnType("longblob")
-                .HasColumnName("raw");`)
-    expect(code).toContain(`            entity.HasKey(e => e.Code)
+                .HasColumnName("raw");
+            entity.Property(e => e.Uq)
+                .HasColumnType("text")
+                .HasColumnName("uq");
+            entity.Property(e => e.Whole)
+                .HasMaxLength(40)
+                .HasColumnName("whole");
+        });
+
+        modelBuilder.Entity<K>(entity =>
+        {
+            entity.HasKey(e => e.Code)
                 .HasName("K_pkey")
-                .HasPrefixLength(10);`)
-    expect(code).toContain(`            entity.HasKey(e => new { e.A, e.B })
+                .HasPrefixLength(10);
+
+            entity.ToTable("K");
+
+            entity.Property(e => e.Code)
+                .HasColumnType("text")
+                .HasColumnName("code");
+        });
+
+        modelBuilder.Entity<C>(entity =>
+        {
+            entity.HasKey(e => new { e.A, e.B })
                 .HasName("C_pkey")
-                .HasPrefixLength(20, 0);`)
-    expect(code).toContain(`            entity.HasAlternateKey(e => e.Slug)
+                .HasPrefixLength(20, 0);
+
+            entity.ToTable("C");
+
+            entity.Property(e => e.A)
+                .HasColumnType("text")
+                .HasColumnName("a");
+            entity.Property(e => e.B).HasColumnName("b");
+        });
+
+        modelBuilder.Entity<P>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("P_pkey");
+
+            entity.ToTable("P");
+
+            entity.HasAlternateKey(e => e.Slug)
                 .HasName("P_slug_key")
-                .HasPrefixLength(30);`)
+                .HasPrefixLength(30);
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.Slug)
+                .HasColumnType("text")
+                .HasColumnName("slug");
+        });
+
+        modelBuilder.Entity<Kid>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Kid_pkey");
+
+            entity.ToTable("Kid");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.Slug)
+                .HasColumnType("text")
+                .HasColumnName("slug");
+
+            entity.HasOne(d => d.P).WithMany(p => p.Kids)
+                .HasPrincipalKey(p => p.Slug)
+                .HasForeignKey(d => d.Slug)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("Kid_slug_fkey");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 
   it('writes no prefix on PostgreSQL, which indexes a whole column', () => {
@@ -4024,7 +4587,62 @@ model T {
   @@index([body])
 }
 `)
-    expect(contextFile(plan).code).not.toContain('HasPrefixLength')
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<T> Ts { get; set; }
+
+    public static void MapEnums(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+    }
+
+    public static void MapEnums(NpgsqlDataSourceBuilder dataSource)
+    {
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<T>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("T_pkey");
+
+            entity.ToTable("T");
+
+            entity.HasIndex(e => e.Body, "T_body_idx");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.Body).HasColumnName("body");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 
   // MySQL refuses DEFAULT CURRENT_TIMESTAMP on a DATETIME(3): "Invalid default value". (#196)
@@ -4804,18 +5422,71 @@ model F {
 }
 `
     const { datamodel, plan } = fixture(schema, { ...DEFAULT_OPTIONS, provider: 'mysql' })
-    expect(entityFile(plan, model(datamodel, 'F')).code).toContain(
-      '    public bool On { get; set; } = true;\n',
-    )
+    expect(entityFile(plan, model(datamodel, 'F')).code).toBe(`#nullable enable
+
+namespace Models;
+
+public partial class F
+{
+    public int Id { get; set; }
+
+    public bool On { get; set; } = true;
+
+    public bool Off { get; set; }
+}
+`)
     const context = contextFile(plan).code
-    expect(context).toContain(`            entity.Property(e => e.On)
+    expect(context).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<F> Fs { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<F>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("F_pkey");
+
+            entity.ToTable("F");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.On)
                 .ValueGeneratedNever()
                 .HasDefaultValue(true)
                 .HasColumnType("bit(1)")
                 .HasColumnName("on");
             entity.Property(e => e.Off)
                 .HasColumnType("bit(1)")
-                .HasColumnName("off");`)
+                .HasColumnName("off");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 })
 
@@ -4971,7 +5642,13 @@ model B {
 
   it('types each column as Pomelo maps it, with its typed default, and a Boolean @db.TinyInt a bool', () => {
     const { datamodel, plan } = fixture(schema, { ...DEFAULT_OPTIONS, provider: 'mysql' })
-    expect(entityFile(plan, model(datamodel, 'N')).code).toContain(`public partial class N
+    expect(entityFile(plan, model(datamodel, 'N')).code).toBe(`#nullable enable
+
+using System.Collections.Generic;
+
+namespace Models;
+
+public partial class N
 {
     public uint Id { get; set; }
 
@@ -4995,8 +5672,53 @@ model B {
 
     public bool Flag { get; set; }
 
-    public short? Opt { get; set; }`)
-    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.Id)
+    public short? Opt { get; set; }
+
+    public virtual ICollection<Kid> Kids { get; set; } = new List<Kid>();
+
+    public virtual ICollection<Tag> Tags { get; set; } = new List<Tag>();
+}
+`)
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using System.Collections.Generic;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<N> Ns { get; set; }
+
+    public virtual DbSet<Kid> Kids { get; set; }
+
+    public virtual DbSet<Tag> Tags { get; set; }
+
+    public virtual DbSet<B> Bs { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<N>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("N_pkey");
+
+            entity.ToTable("N");
+
+            entity.Property(e => e.Id)
                 .ValueGeneratedNever()
                 .HasColumnName("id");
             entity.Property(e => e.Ti)
@@ -5032,28 +5754,237 @@ model B {
                 .HasDefaultValue(1.5f)
                 .HasColumnName("fl");
             entity.Property(e => e.Flag).HasColumnName("flag");
-            entity.Property(e => e.Opt).HasColumnName("opt");`)
+            entity.Property(e => e.Opt).HasColumnName("opt");
+
+            entity.HasMany(d => d.Tags).WithMany(p => p.Ns)
+                .UsingEntity<Dictionary<string, object>>(
+                    "_NToTag",
+                    r => r.HasOne<Tag>().WithMany()
+                        .HasForeignKey("B")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("_NToTag_B_fkey"),
+                    l => l.HasOne<N>().WithMany()
+                        .HasForeignKey("A")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("_NToTag_A_fkey"),
+                    j =>
+                    {
+                        j.HasKey("A", "B").HasName("_NToTag_AB_pkey");
+                        j.ToTable("_NToTag");
+                        j.HasIndex(new[] { "B" }, "_NToTag_B_index");
+                    });
+        });
+
+        modelBuilder.Entity<Kid>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Kid_pkey");
+
+            entity.ToTable("Kid");
+
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.NId).HasColumnName("nId");
+
+            entity.HasOne(d => d.N).WithMany(p => p.Kids)
+                .HasForeignKey(d => d.NId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("Kid_nId_fkey");
+        });
+
+        modelBuilder.Entity<Tag>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Tag_pkey");
+
+            entity.ToTable("Tag");
+
+            entity.Property(e => e.Id).HasColumnName("id");
+        });
+
+        modelBuilder.Entity<B>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("B_pkey");
+
+            entity.ToTable("B");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedOnAdd()
+                .HasColumnName("id");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 
   it('types a key and its foreign key alike, and leaves a lone sbyte, ushort or ulong key to EF Core', () => {
     const { datamodel, plan } = fixture(schema, { ...DEFAULT_OPTIONS, provider: 'mysql' })
-    expect(entityFile(plan, model(datamodel, 'Kid')).code).toContain(
-      '    public ulong Id { get; set; }\n\n    public uint NId { get; set; }\n',
-    )
-    expect(entityFile(plan, model(datamodel, 'Tag')).code).toContain(
-      '    public ushort Id { get; set; }\n',
-    )
+    expect(entityFile(plan, model(datamodel, 'Kid')).code).toBe(`#nullable enable
+
+namespace Models;
+
+public partial class Kid
+{
+    public ulong Id { get; set; }
+
+    public uint NId { get; set; }
+
+    public virtual N N { get; set; } = null!;
+}
+`)
+    expect(entityFile(plan, model(datamodel, 'Tag')).code).toBe(`#nullable enable
+
+using System.Collections.Generic;
+
+namespace Models;
+
+public partial class Tag
+{
+    public ushort Id { get; set; }
+
+    public virtual ICollection<N> Ns { get; set; } = new List<N>();
+}
+`)
     const context = contextFile(plan).code
-    expect(context).toContain(
-      '            entity.Property(e => e.Id).HasColumnName("id");\n            entity.Property(e => e.NId).HasColumnName("nId");\n',
-    )
-    // EF Core makes no byte column AUTO_INCREMENT by itself.
-    expect(context).toContain(`            entity.Property(e => e.Id)
+    expect(context).toBe(`#nullable enable
+
+using System.Collections.Generic;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<N> Ns { get; set; }
+
+    public virtual DbSet<Kid> Kids { get; set; }
+
+    public virtual DbSet<Tag> Tags { get; set; }
+
+    public virtual DbSet<B> Bs { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<N>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("N_pkey");
+
+            entity.ToTable("N");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.Ti)
+                .ValueGeneratedNever()
+                .HasDefaultValue((sbyte)-5)
+                .HasColumnName("ti");
+            entity.Property(e => e.Si)
+                .ValueGeneratedNever()
+                .HasDefaultValue((short)7)
+                .HasColumnName("si");
+            entity.Property(e => e.Mi)
+                .HasColumnType("mediumint")
+                .HasColumnName("mi");
+            entity.Property(e => e.Uti)
+                .ValueGeneratedNever()
+                .HasDefaultValue((byte)200)
+                .HasColumnName("uti");
+            entity.Property(e => e.Usi).HasColumnName("usi");
+            entity.Property(e => e.Umi)
+                .HasColumnType("mediumint unsigned")
+                .HasColumnName("umi");
+            entity.Property(e => e.Yr)
+                .ValueGeneratedNever()
+                .HasDefaultValue((short)2024)
+                .HasColumnType("year")
+                .HasColumnName("yr");
+            entity.Property(e => e.Ubi)
+                .ValueGeneratedNever()
+                .HasDefaultValue(9007199254740993UL)
+                .HasColumnName("ubi");
+            entity.Property(e => e.Fl)
+                .ValueGeneratedNever()
+                .HasDefaultValue(1.5f)
+                .HasColumnName("fl");
+            entity.Property(e => e.Flag).HasColumnName("flag");
+            entity.Property(e => e.Opt).HasColumnName("opt");
+
+            entity.HasMany(d => d.Tags).WithMany(p => p.Ns)
+                .UsingEntity<Dictionary<string, object>>(
+                    "_NToTag",
+                    r => r.HasOne<Tag>().WithMany()
+                        .HasForeignKey("B")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("_NToTag_B_fkey"),
+                    l => l.HasOne<N>().WithMany()
+                        .HasForeignKey("A")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("_NToTag_A_fkey"),
+                    j =>
+                    {
+                        j.HasKey("A", "B").HasName("_NToTag_AB_pkey");
+                        j.ToTable("_NToTag");
+                        j.HasIndex(new[] { "B" }, "_NToTag_B_index");
+                    });
+        });
+
+        modelBuilder.Entity<Kid>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Kid_pkey");
+
+            entity.ToTable("Kid");
+
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.NId).HasColumnName("nId");
+
+            entity.HasOne(d => d.N).WithMany(p => p.Kids)
+                .HasForeignKey(d => d.NId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("Kid_nId_fkey");
+        });
+
+        modelBuilder.Entity<Tag>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Tag_pkey");
+
+            entity.ToTable("Tag");
+
+            entity.Property(e => e.Id).HasColumnName("id");
+        });
+
+        modelBuilder.Entity<B>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("B_pkey");
+
+            entity.ToTable("B");
+
+            entity.Property(e => e.Id)
                 .ValueGeneratedOnAdd()
-                .HasColumnName("id");`)
-    expect(context).toContain(
-      '                        j.HasKey("A", "B").HasName("_NToTag_AB_pkey");\n',
-    )
+                .HasColumnName("id");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
+    // EF Core makes no byte column AUTO_INCREMENT by itself.
   })
 
   // A constant outside the type does not compile (CS0221, CS0594): such a default is the column's.
@@ -5074,10 +6005,74 @@ model O {
       { ...DEFAULT_OPTIONS, provider: 'mysql' },
     )
     const entity = entityFile(plan, model(datamodel, 'O')).code
-    expect(entity).toContain('    public sbyte Ti { get; set; }\n')
-    expect(entity).toContain('    public ushort Us { get; set; }\n')
-    expect(entity).toContain('    public float Fl { get; set; }\n')
-    expect(contextFile(plan).code).not.toMatch(/\(sbyte\)300|\(ushort\)70000|e\+39f/u)
+    expect(entity).toBe(`#nullable enable
+
+namespace Models;
+
+public partial class O
+{
+    public int Id { get; set; }
+
+    public sbyte Ti { get; set; }
+
+    public ushort Us { get; set; }
+
+    public float Fl { get; set; }
+}
+`)
+
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<O> Os { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<O>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("O_pkey");
+
+            entity.ToTable("O");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.Ti)
+                .HasDefaultValueSql("300")
+                .HasColumnName("ti");
+            entity.Property(e => e.Us)
+                .HasDefaultValueSql("70000")
+                .HasColumnName("us");
+            entity.Property(e => e.Fl)
+                .HasDefaultValueSql("1.0000000000000001e+39")
+                .HasColumnName("fl");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 
   it('leaves PostgreSQL, whose SmallInt was already a short, as it was', () => {
@@ -5092,9 +6087,19 @@ model P {
   f  Float @db.Real
 }
 `)
-    expect(entityFile(plan, model(datamodel, 'P')).code).toContain(
-      '    public int Id { get; set; }\n\n    public short S { get; set; }\n\n    public float F { get; set; }\n',
-    )
+    expect(entityFile(plan, model(datamodel, 'P')).code).toBe(`#nullable enable
+
+namespace Models;
+
+public partial class P
+{
+    public int Id { get; set; }
+
+    public short S { get; set; }
+
+    public float F { get; set; }
+}
+`)
   })
 })
 
@@ -5119,14 +6124,95 @@ model P {
 }
 `
     const { datamodel, plan } = fixture(schema)
-    expect(entityFile(plan, model(datamodel, 'P')).code).toContain(
-      '    public int Id { get; set; }\n\n    public short UId { get; set; } = (short)1;\n',
-    )
-    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.UId)
+    expect(entityFile(plan, model(datamodel, 'P')).code).toBe(`#nullable enable
+
+namespace Models;
+
+public partial class P
+{
+    public int Id { get; set; }
+
+    public short UId { get; set; } = (short)1;
+
+    public virtual U U { get; set; } = null!;
+}
+`)
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<U> Us { get; set; }
+
+    public virtual DbSet<P> Ps { get; set; }
+
+    public static void MapEnums(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+    }
+
+    public static void MapEnums(NpgsqlDataSourceBuilder dataSource)
+    {
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<U>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("U_pkey");
+
+            entity.ToTable("U");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+        });
+
+        modelBuilder.Entity<P>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("P_pkey");
+
+            entity.ToTable("P");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.UId)
                 .ValueGeneratedNever()
                 .HasConversion<int>(v => checked((int)v), v => checked((short)v))
                 .HasDefaultValue((short)1)
-                .HasColumnName("uId");`)
+                .HasColumnName("uId");
+
+            entity.HasOne(d => d.U).WithMany(p => p.Ps)
+                .HasForeignKey(d => d.UId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("P_uId_fkey");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 
   it('types an Int foreign key to a MySQL @db.UnsignedInt key as the key, converted to its int column', () => {
@@ -5150,12 +6236,85 @@ model P {
 }
 `
     const { datamodel, plan } = fixture(schema, { ...DEFAULT_OPTIONS, provider: 'mysql' })
-    expect(entityFile(plan, model(datamodel, 'P')).code).toContain(
-      '    public int Id { get; set; }\n\n    public uint UId { get; set; }\n',
-    )
-    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.UId)
+    expect(entityFile(plan, model(datamodel, 'P')).code).toBe(`#nullable enable
+
+namespace Models;
+
+public partial class P
+{
+    public int Id { get; set; }
+
+    public uint UId { get; set; }
+
+    public virtual U U { get; set; } = null!;
+}
+`)
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<U> Us { get; set; }
+
+    public virtual DbSet<P> Ps { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<U>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("U_pkey");
+
+            entity.ToTable("U");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+        });
+
+        modelBuilder.Entity<P>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("P_pkey");
+
+            entity.ToTable("P");
+
+            entity.HasIndex(e => e.UId, "P_uId_idx");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.UId)
                 .HasConversion<int>(v => checked((int)v), v => checked((uint)v))
-                .HasColumnName("uId");`)
+                .HasColumnName("uId");
+
+            entity.HasOne(d => d.U).WithMany(p => p.Ps)
+                .HasForeignKey(d => d.UId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("P_uId_fkey");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 
   // A key wider than the column of its foreign key: a value the column cannot hold throws on save.
@@ -5177,12 +6336,93 @@ model P {
 }
 `
     const { datamodel, plan } = fixture(schema)
-    expect(entityFile(plan, model(datamodel, 'P')).code).toContain(
-      '    public int UId { get; set; }\n',
-    )
-    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.UId)
+    expect(entityFile(plan, model(datamodel, 'P')).code).toBe(`#nullable enable
+
+namespace Models;
+
+public partial class P
+{
+    public int Id { get; set; }
+
+    public int UId { get; set; }
+
+    public virtual U U { get; set; } = null!;
+}
+`)
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<U> Us { get; set; }
+
+    public virtual DbSet<P> Ps { get; set; }
+
+    public static void MapEnums(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+    }
+
+    public static void MapEnums(NpgsqlDataSourceBuilder dataSource)
+    {
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<U>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("U_pkey");
+
+            entity.ToTable("U");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+        });
+
+        modelBuilder.Entity<P>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("P_pkey");
+
+            entity.ToTable("P");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.UId)
                 .HasConversion<short>(v => checked((short)v), v => checked((int)v))
-                .HasColumnName("uId");`)
+                .HasColumnName("uId");
+
+            entity.HasOne(d => d.U).WithMany(p => p.Ps)
+                .HasForeignKey(d => d.UId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("P_uId_fkey");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 
   it('types an Int foreign key to a PostgreSQL @db.Oid key as the uint key', () => {
@@ -5203,12 +6443,94 @@ model P {
 }
 `
     const { datamodel, plan } = fixture(schema)
-    expect(entityFile(plan, model(datamodel, 'P')).code).toContain(
-      '    public uint UId { get; set; }\n',
-    )
-    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.UId)
+    expect(entityFile(plan, model(datamodel, 'P')).code).toBe(`#nullable enable
+
+namespace Models;
+
+public partial class P
+{
+    public int Id { get; set; }
+
+    public uint UId { get; set; }
+
+    public virtual U U { get; set; } = null!;
+}
+`)
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<U> Us { get; set; }
+
+    public virtual DbSet<P> Ps { get; set; }
+
+    public static void MapEnums(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+    }
+
+    public static void MapEnums(NpgsqlDataSourceBuilder dataSource)
+    {
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<U>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("U_pkey");
+
+            entity.ToTable("U");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnType("oid")
+                .HasColumnName("id");
+        });
+
+        modelBuilder.Entity<P>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("P_pkey");
+
+            entity.ToTable("P");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.UId)
                 .HasConversion<int>(v => checked((int)v), v => checked((uint)v))
-                .HasColumnName("uId");`)
+                .HasColumnName("uId");
+
+            entity.HasOne(d => d.U).WithMany(p => p.Ps)
+                .HasForeignKey(d => d.UId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("P_uId_fkey");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 
   it('follows a key that is itself a foreign key, and converts an optional foreign key', () => {
@@ -5235,15 +6557,126 @@ model C {
 }
 `
     const { datamodel, plan } = fixture(schema)
-    expect(entityFile(plan, model(datamodel, 'B')).code).toContain(
-      '    public short Id { get; set; }\n',
-    )
-    expect(entityFile(plan, model(datamodel, 'C')).code).toContain(
-      '    public short? BId { get; set; }\n',
-    )
-    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.BId)
+    expect(entityFile(plan, model(datamodel, 'B')).code).toBe(`#nullable enable
+
+using System.Collections.Generic;
+
+namespace Models;
+
+public partial class B
+{
+    public short Id { get; set; }
+
+    public virtual A A { get; set; } = null!;
+
+    public virtual ICollection<C> Cs { get; set; } = new List<C>();
+}
+`)
+    expect(entityFile(plan, model(datamodel, 'C')).code).toBe(`#nullable enable
+
+namespace Models;
+
+public partial class C
+{
+    public int Id { get; set; }
+
+    public short? BId { get; set; }
+
+    public virtual B? B { get; set; }
+}
+`)
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<A> As { get; set; }
+
+    public virtual DbSet<B> Bs { get; set; }
+
+    public virtual DbSet<C> Cs { get; set; }
+
+    public static void MapEnums(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+    }
+
+    public static void MapEnums(NpgsqlDataSourceBuilder dataSource)
+    {
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<A>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("A_pkey");
+
+            entity.ToTable("A");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+        });
+
+        modelBuilder.Entity<B>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("B_pkey");
+
+            entity.ToTable("B");
+
+            entity.Property(e => e.Id)
                 .HasConversion<int>(v => checked((int)v), v => checked((short)v))
-                .HasColumnName("bId");`)
+                .HasColumnName("id");
+
+            entity.HasOne(d => d.A).WithOne(p => p.B)
+                .HasForeignKey<B>(d => d.Id)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("B_id_fkey");
+        });
+
+        modelBuilder.Entity<C>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("C_pkey");
+
+            entity.ToTable("C");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.BId)
+                .HasConversion<int>(v => checked((int)v), v => checked((short)v))
+                .HasColumnName("bId");
+
+            entity.HasOne(d => d.B).WithMany(p => p.Cs)
+                .HasForeignKey(d => d.BId)
+                .OnDelete(DeleteBehavior.SetNull)
+                .HasConstraintName("C_bId_fkey");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 
   // Npgsql makes an identity column by the type a property is stored as, here the int column.
@@ -5265,11 +6698,84 @@ model P {
 }
 `
     const { plan } = fixture(schema)
-    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.UId)
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<U> Us { get; set; }
+
+    public virtual DbSet<P> Ps { get; set; }
+
+    public static void MapEnums(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+    }
+
+    public static void MapEnums(NpgsqlDataSourceBuilder dataSource)
+    {
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<U>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("U_pkey");
+
+            entity.ToTable("U");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnType("oid")
+                .HasColumnName("id");
+        });
+
+        modelBuilder.Entity<P>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("P_pkey");
+
+            entity.ToTable("P");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.UId)
                 .ValueGeneratedOnAdd()
                 .HasConversion<int>(v => checked((int)v), v => checked((uint)v))
                 .HasColumnName("uId")
-                .Metadata.SetValueGenerationStrategy(NpgsqlValueGenerationStrategy.None);`)
+                .Metadata.SetValueGenerationStrategy(NpgsqlValueGenerationStrategy.None);
+
+            entity.HasOne(d => d.U).WithMany(p => p.Ps)
+                .HasForeignKey(d => d.UId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("P_uId_fkey");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 
   it('leaves a foreign key of the type of its key as it is', () => {
@@ -5290,12 +6796,91 @@ model P {
 }
 `
     const { datamodel, plan } = fixture(schema)
-    expect(entityFile(plan, model(datamodel, 'P')).code).toContain(
-      '    public short UId { get; set; }\n',
-    )
-    expect(contextFile(plan).code).toContain(
-      '            entity.Property(e => e.UId).HasColumnName("uId");\n',
-    )
+    expect(entityFile(plan, model(datamodel, 'P')).code).toBe(`#nullable enable
+
+namespace Models;
+
+public partial class P
+{
+    public int Id { get; set; }
+
+    public short UId { get; set; }
+
+    public virtual U U { get; set; } = null!;
+}
+`)
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<U> Us { get; set; }
+
+    public virtual DbSet<P> Ps { get; set; }
+
+    public static void MapEnums(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+    }
+
+    public static void MapEnums(NpgsqlDataSourceBuilder dataSource)
+    {
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<U>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("U_pkey");
+
+            entity.ToTable("U");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+        });
+
+        modelBuilder.Entity<P>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("P_pkey");
+
+            entity.ToTable("P");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.UId).HasColumnName("uId");
+
+            entity.HasOne(d => d.U).WithMany(p => p.Ps)
+                .HasForeignKey(d => d.UId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("P_uId_fkey");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 })
 
@@ -5328,12 +6913,103 @@ model Conversation {
 
   it('holds an inet of the index as text converted to NpgsqlInet, and leaves another inet alone', () => {
     const { datamodel, plan } = fixture(schema)
-    expect(entityFile(plan, model(datamodel, 'Recipient')).code).toContain(
-      '    public string IpAddress { get; set; } = null!;\n\n    public NpgsqlInet? LastIp { get; set; }\n',
-    )
-    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.IpAddress)
+    expect(entityFile(plan, model(datamodel, 'Recipient')).code).toBe(`#nullable enable
+
+using NpgsqlTypes;
+
+namespace Models;
+
+public partial class Recipient
+{
+    public long Id { get; set; }
+
+    public string IpAddress { get; set; } = null!;
+
+    public NpgsqlInet? LastIp { get; set; }
+
+    public int ActorId { get; set; }
+}
+`)
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
+using NpgsqlTypes;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<Recipient> Recipients { get; set; }
+
+    public virtual DbSet<Conversation> Conversations { get; set; }
+
+    public static void MapEnums(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+    }
+
+    public static void MapEnums(NpgsqlDataSourceBuilder dataSource)
+    {
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Recipient>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Recipient_pkey");
+
+            entity.ToTable("Recipient");
+
+            entity.HasIndex(e => new { e.IpAddress, e.ActorId }, "Recipient_ipAddress_actorId_key").IsUnique();
+
+            entity.Property(e => e.Id)
+                .UseSerialColumn()
+                .HasColumnName("id");
+            entity.Property(e => e.IpAddress)
                 .HasConversion(v => new NpgsqlInet(v), v => v.ToString(), new ValueComparer<string>((a, b) => a == null ? b == null : b != null && new NpgsqlInet(a).Equals(new NpgsqlInet(b)), v => v == null ? 0 : new NpgsqlInet(v).GetHashCode()))
-                .HasColumnName("ipAddress");`)
+                .HasColumnName("ipAddress");
+            entity.Property(e => e.LastIp).HasColumnName("lastIp");
+            entity.Property(e => e.ActorId).HasColumnName("actorId");
+        });
+
+        modelBuilder.Entity<Conversation>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Conversation_pkey");
+
+            entity.ToTable("Conversation");
+
+            entity.HasIndex(e => new { e.AccountId, e.ParticipantAccountIds }, "Conversation_accountId_participantAccountIds_key").IsUnique();
+
+            entity.Property(e => e.Id)
+                .UseSerialColumn()
+                .HasColumnName("id");
+            entity.Property(e => e.AccountId).HasColumnName("accountId");
+            entity.Property(e => e.ParticipantAccountIds).HasColumnName("participantAccountIds");
+            entity.Property(e => e.Tags).HasColumnName("tags");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 
   it('holds the foreign key of an inet key as the same text', () => {
@@ -5353,9 +7029,19 @@ model Ping {
   device   Device @relation(fields: [deviceIp], references: [ip])
 }
 `)
-    expect(entityFile(plan, model(datamodel, 'Ping')).code).toContain(
-      '    public string DeviceIp { get; set; } = null!;\n',
-    )
+    expect(entityFile(plan, model(datamodel, 'Ping')).code).toBe(`#nullable enable
+
+namespace Models;
+
+public partial class Ping
+{
+    public int Id { get; set; }
+
+    public string DeviceIp { get; set; } = null!;
+
+    public virtual Device Device { get; set; } = null!;
+}
+`)
   })
 
   it('writes the default of a list held in an array as an array', () => {
@@ -5373,9 +7059,19 @@ model Board {
   @@unique([some])
 }
 `)
-    expect(entityFile(plan, model(datamodel, 'Board')).code).toContain(
-      '    public long[]? None { get; set; } = new long[0];\n\n    public long[]? Some { get; set; } = new long[] { 1L, 2L };\n',
-    )
+    expect(entityFile(plan, model(datamodel, 'Board')).code).toBe(`#nullable enable
+
+namespace Models;
+
+public partial class Board
+{
+    public int Id { get; set; }
+
+    public long[]? None { get; set; } = new long[0];
+
+    public long[]? Some { get; set; } = new long[] { 1L, 2L };
+}
+`)
   })
 
   it('leaves a list of bits in a unique index a List, as a BitArray cannot be compared', () => {
@@ -5391,16 +7087,41 @@ model Mask {
   @@unique([bits])
 }
 `)
-    expect(entityFile(plan, model(datamodel, 'Mask')).code).toContain(
-      '    public List<BitArray>? Bits { get; set; }\n',
-    )
+    expect(entityFile(plan, model(datamodel, 'Mask')).code).toBe(`#nullable enable
+
+using System.Collections;
+using System.Collections.Generic;
+
+namespace Models;
+
+public partial class Mask
+{
+    public int Id { get; set; }
+
+    public List<BitArray>? Bits { get; set; }
+}
+`)
   })
 
   it('holds a list of the index in an array, and leaves another list a List', () => {
     const { datamodel, plan } = fixture(schema)
-    expect(entityFile(plan, model(datamodel, 'Conversation')).code).toContain(
-      '    public long[]? ParticipantAccountIds { get; set; }\n\n    public List<string>? Tags { get; set; }\n',
-    )
+    expect(entityFile(plan, model(datamodel, 'Conversation')).code).toBe(`#nullable enable
+
+using System.Collections.Generic;
+
+namespace Models;
+
+public partial class Conversation
+{
+    public int Id { get; set; }
+
+    public int AccountId { get; set; }
+
+    public long[]? ParticipantAccountIds { get; set; }
+
+    public List<string>? Tags { get; set; }
+}
+`)
   })
 })
 
@@ -5424,13 +7145,63 @@ model Profile {
 }
 `
     const { plan } = fixture(schema, { ...DEFAULT_OPTIONS, provider: 'mysql' })
-    expect(contextFile(plan).code).toContain(`        modelBuilder.Entity<Profile>(entity =>
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<Account> Accounts { get; set; }
+
+    public virtual DbSet<Profile> Profiles { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Account>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Account_pkey");
+
+            entity.ToTable("Account");
+
+            entity.Property(e => e.Id).HasColumnName("id");
+        });
+
+        modelBuilder.Entity<Profile>(entity =>
         {
             entity.HasKey(e => e.Id).HasName("Profile_pkey");
 
             entity.ToTable("Profile");
 
-            entity.Property(e => e.Id).HasColumnName("id");`)
+            entity.Property(e => e.Id).HasColumnName("id");
+
+            entity.HasOne(d => d.Account).WithOne(p => p.Profile)
+                .HasForeignKey<Profile>(d => d.Id)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("Profile_id_fkey");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 
   it('keeps a serial column on PostgreSQL, which is not generated on add either', () => {
@@ -5450,9 +7221,77 @@ model Profile {
 }
 `
     const { plan } = fixture(schema)
-    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.Id)
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<Account> Accounts { get; set; }
+
+    public virtual DbSet<Profile> Profiles { get; set; }
+
+    public static void MapEnums(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+    }
+
+    public static void MapEnums(NpgsqlDataSourceBuilder dataSource)
+    {
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Account>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Account_pkey");
+
+            entity.ToTable("Account");
+
+            entity.Property(e => e.Id)
                 .UseSerialColumn()
-                .HasColumnName("id");`)
+                .HasColumnName("id");
+        });
+
+        modelBuilder.Entity<Profile>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Profile_pkey");
+
+            entity.ToTable("Profile");
+
+            entity.Property(e => e.Id)
+                .UseSerialColumn()
+                .HasColumnName("id");
+
+            entity.HasOne(d => d.Account).WithOne(p => p.Profile)
+                .HasForeignKey<Profile>(d => d.Id)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("Profile_id_fkey");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 
   it('is left to EF Core with no default, and not marked never generated', () => {
@@ -5472,12 +7311,74 @@ model Profile {
 }
 `
     const { plan } = fixture(schema)
-    expect(contextFile(plan).code).toContain(`        modelBuilder.Entity<Profile>(entity =>
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<Account> Accounts { get; set; }
+
+    public virtual DbSet<Profile> Profiles { get; set; }
+
+    public static void MapEnums(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+    }
+
+    public static void MapEnums(NpgsqlDataSourceBuilder dataSource)
+    {
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Account>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Account_pkey");
+
+            entity.ToTable("Account");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+        });
+
+        modelBuilder.Entity<Profile>(entity =>
         {
             entity.HasKey(e => e.Id).HasName("Profile_pkey");
 
             entity.ToTable("Profile");
 
-            entity.Property(e => e.Id).HasColumnName("id");`)
+            entity.Property(e => e.Id).HasColumnName("id");
+
+            entity.HasOne(d => d.Account).WithOne(p => p.Profile)
+                .HasForeignKey<Profile>(d => d.Id)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("Profile_id_fkey");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 })

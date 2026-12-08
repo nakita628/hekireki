@@ -2232,13 +2232,37 @@ model Note {
   eventId String @db.UniqueIdentifier
   event   Event  @relation(fields: [eventId], references: [id])
 }`)
-    expect(code).toContain(
-      '  @primary_key {:id, Tds.Ecto.UUID, autogenerate: {Ecto.UUID, :generate, [[version: 7]]}}\n  @foreign_key_type :binary_id\n',
-    )
-    expect(code).toContain('    field(:event_id, :binary_id, source: :eventId)\n')
-    expect(code).toContain(
-      '    belongs_to(:event, App.Event, foreign_key: :event_id, define_field: false, type: :binary_id)\n',
-    )
+    expect(code).toBe(`defmodule App.Event do
+  use Ecto.Schema
+
+  @primary_key {:id, Tds.Ecto.UUID, autogenerate: {Ecto.UUID, :generate, [[version: 7]]}}
+  @foreign_key_type :binary_id
+
+  @type t :: %__MODULE__{
+          id: Ecto.UUID.t(),
+          notes: [App.Note.t()]
+        }
+
+  schema "Event" do
+    has_many(:notes, App.Note, foreign_key: :event_id)
+  end
+end
+
+defmodule App.Note do
+  use Ecto.Schema
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          event: App.Event.t() | nil
+        }
+
+  schema "Note" do
+    field(:event_id, :binary_id, source: :eventId)
+    belongs_to(:event, App.Event, foreign_key: :event_id, define_field: false, type: :binary_id)
+  end
+end`)
   })
 
   it('makes a key Ecto does not make, a part of a compound key and their foreign keys :binary_id', () => {
@@ -2263,11 +2287,58 @@ model Plug {
   serial String @db.UniqueIdentifier
   device Device @relation(fields: [serial], references: [serial])
 }`)
-    expect(code).not.toContain(':string')
-    expect(code).toContain('field(:id, :binary_id, primary_key: true, read_after_writes: true)')
-    expect(code).toContain('field(:serial, :binary_id)')
-    expect(code).toContain('field(:device_id, :binary_id, primary_key: true, source: :deviceId)')
-    expect(code).toContain('foreign_key: :serial, type: :binary_id, references: :serial')
+    expect(code).toBe(`defmodule App.Device do
+  use Ecto.Schema
+
+  @primary_key false
+
+  @type t :: %__MODULE__{
+          id: Ecto.UUID.t(),
+          serial: Ecto.UUID.t(),
+          ports: [App.Port.t()],
+          plugs: [App.Plug.t()]
+        }
+
+  schema "Device" do
+    field(:id, :binary_id, primary_key: true, read_after_writes: true)
+    field(:serial, :binary_id)
+    has_many(:ports, App.Port, foreign_key: :device_id, references: :id)
+    has_many(:plugs, App.Plug, foreign_key: :serial, references: :serial)
+  end
+end
+
+defmodule App.Port do
+  use Ecto.Schema
+
+  @primary_key false
+
+  @type t :: %__MODULE__{
+          device_id: Ecto.UUID.t(),
+          number: integer(),
+          device: App.Device.t() | nil
+        }
+
+  schema "Port" do
+    field(:number, :integer, primary_key: true)
+    field(:device_id, :binary_id, primary_key: true, source: :deviceId)
+    belongs_to(:device, App.Device, foreign_key: :device_id, define_field: false, type: :binary_id)
+  end
+end
+
+defmodule App.Plug do
+  use Ecto.Schema
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          device: App.Device.t() | nil
+        }
+
+  schema "Plug" do
+    belongs_to(:device, App.Device, foreign_key: :serial, type: :binary_id, references: :serial)
+  end
+end`)
   })
 
   it('keeps the fields of a compound foreign key and the fields it references :binary_id', () => {

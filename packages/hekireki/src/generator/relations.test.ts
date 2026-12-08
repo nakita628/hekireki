@@ -220,12 +220,38 @@ model Post {
 
   it('gorm joins each model on its own key', () => {
     const code = generateGormModels(models, enums, indexes)
-    expect(code).toContain(
-      'type User struct {\n\tID    int    `gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"`\n\tPosts []Post `gorm:"foreignKey:UserID;constraint:Post_userId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"`',
-    )
-    expect(code).toContain(
-      'type Team struct {\n\tID    int    `gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"`\n\tPosts []Post `gorm:"foreignKey:TeamID;constraint:Post_teamId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"`',
-    )
+    expect(code).toBe(`package model
+
+type User struct {
+	ID    int    \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	Posts []Post \`gorm:"foreignKey:UserID;constraint:Post_userId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"\`
+}
+
+func (User) TableName() string {
+	return "User"
+}
+
+type Team struct {
+	ID    int    \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	Posts []Post \`gorm:"foreignKey:TeamID;constraint:Post_teamId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"\`
+}
+
+func (Team) TableName() string {
+	return "Team"
+}
+
+type Post struct {
+	ID     int   \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	TeamID int   \`gorm:"column:teamId;size:32;not null" json:"teamId"\`
+	UserID int   \`gorm:"column:userId;size:32;not null" json:"userId"\`
+	Team   *Team \`gorm:"belongsTo"\`
+	User   *User \`gorm:"belongsTo"\`
+}
+
+func (Post) TableName() string {
+	return "Post"
+}
+`)
   })
 
   it('activerecord joins each model on its own key', () => {

@@ -2477,13 +2477,54 @@ model Other {
   ref     Ref    @relation(fields: [refCode], references: [codeId])
 }
 `)
-    expect(tableFile(plan, model(datamodel, 'Ref')).code).not.toContain('entityIdOf')
-    expect(entityFile(plan, model(datamodel, 'Other')).code).toContain(
-      'var ref by RefEntity referencedOn OtherTable.refCode',
-    )
-    expect(entityFile(plan, model(datamodel, 'Ref')).code).toContain(
-      'val others by OtherEntity referrersOn OtherTable.refCode',
-    )
+    expect(tableFile(plan, model(datamodel, 'Ref')).code).toBe(`package models
+
+import org.jetbrains.exposed.v1.core.ReferenceOption
+import org.jetbrains.exposed.v1.core.dao.id.IdTable
+
+object RefTable : IdTable<Int>("\\"Ref\\"") {
+    override val id = integer("id").entityId()
+    val codeId =
+        text("codeId")
+            .references(
+                CodeTable.id,
+                onDelete = ReferenceOption.RESTRICT,
+                onUpdate = ReferenceOption.CASCADE,
+                fkName = "\\"Ref_codeId_fkey\\"",
+            ).uniqueIndex("\\"Ref_codeId_key\\"")
+    override val primaryKey = PrimaryKey(id, name = "\\"Ref_pkey\\"")
+}
+`)
+    expect(entityFile(plan, model(datamodel, 'Other')).code).toBe(`package models
+
+import org.jetbrains.exposed.v1.core.dao.id.EntityID
+import org.jetbrains.exposed.v1.dao.Entity
+import org.jetbrains.exposed.v1.dao.EntityClass
+
+class OtherEntity(
+    id: EntityID<Int>,
+) : Entity<Int>(id) {
+    companion object : EntityClass<Int, OtherEntity>(OtherTable)
+
+    var refCode by OtherTable.refCode
+    var ref by RefEntity referencedOn OtherTable.refCode
+}
+`)
+    expect(entityFile(plan, model(datamodel, 'Ref')).code).toBe(`package models
+
+import org.jetbrains.exposed.v1.core.dao.id.EntityID
+import org.jetbrains.exposed.v1.dao.Entity
+import org.jetbrains.exposed.v1.dao.EntityClass
+
+class RefEntity(
+    id: EntityID<Int>,
+) : Entity<Int>(id) {
+    companion object : EntityClass<Int, RefEntity>(RefTable)
+
+    var codeId by RefTable.codeId
+    val others by OtherEntity referrersOn OtherTable.refCode
+}
+`)
   })
 
   it('leaves a foreign key with char(n) on either side a plain column, which reads back padded', () => {
@@ -2499,10 +2540,50 @@ model Port {
 }
 `)
     const table = tableFile(plan, model(datamodel, 'Port')).code
-    expect(table).toContain('val countryCode =\n        varchar("countryCode", 2).references(')
-    expect(table).not.toContain('entityIdOf')
-    expect(entityFile(plan, model(datamodel, 'Port')).code).not.toContain('referencedOn')
-    expect(entityFile(plan, model(datamodel, 'Country')).code).not.toContain('referrersOn')
+    expect(table).toBe(`package models
+
+import org.jetbrains.exposed.v1.core.ReferenceOption
+import org.jetbrains.exposed.v1.core.dao.id.IdTable
+
+object PortTable : IdTable<Int>("\\"Port\\"") {
+    override val id = integer("id").entityId()
+    val countryCode =
+        varchar("countryCode", 2).references(
+            CountryTable.id,
+            onDelete = ReferenceOption.RESTRICT,
+            onUpdate = ReferenceOption.CASCADE,
+            fkName = "\\"Port_countryCode_fkey\\"",
+        )
+    override val primaryKey = PrimaryKey(id, name = "\\"Port_pkey\\"")
+}
+`)
+
+    expect(entityFile(plan, model(datamodel, 'Port')).code).toBe(`package models
+
+import org.jetbrains.exposed.v1.core.dao.id.EntityID
+import org.jetbrains.exposed.v1.dao.Entity
+import org.jetbrains.exposed.v1.dao.EntityClass
+
+class PortEntity(
+    id: EntityID<Int>,
+) : Entity<Int>(id) {
+    companion object : EntityClass<Int, PortEntity>(PortTable)
+
+    var countryCode by PortTable.countryCode
+}
+`)
+    expect(entityFile(plan, model(datamodel, 'Country')).code).toBe(`package models
+
+import org.jetbrains.exposed.v1.core.dao.id.EntityID
+import org.jetbrains.exposed.v1.dao.Entity
+import org.jetbrains.exposed.v1.dao.EntityClass
+
+class CountryEntity(
+    id: EntityID<String>,
+) : Entity<String>(id) {
+    companion object : EntityClass<String, CountryEntity>(CountryTable)
+}
+`)
   })
 
   it('declares a foreign key between columns of different types apart from the column, and types one onto a key of another native type EntityID', () => {
@@ -2609,11 +2690,16 @@ class SmallEntity(
     })
     // entityIdOf wraps the column in an EntityID of the referenced table without making it part of
     // its own table's key, as entityId() would.
-    expect(supportFile(plan)?.code).toContain(
-      `internal fun <T : Any> Column<T>.entityIdOf(target: IdTable<T>): Column<EntityID<T>> =
+    expect(supportFile(plan)?.code).toBe(`package models
+
+import org.jetbrains.exposed.v1.core.Column
+import org.jetbrains.exposed.v1.core.EntityIDColumnType
+import org.jetbrains.exposed.v1.core.dao.id.EntityID
+import org.jetbrains.exposed.v1.core.dao.id.IdTable
+
+internal fun <T : Any> Column<T>.entityIdOf(target: IdTable<T>): Column<EntityID<T>> =
     table.replaceColumn(this, Column(table, name, EntityIDColumnType(Column(target, name, columnType))))
-`,
-    )
+`)
     // The key a text column references with another native type is followed from both ends.
     expect(entityFile(plan, model(datamodel, 'Code'))).toStrictEqual({
       fileName: 'CodeEntity.kt',

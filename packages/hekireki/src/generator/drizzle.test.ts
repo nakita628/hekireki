@@ -175,10 +175,14 @@ export const sequence = sqliteTable('Sequence', { id: bigInteger('id').notNull()
 
       const code = drizzleSchema(datamodel, 'sqlite', [])
 
-      expect(code).toContain(`const blobBytes = customType<{ data: Uint8Array }>({
+      expect(code).toBe(`import { customType, integer, sqliteTable } from 'drizzle-orm/sqlite-core'
+
+const blobBytes = customType<{ data: Uint8Array }>({
   dataType: () => 'blob',
   codec: 'blob',
-})`)
+})
+
+export const attachment = sqliteTable('Attachment', { id: integer('id').primaryKey(), block: blobBytes('block') })`)
       expect(code.split('\n').at(-1)).toBe(
         "export const attachment = sqliteTable('Attachment', { id: integer('id').primaryKey(), block: blobBytes('block') })",
       )
@@ -1694,10 +1698,19 @@ export const row = sqliteTable('Row', { id: integer('id').primaryKey(), born: ut
   })
 
   it.each([
-    ['postgresql', "bytea('value').notNull().default(sql`decode('0001ff', 'hex')`)"],
-    ['mysql', "bytes('value', { type: 'longblob' }).notNull().default(sql`0x0001ff`)"],
-    ['sqlite', "blobBytes('value').notNull().default(sql`X'0001ff'`)"],
-  ] as const)('writes a Bytes and its default on %s as the bytes they are', (provider, column) => {
+    [
+      'postgresql',
+      "export const row = pgTable('Row', { id: integer('id').primaryKey(), value: bytea('value').notNull().default(sql`decode('0001ff', 'hex')`) })",
+    ],
+    [
+      'mysql',
+      "export const row = mysqlTable('Row', { id: int('id').primaryKey(), value: bytes('value', { type: 'longblob' }).notNull().default(sql`0x0001ff`) })",
+    ],
+    [
+      'sqlite',
+      "export const row = sqliteTable('Row', { id: integer('id').primaryKey(), value: blobBytes('value').notNull().default(sql`X'0001ff'`) })",
+    ],
+  ] as const)('writes a Bytes and its default on %s as the bytes they are', (provider, table) => {
     const datamodel = makeDatamodel([
       makeModel({
         name: 'Row',
@@ -1707,7 +1720,7 @@ export const row = sqliteTable('Row', { id: integer('id').primaryKey(), born: ut
         ],
       }),
     ])
-    expect(drizzleSchema(datamodel, provider, []).split('\n').at(-1)).toContain(column)
+    expect(drizzleSchema(datamodel, provider, []).split('\n').at(-1)).toBe(table)
   })
 
   // CockroachDB takes autoincrement() on a BigInt only; an Int key counts with sequence(), which
@@ -2035,8 +2048,17 @@ export const relations = defineRelations({ accounts }, (r) => ({ accounts: { par
     )
     // Prisma Migrate cuts the table's name and keeps `_A_fkey` and `_B_fkey` whole, so the two
     // names stay apart.
-    expect(schema).toContain(`foreignKey({ name: '_${'P'.repeat(55)}_A_fkey', columns: [table.A]`)
-    expect(schema).toContain(`foreignKey({ name: '_${'P'.repeat(55)}_B_fkey', columns: [table.B]`)
+    expect(schema)
+      .toBe(`import { foreignKey, index, integer, pgTable, primaryKey } from 'drizzle-orm/pg-core'
+import { defineRelations } from 'drizzle-orm'
+
+export const post = pgTable('Post', { id: integer('id').primaryKey() })
+
+export const tag = pgTable('Tag', { id: integer('id').primaryKey() })
+
+export const pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp = pgTable('_PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP', { A: integer('A').notNull(), B: integer('B').notNull() }, (table) => [primaryKey({ name: '_PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP_AB_pkey', columns: [table.A, table.B] }), index('_PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP_B_index').on(table.B), foreignKey({ name: '_PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP_A_fkey', columns: [table.A], foreignColumns: [post.id] }).onDelete('cascade').onUpdate('cascade'), foreignKey({ name: '_PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP_B_fkey', columns: [table.B], foreignColumns: [tag.id] }).onDelete('cascade').onUpdate('cascade')])
+
+export const relations = defineRelations({ post, tag, pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp }, (r) => ({ post: { others: r.many.tag({ from: r.post.id.through(r.pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp.A), to: r.tag.id.through(r.pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp.B) }) }, tag: { others: r.many.post({ from: r.tag.id.through(r.pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp.B), to: r.post.id.through(r.pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp.A) }) }, pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp: { post: r.one.post({ from: r.pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp.A, to: r.post.id, optional: false }), tag: r.one.tag({ from: r.pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp.B, to: r.tag.id, optional: false }) } }))`)
   })
 
   // DMMF drops `@relation(map:)`: the name is read off the schema's text, as Prisma Migrate takes
@@ -2106,20 +2128,30 @@ model auth_group_permissions {
       ],
     })
 
-    expect(
-      drizzleSchema(makeDatamodel([group, permissions]), 'postgresql', [], new Set(), blocks),
-    ).toContain(
-      "(table) => [foreignKey({ name: 'auth_group_permissions_group_id_b120cbf9_fk_auth_group_id', columns: [table.group_id], foreignColumns: [authGroup.id] }).onDelete('restrict').onUpdate('cascade'), foreignKey({ name: 'auth_group_permissions_other_id_fkey', columns: [table.other_id], foreignColumns: [authGroup.id] }).onDelete('restrict').onUpdate('cascade')]",
-    )
+    expect(drizzleSchema(makeDatamodel([group, permissions]), 'postgresql', [], new Set(), blocks))
+      .toBe(`import { foreignKey, integer, pgTable } from 'drizzle-orm/pg-core'
+import { defineRelations } from 'drizzle-orm'
+
+export const authGroup = pgTable('auth_group', { id: integer('id').primaryKey() })
+
+export const authGroupPermissions = pgTable('auth_group_permissions', { id: integer('id').primaryKey(), group_id: integer('group_id').notNull(), other_id: integer('other_id').notNull() }, (table) => [foreignKey({ name: 'auth_group_permissions_group_id_b120cbf9_fk_auth_group_id', columns: [table.group_id], foreignColumns: [authGroup.id] }).onDelete('restrict').onUpdate('cascade'), foreignKey({ name: 'auth_group_permissions_other_id_fkey', columns: [table.other_id], foreignColumns: [authGroup.id] }).onDelete('restrict').onUpdate('cascade')])
+
+export const relations = defineRelations({ authGroup, authGroupPermissions }, (r) => ({ authGroup: { perms: r.many.authGroupPermissions({ alias: 'group' }), other: r.many.authGroupPermissions({ alias: 'other' }) }, authGroupPermissions: { group: r.one.authGroup({ from: r.authGroupPermissions.group_id, to: r.authGroup.id, optional: false, alias: 'group' }), other: r.one.authGroup({ from: r.authGroupPermissions.other_id, to: r.authGroup.id, optional: false, alias: 'other' }) } }))`)
     // The name is written as a TypeScript string: a quote or a backslash in it is escaped.
     const escaped = prismaBlocks(`
 model auth_group_permissions {
   group auth_group @relation("group", fields: [group_id], references: [id], map: "fk_'q\\\\b")
 }
 `)
-    expect(
-      drizzleSchema(makeDatamodel([group, permissions]), 'postgresql', [], new Set(), escaped),
-    ).toContain("foreignKey({ name: 'fk_\\'q\\\\b', columns: [table.group_id]")
+    expect(drizzleSchema(makeDatamodel([group, permissions]), 'postgresql', [], new Set(), escaped))
+      .toBe(`import { foreignKey, integer, pgTable } from 'drizzle-orm/pg-core'
+import { defineRelations } from 'drizzle-orm'
+
+export const authGroup = pgTable('auth_group', { id: integer('id').primaryKey() })
+
+export const authGroupPermissions = pgTable('auth_group_permissions', { id: integer('id').primaryKey(), group_id: integer('group_id').notNull(), other_id: integer('other_id').notNull() }, (table) => [foreignKey({ name: 'fk_\\'q\\\\b', columns: [table.group_id], foreignColumns: [authGroup.id] }).onDelete('restrict').onUpdate('cascade'), foreignKey({ name: 'auth_group_permissions_other_id_fkey', columns: [table.other_id], foreignColumns: [authGroup.id] }).onDelete('restrict').onUpdate('cascade')])
+
+export const relations = defineRelations({ authGroup, authGroupPermissions }, (r) => ({ authGroup: { perms: r.many.authGroupPermissions({ alias: 'group' }), other: r.many.authGroupPermissions({ alias: 'other' }) }, authGroupPermissions: { group: r.one.authGroup({ from: r.authGroupPermissions.group_id, to: r.authGroup.id, optional: false, alias: 'group' }), other: r.one.authGroup({ from: r.authGroupPermissions.other_id, to: r.authGroup.id, optional: false, alias: 'other' }) } }))`)
   })
 })
 
@@ -2222,9 +2254,15 @@ export const relations = defineRelations({ account, login }, (r) => ({ account: 
   // drizzle's MySQL index has no `.where`, and Prisma takes no partial index on MySQL.
   it('is a plain index on MySQL', () => {
     const code = accountTable('mysql')
-    expect(code).toContain("unique('Account_email_key').on(table.email), ")
-    expect(code).not.toContain('.where(')
-    expect(code).toContain("import { defineRelations } from 'drizzle-orm'")
+    expect(code)
+      .toBe(`import { boolean, foreignKey, index, int, mysqlTable, unique, uniqueIndex, varchar } from 'drizzle-orm/mysql-core'
+import { defineRelations } from 'drizzle-orm'
+
+export const account = mysqlTable('Account', { id: int('id').primaryKey(), email: varchar('email', { length: 191 }).notNull(), alive: boolean('alive').notNull(), n: int('n').notNull(), status: varchar('status', { length: 191 }), code: varchar('code', { length: 191 }).notNull() }, (table) => [unique('Account_email_key').on(table.email), uniqueIndex('account_n_active').on(table.n), index('Account_alive_idx').on(table.alive), index('Account_code_idx').on(table.code), uniqueIndex('Account_code_key').on(table.code)])
+
+export const login = mysqlTable('Login', { id: int('id').primaryKey(), email: varchar('email', { length: 191 }).notNull() }, (table) => [foreignKey({ name: 'Login_email_fkey', columns: [table.email], foreignColumns: [account.email] }).onDelete('restrict').onUpdate('cascade')])
+
+export const relations = defineRelations({ account, login }, (r) => ({ account: { logins: r.many.login() }, login: { account: r.one.account({ from: r.login.email, to: r.account.email, optional: false }) } }))`)
   })
 })
 
@@ -2658,15 +2696,25 @@ model TypedText {
   id  Int    @id
   doc String @db.Xml
 }`)
-    expect(code).toContain("export const bitTable = pgTable('Bit', ")
-    expect(code).toContain("mask: bit('mask', { dimensions: 8 })")
-    expect(code).toContain("export const typedTextTable = pgTable('TypedText', ")
-    expect(code).toContain("doc: typedText('doc', { type: 'xml' })")
+    expect(code).toBe(`import { bit, customType, integer, pgTable } from 'drizzle-orm/pg-core'
+
+const typedText = customType<{ data: string; config: { type: string } }>({
+  dataType: (config) => config?.type ?? 'text',
+})
+
+export const bitTable = pgTable('Bit', { id: integer('id').primaryKey(), mask: bit('mask', { dimensions: 8 }).notNull() })
+
+export const typedTextTable = pgTable('TypedText', { id: integer('id').primaryKey(), doc: typedText('doc', { type: 'xml' }).notNull() })`)
+
     // The set is the provider's, not what this schema imports: MySQL's year() is reserved there
     // whether or not a field calls it, and PostgreSQL has none.
     const year = 'model Year {\n  id Int @id\n}'
-    expect(schemaOf(year, 'mysql')).toContain("export const yearTable = mysqlTable('Year', ")
-    expect(schemaOf(year)).toContain("export const year = pgTable('Year', ")
+    expect(schemaOf(year, 'mysql')).toBe(`import { int, mysqlTable } from 'drizzle-orm/mysql-core'
+
+export const yearTable = mysqlTable('Year', { id: int('id').primaryKey() })`)
+    expect(schemaOf(year)).toBe(`import { integer, pgTable } from 'drizzle-orm/pg-core'
+
+export const year = pgTable('Year', { id: integer('id').primaryKey() })`)
   })
 
   it('renames a reserved word and a global the module calls', () => {
@@ -2677,9 +2725,11 @@ model Delete {
 model Crypto {
   id String @id @default(uuid())
 }`)
-    expect(code).toContain("export const deleteTable = pgTable('Delete', ")
-    expect(code).toContain("export const cryptoTable = pgTable('Crypto', ")
-    expect(code).toContain('crypto.randomUUID()')
+    expect(code).toBe(`import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+
+export const deleteTable = pgTable('Delete', { id: integer('id').primaryKey() })
+
+export const cryptoTable = pgTable('Crypto', { id: text('id').primaryKey().$defaultFn(() => crypto.randomUUID()) })`)
   })
 
   it('points a foreign key at a table named Table, not at the callback parameter', () => {
@@ -2693,10 +2743,14 @@ model Post {
   tableId Int
   table   Table @relation(fields: [tableId], references: [id])
 }`)
-    expect(code).toContain("export const tableTable = pgTable('Table', ")
-    expect(code).toContain('foreignColumns: [tableTable.id]')
-    expect(code).toContain('defineRelations({ tableTable, post }')
-    expect(code).toContain('table: r.one.tableTable({ from: r.post.tableId, to: r.tableTable.id')
+    expect(code).toBe(`import { foreignKey, integer, pgTable } from 'drizzle-orm/pg-core'
+import { defineRelations } from 'drizzle-orm'
+
+export const tableTable = pgTable('Table', { id: integer('id').primaryKey() })
+
+export const post = pgTable('Post', { id: integer('id').primaryKey(), tableId: integer('tableId').notNull() }, (table) => [foreignKey({ name: 'Post_tableId_fkey', columns: [table.tableId], foreignColumns: [tableTable.id] }).onDelete('restrict').onUpdate('cascade')])
+
+export const relations = defineRelations({ tableTable, post }, (r) => ({ tableTable: { posts: r.many.post() }, post: { table: r.one.tableTable({ from: r.post.tableId, to: r.tableTable.id, optional: false }) } }))`)
   })
 
   it('makes an identifier of a table name that is not one', () => {
@@ -2709,8 +2763,11 @@ model Code {
   id Int @id
   @@map("2fa_codes")
 }`)
-    expect(code).toContain("export const orderItems = pgTable('order-items', ")
-    expect(code).toContain("export const _2faCodes = pgTable('2fa_codes', ")
+    expect(code).toBe(`import { integer, pgTable } from 'drizzle-orm/pg-core'
+
+export const orderItems = pgTable('order-items', { id: integer('id').primaryKey() })
+
+export const _2faCodes = pgTable('2fa_codes', { id: integer('id').primaryKey() })`)
   })
 
   it("steps aside from an enum's export, an earlier table's and a join table's", () => {
@@ -2741,13 +2798,27 @@ model Tag {
 model ArticleToTag {
   id Int @id
 }`)
-    expect(code).toContain("export const statusEnum = pgEnum('Status', ['ON'])")
-    expect(code).toContain("export const statusEnumTable = pgTable('StatusEnum', ")
-    expect(code).toContain("export const orderItems = pgTable('order_items', ")
-    expect(code).toContain("export const orderItemsTable = pgTable('orderItems', ")
-    expect(code).toContain("export const articleToTag = pgTable('ArticleToTag', ")
-    expect(code).toContain("export const articleToTagTable = pgTable('_ArticleToTag', ")
-    expect(code).toContain('through(r.articleToTagTable.A)')
+    expect(code)
+      .toBe(`import { foreignKey, index, integer, pgEnum, pgTable, primaryKey } from 'drizzle-orm/pg-core'
+import { defineRelations } from 'drizzle-orm'
+
+export const statusEnum = pgEnum('Status', ['ON'])
+
+export const statusEnumTable = pgTable('StatusEnum', { id: integer('id').primaryKey(), status: statusEnum('status').notNull() })
+
+export const orderItems = pgTable('order_items', { id: integer('id').primaryKey() })
+
+export const orderItemsTable = pgTable('orderItems', { id: integer('id').primaryKey() })
+
+export const article = pgTable('Article', { id: integer('id').primaryKey() })
+
+export const tag = pgTable('Tag', { id: integer('id').primaryKey() })
+
+export const articleToTag = pgTable('ArticleToTag', { id: integer('id').primaryKey() })
+
+export const articleToTagTable = pgTable('_ArticleToTag', { A: integer('A').notNull(), B: integer('B').notNull() }, (table) => [primaryKey({ name: '_ArticleToTag_AB_pkey', columns: [table.A, table.B] }), index('_ArticleToTag_B_index').on(table.B), foreignKey({ name: '_ArticleToTag_A_fkey', columns: [table.A], foreignColumns: [article.id] }).onDelete('cascade').onUpdate('cascade'), foreignKey({ name: '_ArticleToTag_B_fkey', columns: [table.B], foreignColumns: [tag.id] }).onDelete('cascade').onUpdate('cascade')])
+
+export const relations = defineRelations({ statusEnumTable, orderItems, orderItemsTable, article, tag, articleToTag, articleToTagTable }, (r) => ({ article: { tags: r.many.tag({ from: r.article.id.through(r.articleToTagTable.A), to: r.tag.id.through(r.articleToTagTable.B) }) }, tag: { articles: r.many.article({ from: r.tag.id.through(r.articleToTagTable.B), to: r.article.id.through(r.articleToTagTable.A) }) }, articleToTagTable: { article: r.one.article({ from: r.articleToTagTable.A, to: r.article.id, optional: false }), tag: r.one.tag({ from: r.articleToTagTable.B, to: r.tag.id, optional: false }) } }))`)
   })
 
   it("never takes a dialect's own function with the suffix, and keeps a non-ASCII name", () => {
@@ -2772,12 +2843,17 @@ model Cafe {
   id Int @id
   @@map("café")
 }`)
-    expect(code).toContain("export const pgEnum2 = pgEnum('Pg', ['A'])")
-    expect(code).toContain("kind: pgEnum2('kind')")
-    expect(code).toContain("export const pg = pgTable('Pg', ")
-    expect(code).toContain("export const pgTable2 = pgTable('pg', ")
-    expect(code).toContain("export const 用户 = pgTable('用户', ")
-    expect(code).toContain("export const café = pgTable('café', ")
+    expect(code).toBe(`import { integer, pgEnum, pgTable } from 'drizzle-orm/pg-core'
+
+export const pgEnum2 = pgEnum('Pg', ['A'])
+
+export const pg = pgTable('Pg', { id: integer('id').primaryKey(), kind: pgEnum2('kind').notNull() })
+
+export const pgTable2 = pgTable('pg', { id: integer('id').primaryKey() })
+
+export const 用户 = pgTable('用户', { id: integer('id').primaryKey() })
+
+export const café = pgTable('café', { id: integer('id').primaryKey() })`)
   })
 
   it('steps aside from no enum where the module declares none', () => {
@@ -2789,13 +2865,16 @@ model StatusEnum {
   id     Int    @id
   status Status
 }`
-    expect(schemaOf(models, 'mysql')).toContain(
-      "export const statusEnum = mysqlTable('StatusEnum', ",
-    )
+    expect(schemaOf(models, 'mysql'))
+      .toBe(`import { int, mysqlEnum, mysqlTable } from 'drizzle-orm/mysql-core'
+
+export const statusEnum = mysqlTable('StatusEnum', { id: int('id').primaryKey(), status: mysqlEnum('status', ['ON']).notNull() })`)
     // On PostgreSQL an enum keeps its export whether or not a field uses it, so the table's does
     // not turn on one.
     const unused = models.replace('  status Status\n', '')
-    expect(schemaOf(unused)).toContain("export const statusEnumTable = pgTable('StatusEnum', ")
+    expect(schemaOf(unused)).toBe(`import { integer, pgTable } from 'drizzle-orm/pg-core'
+
+export const statusEnumTable = pgTable('StatusEnum', { id: integer('id').primaryKey() })`)
   })
 })
 
@@ -2814,9 +2893,10 @@ describe('a table name with a quote in it', () => {
   })()
 
   it('is written as a string literal', () => {
-    expect(drizzleSchema(datamodel, 'postgresql', datamodel.indexes)).toContain(
-      "export const itS = pgTable('it\\'s', ",
-    )
+    expect(drizzleSchema(datamodel, 'postgresql', datamodel.indexes))
+      .toBe(`import { integer, pgTable } from 'drizzle-orm/pg-core'
+
+export const itS = pgTable('it\\'s', { id: integer('id').primaryKey() })`)
   })
 })
 
@@ -2834,18 +2914,26 @@ describe('columns drizzle has none of its own for', () => {
       'model Purse {\n  id      Int       @id\n  cash    Decimal   @db.Money\n  history Decimal[] @db.Money\n  fee     Decimal   @default(1.5) @db.Money\n}',
       'postgresql',
     )
-    expect(code)
-      .toContain(`const moneyDecimal = customType<{ data: string; driverData: string | number }>({
+    expect(code).toBe(`import { customType, integer, pgTable } from 'drizzle-orm/pg-core'
+
+const moneyDecimal = customType<{ data: string; driverData: string | number }>({
   dataType: () => 'money',
   codec: 'money',
   forJsonSelect: (identifier, sql, arrayDimensions) =>
     arrayDimensions
       ? sql\`\${identifier}::numeric[]::text[]\`
-      : sql\`\${identifier}::numeric::text\`,`)
-    expect(code).toContain('const money = /^(-?)\\$(\\d{1,3}(?:,\\d{3})*\\.\\d{2})$/u.exec(value)')
-    expect(code).toContain("cash: moneyDecimal('cash').notNull()")
-    expect(code).toContain("history: moneyDecimal('history').array()")
-    expect(code).toContain("fee: moneyDecimal('fee').notNull().default('1.5')")
+      : sql\`\${identifier}::numeric::text\`,
+  fromDriver: (value) => {
+    if (typeof value === 'number' || /^-?\\d+(\\.\\d+)?$/u.test(value)) return String(value)
+    const money = /^(-?)\\$(\\d{1,3}(?:,\\d{3})*\\.\\d{2})$/u.exec(value)
+    if (money === null) {
+      throw new Error(\`money \${value} is not in the C / en_US form (lc_monetary): cast it with an instance codec\`)
+    }
+    return \`\${money[1]}\${money[2]?.replaceAll(',', '') ?? ''}\`
+  },
+})
+
+export const purse = pgTable('Purse', { id: integer('id').primaryKey(), cash: moneyDecimal('cash').notNull(), history: moneyDecimal('history').array(), fee: moneyDecimal('fee').notNull().default('1.5') })`)
   })
 
   it('makes a MySQL Boolean @db.Bit(1) a bitBoolean and a Bytes @db.Bit(n) bytes of bit(n)', () => {
@@ -2853,19 +2941,37 @@ describe('columns drizzle has none of its own for', () => {
       'model Switch {\n  id   Int     @id\n  on   Boolean @default(true) @db.Bit(1)\n  off  Boolean @default(false) @db.Bit(1)\n  mask Bytes   @db.Bit(8)\n}',
       'mysql',
     )
-    expect(code).toContain("dataType: () => 'bit(1)',")
-    expect(code).toContain(
-      'forJsonSelect: (identifier, sql) => sql`cast(${identifier} as unsigned)`,',
-    )
-    expect(code).toContain("on: bitBoolean('on')")
-    expect(code).toContain(".default(sql`b'1'`)")
-    expect(code).toContain(".default(sql`b'0'`)")
-    expect(code).toContain("mask: bytes('mask', { type: 'bit(8)' }).notNull()")
+    expect(code).toBe(`import { customType, int, mysqlTable } from 'drizzle-orm/mysql-core'
+import { sql } from 'drizzle-orm'
+
+const bytes = customType<{
+  data: Uint8Array
+  jsonData: string
+  config: { type: string }
+}>({
+  dataType: (config) => config?.type ?? 'longblob',
+  forJsonSelect: (identifier, sql) => sql\`to_base64(\${identifier})\`,
+  fromJson: (value) => Uint8Array.from(atob(value), (char) => char.charCodeAt(0)),
+})
+
+const bitBoolean = customType<{
+  data: boolean
+  driverData: Uint8Array | number | bigint | string
+  jsonData: number
+}>({
+  dataType: () => 'bit(1)',
+  fromDriver: (value) => {
+    if (typeof value === 'number' || typeof value === 'bigint') return value !== 0 && value !== 0n
+    if (typeof value === 'string') return [...value].some((char) => char.charCodeAt(0) !== 0)
+    return value.some((byte) => byte !== 0)
+  },
+  forJsonSelect: (identifier, sql) => sql\`cast(\${identifier} as unsigned)\`,
+  fromJson: (value) => value !== 0,
+})
+
+export const switchTable = mysqlTable('Switch', { id: int('id').primaryKey(), on: bitBoolean('on').notNull().default(sql\`b'1'\`), off: bitBoolean('off').notNull().default(sql\`b'0'\`), mask: bytes('mask', { type: 'bit(8)' }).notNull() })`)
+
     // bytes reads a relational query's nested rows from the base64 MySQL writes there.
-    expect(code).toContain('forJsonSelect: (identifier, sql) => sql`to_base64(${identifier})`,')
-    expect(code).toContain(
-      'fromJson: (value) => Uint8Array.from(atob(value), (char) => char.charCodeAt(0)),',
-    )
   })
 
   it('writes a MySQL date-time of precision 0 without one, as MySQL reads it back', () => {
@@ -2873,8 +2979,9 @@ describe('columns drizzle has none of its own for', () => {
       'model Moment {\n  id    Int      @id\n  whole DateTime @db.DateTime(0)\n  stamp DateTime @db.Timestamp(0)\n}',
       'mysql',
     )
-    expect(code).toContain("whole: datetime('whole').notNull()")
-    expect(code).toContain("stamp: timestamp('stamp').notNull()")
+    expect(code).toBe(`import { datetime, int, mysqlTable, timestamp } from 'drizzle-orm/mysql-core'
+
+export const moment = mysqlTable('Moment', { id: int('id').primaryKey(), whole: datetime('whole').notNull(), stamp: timestamp('stamp').notNull() })`)
   })
 
   it('keeps a MySQL Bytes @db.Bit(n) default as Prisma writes it, and a time of precision 0 as MySQL reads it back', () => {
@@ -2883,12 +2990,46 @@ describe('columns drizzle has none of its own for', () => {
       'mysql',
     )
     // Prisma writes a Bytes default as the expression (0xa5), which MySQL keeps as given.
-    expect(code).toContain('.default(sql`0xa5`)')
-    expect(code).toContain('.default(sql`0x01`)')
-    expect(code).toContain("at: utcTime('at').notNull()")
+    expect(code).toBe(`import { customType, int, mysqlTable } from 'drizzle-orm/mysql-core'
+import { sql } from 'drizzle-orm'
+
+const bytes = customType<{
+  data: Uint8Array
+  jsonData: string
+  config: { type: string }
+}>({
+  dataType: (config) => config?.type ?? 'longblob',
+  forJsonSelect: (identifier, sql) => sql\`to_base64(\${identifier})\`,
+  fromJson: (value) => Uint8Array.from(atob(value), (char) => char.charCodeAt(0)),
+})
+
+const bitBoolean = customType<{
+  data: boolean
+  driverData: Uint8Array | number | bigint | string
+  jsonData: number
+}>({
+  dataType: () => 'bit(1)',
+  fromDriver: (value) => {
+    if (typeof value === 'number' || typeof value === 'bigint') return value !== 0 && value !== 0n
+    if (typeof value === 'string') return [...value].some((char) => char.charCodeAt(0) !== 0)
+    return value.some((byte) => byte !== 0)
+  },
+  forJsonSelect: (identifier, sql) => sql\`cast(\${identifier} as unsigned)\`,
+  fromJson: (value) => value !== 0,
+})
+
+const utcTime = customType<{
+  data: Date
+  driverData: string
+  config: { precision?: number }
+}>({
+  dataType: (config) => \`time\${config?.precision === undefined ? '' : \`(\${config.precision})\`}\`,
+  toDriver: (value) => value.toISOString().slice(11, 23),
+  fromDriver: (value) => new Date(\`1970-01-01T\${value}Z\`),
+})
+
+export const switchTable = mysqlTable('Switch', { id: int('id').primaryKey(), mask: bytes('mask', { type: 'bit(8)' }).notNull().default(sql\`0xa5\`), low: bytes('low', { type: 'bit(4)' }).notNull().default(sql\`0x01\`), at: utcTime('at').notNull(), on: bitBoolean('on').notNull() })`)
+
     // A driver that gives BIT as a string or a bigint reads it as well as mysql2's bytes.
-    expect(code).toContain(
-      "if (typeof value === 'number' || typeof value === 'bigint') return value !== 0 && value !== 0n",
-    )
   })
 })
