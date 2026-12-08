@@ -47,6 +47,8 @@ const TARGETS = [
         await connection.end()
       }
     },
+    required: '-- AlterTable\nALTER TABLE `User` MODIFY `name` VARCHAR(191) NOT NULL;\n',
+    subject: 'MySQL',
     create: `CREATE DATABASE \`${APART}\``,
     drop: `DROP DATABASE IF EXISTS \`${APART}\``,
   },
@@ -77,6 +79,8 @@ const TARGETS = [
         await client.end()
       }
     },
+    required: '-- AlterTable\nALTER TABLE "User" ALTER COLUMN "name" SET NOT NULL;\n',
+    subject: `The PostgreSQL schema "${APART}"`,
     create: `CREATE SCHEMA "${APART}"`,
     drop: `DROP SCHEMA IF EXISTS "${APART}" CASCADE`,
   },
@@ -147,7 +151,7 @@ describe.each(TARGETS)('the Migrate page through the native schema engine on $na
       ['migrate', 'diff', '--from-schema', from, '--to-schema', to, '--script'],
       { cwd: state.dir, encoding: 'utf8' },
     )
-    expect({ status: written.status, err: written.stderr }).toMatchObject({ status: 0 })
+    expect(written.status, written.stderr).toBe(0)
     const sql = written.stdout
       .split('\n')
       .filter((line) => !line.startsWith('Loaded Prisma config'))
@@ -217,13 +221,19 @@ describe.each(TARGETS)('the Migrate page through the native schema engine on $na
     async () => {
       const status = await call('/api/migrate')
       expect(status.status).toBe(200)
-      expect(status.json).toMatchObject({
+      const { applied, ...history } = status.json as { applied: { name: string }[] }
+      expect(history).toStrictEqual({
+        migrationsDir: join(state.dir, 'migrations'),
         hasMigrationsTable: true,
         pending: [],
         failed: [],
+        edited: [],
+        divergence: null,
         drift: false,
         baselineNeeded: false,
+        missingFiles: [],
       })
+      expect(applied.map((migration) => migration.name)).toStrictEqual(['20260101000000_init'])
       const diff = await call('/api/migrate/diff')
       expect({ status: diff.status, drift: diff.json.drift }).toStrictEqual({
         status: 200,
@@ -239,7 +249,7 @@ describe.each(TARGETS)('the Migrate page through the native schema engine on $na
       expect((await call('/api/schema/reload', {})).status).toBe(200)
       const diff = await call('/api/migrate/diff')
       expect(diff.json.drift).toBe(true)
-      expect(String(diff.json.sql)).toMatch(/NOT NULL/u)
+      expect(diff.json.sql).toBe(target.required)
 
       const decisions = [
         { kind: 'not-null', modelName: 'User', field: 'name', choice: 'value', value: 'unknown' },
@@ -271,7 +281,10 @@ describe.each(TARGETS)('the Migrate page through the native schema engine on $na
         // A migration is an order, not a set: each step runs on what the one before it left.
         // oxlint-disable-next-line no-await-in-loop -- sequential by definition
         const applied = await call('/api/migrate/apply', { statements: step.statements })
-        expect(applied.json).toMatchObject({ ok: true })
+        expect({ ok: applied.json.ok, failedAt: applied.json.failedAt }).toStrictEqual({
+          ok: true,
+          failedAt: null,
+        })
       }
       const sql = steps
         .flatMap((step) => step.statements)
@@ -281,12 +294,27 @@ describe.each(TARGETS)('the Migrate page through the native schema engine on $na
       expect(created.status).toBe(200)
       const recorded = await call('/api/migrate/migrations/applied', { name: created.json.name })
       expect(recorded.status).toBe(200)
-      expect(recorded.json).toMatchObject({ pending: [], failed: [], drift: false })
+      const { applied, ...history } = recorded.json as { applied: { name: string }[] }
+      expect(history).toStrictEqual({
+        migrationsDir: join(state.dir, 'migrations'),
+        hasMigrationsTable: true,
+        pending: [],
+        failed: [],
+        edited: [],
+        divergence: null,
+        drift: false,
+        baselineNeeded: false,
+        missingFiles: [],
+      })
+      expect(applied.map((migration) => migration.name)).toStrictEqual([
+        '20260101000000_init',
+        created.json.name,
+      ])
 
       expect(Number(Object.values((await target.sql(state.url, nameless))[0] ?? {})[0])).toBe(0)
       const prismaStatus = prismaIn(['migrate', 'status'])
-      expect({ status: prismaStatus.status, out: prismaStatus.out }).toMatchObject({ status: 0 })
-      expect(prismaStatus.out).toContain('Database schema is up to date')
+      // `prisma migrate status` exits with 1 for a migration it has yet to apply.
+      expect(prismaStatus.status, prismaStatus.out).toBe(0)
       const left = prismaIn([
         'migrate',
         'diff',
@@ -295,7 +323,7 @@ describe.each(TARGETS)('the Migrate page through the native schema engine on $na
         'schema.prisma',
         '--exit-code',
       ])
-      expect({ status: left.status, out: left.out }).toMatchObject({ status: 0 })
+      expect(left.status, left.out).toBe(0)
     },
   )
 
@@ -317,7 +345,9 @@ describe.each(TARGETS)('the Migrate page through the native schema engine on $na
         const response = await fetch(`http://127.0.0.1:${port}/api/migrate`)
         const problem = (await response.json()) as { detail?: string }
         expect(response.status).toBe(503)
-        expect(problem.detail).toContain('PRISMA_SCHEMA_ENGINE_BINARY')
+        expect(problem.detail).toBe(
+          `${target.subject} is migrated through Prisma's native schema engine, which was not found: install \`@prisma/engines\` (it comes with \`prisma\`, and has to be allowed to run its install script), or name the binary with PRISMA_SCHEMA_ENGINE_BINARY.`,
+        )
       } finally {
         studio.kill()
       }

@@ -199,7 +199,7 @@ function pkTsType(
   scalarTypes: { readonly [k: string]: string },
 ) {
   const pkField = models.find((m) => m.name === modelName)?.fields.find((f) => f.isId)
-  return pkField ? (scalarTypes[pkField.type] ?? 'unknown') : 'string'
+  return pkField !== undefined ? (scalarTypes[pkField.type] ?? 'unknown') : 'string'
 }
 
 // Prisma's implicit join table: `_<relationName>`, FK columns "A"/"B" typed

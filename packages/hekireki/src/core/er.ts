@@ -10,7 +10,7 @@ import { getString, getStrings } from '../prisma/config.js'
 import { GeneratorConfigError } from './errors.js'
 
 function themeOf(options: GeneratorOptions) {
-  return getString(options.generator.config?.['theme']) === 'dark' ? 'dark' : 'light'
+  return getString(options.generator.config['theme']) === 'dark' ? 'dark' : 'light'
 }
 
 /**
@@ -122,7 +122,7 @@ function filesOf(options: GeneratorOptions, outputs: readonly string[] | undefin
 
 export function er(options: GeneratorOptions) {
   return Effect.gen(function* () {
-    const config = options.generator.config ?? {}
+    const config = options.generator.config
     const outputs = getStrings(config['outputs'])
     const files = yield* filesOf(options, outputs)
     // Every option belongs to a format, so the options a block may carry are the ones the

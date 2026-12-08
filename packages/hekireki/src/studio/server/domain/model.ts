@@ -150,9 +150,9 @@ export function keyFields(input: z.infer<typeof KeyFieldsInput>) {
   const composite = model.primaryKey ?? []
   if (composite.length > 0) return composite
   const id = model.fields.find((f) => f.isId)
-  if (id) return [id.name]
+  if (id !== undefined) return [id.name]
   const unique = model.fields.find((f) => f.isUnique && f.kind !== 'object')
-  return unique ? [unique.name] : []
+  return unique !== undefined ? [unique.name] : []
 }
 
 const TableNameInput = z.object({ model: Model }).readonly().meta({ description: 'A studio model' })
@@ -283,7 +283,7 @@ export function makeColumnValues(input: z.infer<typeof MakeColumnValuesInput>) {
   return Object.fromEntries(
     Object.entries(input.row).flatMap(([name, value]) => {
       const field = fields.get(name)
-      if (!field) return []
+      if (field === undefined) return []
       const stored = typeof value === 'string' ? (enumValues.get(name)?.get(value) ?? value) : value
       return [
         [

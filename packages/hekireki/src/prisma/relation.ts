@@ -131,7 +131,7 @@ export function mergeERRelations(models: readonly DMMF.Model[]): readonly ERRela
       const physical = inferredByKey.get(erKey(r))
       return [
         erKey(r),
-        physical ? ({ ...r, name: physical.name, origin: 'inferred' } as const) : r,
+        physical !== undefined ? ({ ...r, name: physical.name, origin: 'inferred' } as const) : r,
       ] as const
     }),
   ])

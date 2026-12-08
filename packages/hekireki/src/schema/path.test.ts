@@ -10,12 +10,6 @@ import { prismaSchemaPath } from './path.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 function project(files: Readonly<Record<string, string>>) {
   const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-schema-path-'))
   dirs.push(dir)
@@ -34,6 +28,12 @@ const MODEL = 'model User {\n  id Int @id\n}\n'
 
 // The schema Prisma itself reads when the command names none.
 describe('prismaSchemaPath', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('takes the schema prisma.config.ts names, from the directory of the config', async () => {
     const dir = project({
       'prisma.config.ts':

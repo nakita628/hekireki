@@ -1656,9 +1656,40 @@ model Tag {
     const { models, enums, indexes } = datamodelOf(result)
     const code = generateSingleFile(models, enums, indexes)
 
-    expect(code).toContain('nanoid_table = Table(\n    "_Nanoid",')
-    expect(code).toContain('secondary=nanoid_table')
-    expect(code).not.toMatch(/^nanoid = /mu)
+    expect(code)
+      .toBe(`from sqlalchemy import Column, ForeignKey, Index, Integer, MetaData, PrimaryKeyConstraint, Table, Text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+import nanoid
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+    type_annotation_map = {str: Text}
+
+nanoid_table = Table(
+    "_Nanoid",
+    Base.metadata,
+    Column("A", Text, ForeignKey("Link.id", ondelete="CASCADE", onupdate="CASCADE", name="_Nanoid_A_fkey"), nullable=False),
+    Column("B", Integer, ForeignKey("Tag.id", ondelete="CASCADE", onupdate="CASCADE", name="_Nanoid_B_fkey"), nullable=False),
+    PrimaryKeyConstraint("A", "B", name="_Nanoid_AB_pkey"),
+    Index("_Nanoid_B_index", "B"),
+)
+
+
+class Link(Base):
+    __tablename__ = "Link"
+
+    id: Mapped[str] = mapped_column(primary_key=True, default=lambda: nanoid.generate())
+
+    tags: Mapped[list["Tag"]] = relationship(secondary=nanoid_table, back_populates="links")
+
+class Tag(Base):
+    __tablename__ = "Tag"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+
+    links: Mapped[list["Link"]] = relationship(secondary=nanoid_table, back_populates="tags")
+`)
   })
 
   it('makes cuid(), cuid(2), nanoid() and nanoid(n) in the client, on keys and other columns', () => {
@@ -2327,19 +2358,34 @@ class Transfer(Base):
 
     const code = generateSingleFile(models)
     // Required: RESTRICT, which the session leaves to the database instead of nulling the key.
-    expect(code).toContain(
-      'buyer_id: Mapped[int] = mapped_column("buyerId", ForeignKey("accounts.id", ondelete="RESTRICT", onupdate="CASCADE", name="Order_buyerId_fkey"))',
-    )
-    expect(code).toContain(
-      'orders: Mapped[list["Order"]] = relationship(foreign_keys="Order.buyer_id", passive_deletes="all", back_populates="buyer")',
-    )
     // Optional: SET NULL, which is what the session does on its own.
-    expect(code).toContain(
-      'reviewer_id: Mapped[Optional[int]] = mapped_column("reviewerId", ForeignKey("accounts.id", ondelete="SET NULL", onupdate="CASCADE", name="Order_reviewerId_fkey"))',
-    )
-    expect(code).toContain(
-      'notes: Mapped[list["Order"]] = relationship(foreign_keys="Order.reviewer_id", back_populates="reviewer")',
-    )
+    expect(code).toBe(`from sqlalchemy import ForeignKey, MetaData
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from typing import Optional
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Account(Base):
+    __tablename__ = "accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+
+    orders: Mapped[list["Order"]] = relationship(foreign_keys="Order.buyer_id", passive_deletes="all", back_populates="buyer")
+    notes: Mapped[list["Order"]] = relationship(foreign_keys="Order.reviewer_id", back_populates="reviewer")
+
+class Order(Base):
+    __tablename__ = "Order"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    buyer_id: Mapped[int] = mapped_column("buyerId", ForeignKey("accounts.id", ondelete="RESTRICT", onupdate="CASCADE", name="Order_buyerId_fkey"))
+    reviewer_id: Mapped[Optional[int]] = mapped_column("reviewerId", ForeignKey("accounts.id", ondelete="SET NULL", onupdate="CASCADE", name="Order_reviewerId_fkey"))
+
+    buyer: Mapped["Account"] = relationship(foreign_keys=[buyer_id], back_populates="orders")
+    reviewer: Mapped[Optional["Account"]] = relationship(foreign_keys=[reviewer_id], back_populates="notes")
+`)
   })
 
   it('cascades a 1-1 delete in the session and leaves the rest to the database', () => {
@@ -2368,9 +2414,29 @@ class Transfer(Base):
       ]),
     ]
 
-    expect(generateSingleFile(models)).toContain(
-      'profile: Mapped[Optional["Profile"]] = relationship(cascade="all, delete", passive_deletes=True, back_populates="account")',
-    )
+    expect(generateSingleFile(models)).toBe(`from sqlalchemy import ForeignKey, MetaData
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Account(Base):
+    __tablename__ = "accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+
+    profile: Mapped[Optional["Profile"]] = relationship(cascade="all, delete", passive_deletes=True, back_populates="account")
+
+class Profile(Base):
+    __tablename__ = "Profile"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    account_id: Mapped[int] = mapped_column("accountId", ForeignKey("accounts.id", ondelete="CASCADE", onupdate="CASCADE", name="Profile_accountId_fkey"))
+
+    account: Mapped["Account"] = relationship(back_populates="profile")
+`)
   })
 
   // Prisma Client writes `ann.following.connect(bob)` as A = bob, B = ann: the field whose name
@@ -2433,10 +2499,23 @@ class Account(Base):
     ]
 
     const code = generateSingleFile(models)
-    expect(code).toContain('    data: Mapped[dict[str, Any]] = mapped_column(JSONB)\n')
-    expect(code).toContain(
-      '    extra: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB(none_as_null=True))\n',
-    )
+    expect(code).toBe(`from sqlalchemy import MetaData
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from typing import Any, Optional
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Row(Base):
+    __tablename__ = "Row"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    extra: Mapped[Optional[dict[str, Any]]] = mapped_column(JSONB(none_as_null=True))
+`)
   })
 })
 
@@ -3192,13 +3271,30 @@ model DailyErrors {
       }),
     )
     const code = generateSingleFile(models, enums, indexes, 'postgresql')
-    expect(code).toContain(
-      `id: Mapped[str] = mapped_column(primary_key=True, default="sso_config", server_default=text("'sso_config'"))`,
-    )
-    expect(code).toContain(
-      `team_id: Mapped[str] = mapped_column(primary_key=True, default="", server_default=text("''"))`,
-    )
-    expect(code).toMatch(/^from sqlalchemy import .*\btext\b/mu)
+    expect(code).toBe(`from sqlalchemy import MetaData, Text, text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from typing import Any
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+    type_annotation_map = {str: Text}
+
+
+class SSOConfig(Base):
+    __tablename__ = "SSOConfig"
+
+    id: Mapped[str] = mapped_column(primary_key=True, default="sso_config", server_default=text("'sso_config'"))
+    settings: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+class DailyErrors(Base):
+    __tablename__ = "DailyErrors"
+
+    date_: Mapped[str] = mapped_column("date", primary_key=True)
+    team_id: Mapped[str] = mapped_column(primary_key=True, default="", server_default=text("''"))
+    status_code: Mapped[str] = mapped_column(primary_key=True)
+`)
   })
 })
 
@@ -3220,7 +3316,18 @@ model Row {
       }),
     )
     const code = generateSingleFile(models, enums, indexes, 'postgresql')
-    expect(code).not.toMatch(/^from sqlalchemy import .*\btext\b/mu)
-    expect(code).not.toContain('server_default')
+    expect(code).toBe(`from sqlalchemy import MetaData
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={"pk": "%(table_name)s_pkey"})
+
+
+class Row(Base):
+    __tablename__ = "Row"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+`)
   })
 })

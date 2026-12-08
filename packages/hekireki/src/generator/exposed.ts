@@ -31,7 +31,7 @@ export function exposedFiles(
       .map((model) => entityFile(plan, model)),
     ...plan.manyToMany.map((m2m) => joinTableFile(plan, m2m)),
     ...datamodel.enums.map((e) => enumFile(plan, e)),
-    ...(support ? [support] : []),
+    ...(support === null ? [] : [support]),
     schemaFile(plan),
   ]
 }

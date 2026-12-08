@@ -54,11 +54,15 @@ describe('a self one-to-many declared list first', () => {
     expect(render(listFirst)).toStrictEqual(render(listLast))
   })
 
-  // drizzle lists a model's relations in declaration order, so only the join table is compared.
+  // drizzle lists a model's relations in declaration order, so the list-first schema is read whole.
   it('drizzle relates the list to the model, not to a join table', () => {
     const code = drizzleSchema(listFirst, 'postgresql', listFirst.indexes)
-    expect(code).not.toContain("'_Mgr'")
-    expect(code).toContain("reports: r.many.employee({ alias: 'Mgr' })")
+    expect(code).toBe(`import { foreignKey, integer, pgTable, serial } from 'drizzle-orm/pg-core'
+import { defineRelations } from 'drizzle-orm'
+
+export const employee = pgTable('Employee', { id: serial('id').primaryKey(), managerId: integer('managerId') }, (table) => [foreignKey({ name: 'Employee_managerId_fkey', columns: [table.managerId], foreignColumns: [table.id] }).onDelete('set null').onUpdate('cascade')])
+
+export const relations = defineRelations({ employee }, (r) => ({ employee: { reports: r.many.employee({ alias: 'Mgr' }), manager: r.one.employee({ from: r.employee.managerId, to: r.employee.id, alias: 'Mgr' }) } }))`)
   })
 })
 
@@ -73,33 +77,49 @@ describe('a self many-to-many', () => {
 
   it('gorm joins each end on its own column', () => {
     const code = generateGormModels(follow.models, follow.enums, follow.indexes)
-    expect(code).toContain(
-      'AFollowing []Employee `gorm:"many2many:_Follow;joinForeignKey:A;joinReferences:B"`',
-    )
-    expect(code).toContain(
-      'ZFollowers []Employee `gorm:"many2many:_Follow;joinForeignKey:B;joinReferences:A"`',
-    )
+    expect(code).toBe(`package model
+
+import "gorm.io/gorm/schema"
+
+var NamingStrategy = schema.NamingStrategy{SingularTable: true, NoLowerCase: true}
+
+type Employee struct {
+	ID         int        \`gorm:"column:id;primaryKey;autoIncrement;size:32" json:"id"\`
+	ZFollowers []Employee \`gorm:"many2many:_Follow;joinForeignKey:B;joinReferences:A"\`
+	AFollowing []Employee \`gorm:"many2many:_Follow;joinForeignKey:A;joinReferences:B"\`
+}
+
+func (Employee) TableName() string {
+	return "Employee"
+}
+`)
   })
 
   it('activerecord joins each end on its own column', () => {
     const [first] = activeRecordModelFiles(follow.models, follow.enums)
-    expect(first?.code).toContain(
-      'has_and_belongs_to_many :a_following, class_name: "Employee", join_table: "_Follow", foreign_key: "A",',
-    )
-    expect(first?.code).toContain(
-      'has_and_belongs_to_many :z_followers, class_name: "Employee", join_table: "_Follow", foreign_key: "B",',
-    )
+    expect(first?.code).toBe(`class Employee < ApplicationRecord
+  self.table_name = "Employee"
+
+  has_and_belongs_to_many :z_followers, class_name: "Employee", join_table: "_Follow", foreign_key: "B",
+                                        association_foreign_key: "A"
+  has_and_belongs_to_many :a_following, class_name: "Employee", join_table: "_Follow", foreign_key: "A",
+                                        association_foreign_key: "B"
+end
+`)
   })
 
   // Both columns point at Employee, so each end reads the join table `through` its own column.
   it('drizzle names the column each end reads', () => {
     const code = drizzleSchema(follow, 'postgresql', follow.indexes)
-    expect(code).toContain(
-      'employee: { zFollowers: r.many.employee({ from: r.employee.id.through(r.follow.B), to: r.employee.id.through(r.follow.A) }), aFollowing: r.many.employee({ from: r.employee.id.through(r.follow.A), to: r.employee.id.through(r.follow.B) }) }',
-    )
-    expect(code).toContain(
-      'follow: { employee: r.one.employee({ from: r.follow.A, to: r.employee.id, optional: false }), employee_: r.one.employee({ from: r.follow.B, to: r.employee.id, optional: false }) }',
-    )
+    expect(code)
+      .toBe(`import { foreignKey, index, integer, pgTable, primaryKey, serial } from 'drizzle-orm/pg-core'
+import { defineRelations } from 'drizzle-orm'
+
+export const employee = pgTable('Employee', { id: serial('id').primaryKey() })
+
+export const follow = pgTable('_Follow', { A: integer('A').notNull(), B: integer('B').notNull() }, (table) => [primaryKey({ name: '_Follow_AB_pkey', columns: [table.A, table.B] }), index('_Follow_B_index').on(table.B), foreignKey({ name: '_Follow_A_fkey', columns: [table.A], foreignColumns: [employee.id] }).onDelete('cascade').onUpdate('cascade'), foreignKey({ name: '_Follow_B_fkey', columns: [table.B], foreignColumns: [employee.id] }).onDelete('cascade').onUpdate('cascade')])
+
+export const relations = defineRelations({ employee, follow }, (r) => ({ employee: { zFollowers: r.many.employee({ from: r.employee.id.through(r.follow.B), to: r.employee.id.through(r.follow.A) }), aFollowing: r.many.employee({ from: r.employee.id.through(r.follow.A), to: r.employee.id.through(r.follow.B) }) }, follow: { employee: r.one.employee({ from: r.follow.A, to: r.employee.id, optional: false }), employee_: r.one.employee({ from: r.follow.B, to: r.employee.id, optional: false }) } }))`)
   })
 
   // `Related<Entity>` could name only one end, and the join table's two keys would both be
@@ -129,8 +149,36 @@ describe('a many-to-many between keys not named id', () => {
     })
     const { models, enums } = parsedDatamodel(result)
     const code = seaOrmFiles(models, enums).find((f) => f.fileName === 'post_to_tag.rs')?.code
-    expect(code).toContain('to = "super::post::Column::PostId"')
-    expect(code).toContain('to = "super::tag::Column::Slug"')
+    expect(code).toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "_PostToTag")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false, column_name = "A")]
+    pub post_id: i32,
+    #[sea_orm(primary_key, auto_increment = false, column_name = "B")]
+    pub tag_id: String,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::post::Entity",
+        from = "Column::PostId",
+        to = "super::post::Column::PostId"
+    )]
+    Post,
+    #[sea_orm(
+        belongs_to = "super::tag::Entity",
+        from = "Column::TagId",
+        to = "super::tag::Column::Slug"
+    )]
+    Tag,
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
   })
 })
 
@@ -170,38 +218,140 @@ model Post {
 
   it('gorm joins each model on its own key', () => {
     const code = generateGormModels(models, enums, indexes)
-    expect(code).toContain(
-      'type User struct {\n\tID    int    `gorm:"column:id;primaryKey;size:32" json:"id"`\n\tPosts []Post `gorm:"foreignKey:UserID;constraint:Post_userId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"`',
-    )
-    expect(code).toContain(
-      'type Team struct {\n\tID    int    `gorm:"column:id;primaryKey;size:32" json:"id"`\n\tPosts []Post `gorm:"foreignKey:TeamID;constraint:Post_teamId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"`',
-    )
+    expect(code).toBe(`package model
+
+type User struct {
+	ID    int    \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	Posts []Post \`gorm:"foreignKey:UserID;constraint:Post_userId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"\`
+}
+
+func (User) TableName() string {
+	return "User"
+}
+
+type Team struct {
+	ID    int    \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	Posts []Post \`gorm:"foreignKey:TeamID;constraint:Post_teamId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"\`
+}
+
+func (Team) TableName() string {
+	return "Team"
+}
+
+type Post struct {
+	ID     int   \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	TeamID int   \`gorm:"column:teamId;size:32;not null" json:"teamId"\`
+	UserID int   \`gorm:"column:userId;size:32;not null" json:"userId"\`
+	Team   *Team \`gorm:"belongsTo"\`
+	User   *User \`gorm:"belongsTo"\`
+}
+
+func (Post) TableName() string {
+	return "Post"
+}
+`)
   })
 
   it('activerecord joins each model on its own key', () => {
     const files = activeRecordModelFiles(models, enums)
-    expect(codeOf(files, 'user.rb')).toContain(
-      'has_many :posts, foreign_key: "userId", inverse_of: :user',
-    )
-    expect(codeOf(files, 'team.rb')).toContain(
-      'has_many :posts, foreign_key: "teamId", inverse_of: :team',
-    )
+    expect(codeOf(files, 'user.rb')).toBe(`class User < ApplicationRecord
+  self.table_name = "User"
+
+  has_many :posts, foreign_key: "userId", inverse_of: :user, dependent: :restrict_with_error
+end
+`)
+    expect(codeOf(files, 'team.rb')).toBe(`class Team < ApplicationRecord
+  self.table_name = "Team"
+
+  has_many :posts, foreign_key: "teamId", inverse_of: :team, dependent: :restrict_with_error
+end
+`)
   })
 
   it('ecto joins each model on its own key', () => {
     const files = ectoSchemaFiles(models, 'App', enums)
-    expect(codeOf(files, 'user.ex')).toContain(
-      'has_many(:posts, App.Post, foreign_key: :user_id, references: :id)',
-    )
-    expect(codeOf(files, 'team.ex')).toContain(
-      'has_many(:posts, App.Post, foreign_key: :team_id, references: :id)',
-    )
+    expect(codeOf(files, 'user.ex')).toBe(`defmodule App.User do
+  use Ecto.Schema
+
+  @primary_key false
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          posts: [App.Post.t()]
+        }
+
+  schema "User" do
+    field(:id, :integer, primary_key: true)
+    has_many(:posts, App.Post, foreign_key: :user_id, references: :id)
+  end
+end`)
+    expect(codeOf(files, 'team.ex')).toBe(`defmodule App.Team do
+  use Ecto.Schema
+
+  @primary_key false
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          posts: [App.Post.t()]
+        }
+
+  schema "Team" do
+    field(:id, :integer, primary_key: true)
+    has_many(:posts, App.Post, foreign_key: :team_id, references: :id)
+  end
+end`)
   })
 
   it('eloquent joins each model on its own key', () => {
     const files = eloquentModelFiles(models, 'App\\Models', enums)
-    expect(codeOf(files, 'User.php')).toContain("return $this->hasMany(Post::class, 'userId');")
-    expect(codeOf(files, 'Team.php')).toContain("return $this->hasMany(Post::class, 'teamId');")
+    expect(codeOf(files, 'User.php')).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Database\\Eloquent\\Relations\\HasMany;
+
+class User extends Model
+{
+    protected $table = 'User';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+    ];
+
+    public function posts(): HasMany
+    {
+        return $this->hasMany(Post::class, 'userId');
+    }
+}`)
+    expect(codeOf(files, 'Team.php')).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Database\\Eloquent\\Relations\\HasMany;
+
+class Team extends Model
+{
+    protected $table = 'Team';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+    ];
+
+    public function posts(): HasMany
+    {
+        return $this->hasMany(Post::class, 'teamId');
+    }
+}`)
   })
 })
 
@@ -248,13 +398,55 @@ model Post {
     const user = ectoSchemaFiles(datamodel.models, 'App', datamodel.enums, {
       provider: 'postgresql',
     }).find((f) => f.fileName === 'user.ex')
-    expect(user?.code).toContain('|> no_assoc_constraint(:posts, name: "Post_userId_fkey")')
+    expect(user?.code).toBe(`defmodule App.User do
+  use Ecto.Schema
+  import Ecto.Changeset
+
+  @primary_key false
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          posts: [App.Post.t()],
+          teams: [App.Team.t()]
+        }
+
+  schema "User" do
+    field(:id, :integer, primary_key: true)
+    has_many(:posts, App.Post, foreign_key: :user_id, references: :id)
+    has_many(:teams, App.Team, foreign_key: :owner_id, references: :id)
+  end
+
+  @spec changeset(t(), map()) :: Ecto.Changeset.t()
+  def changeset(user, attrs) do
+    user
+    |> cast(attrs, [:id])
+    |> validate_required([:id])
+    |> no_assoc_constraint(:posts, name: "Post_userId_fkey")
+  end
+end`)
   })
 
   it('dbml makes Post.team many-to-one, as Team.posts is a list', () => {
-    expect(dbmlContent(datamodel)).toContain(
-      'Ref Post_teamId_fk: Post.teamId > Team.id [delete: cascade]',
-    )
+    expect(dbmlContent(datamodel)).toBe(`Table User {
+  id Int [pk]
+}
+
+Table Team {
+  id Int [pk]
+  ownerId Int
+}
+
+Table Post {
+  id Int [pk]
+  teamId Int [not null]
+  userId Int [not null]
+}
+
+Ref Team_ownerId_fk: Team.ownerId > User.id
+
+Ref Post_teamId_fk: Post.teamId > Team.id [delete: cascade]
+
+Ref Post_userId_fk: Post.userId > User.id`)
   })
 })
 
@@ -289,11 +481,42 @@ model Tag {
     })
     const { models, enums, indexes } = parsedDatamodel(result)
     const code = djangoCode(models, enums, indexes, 'postgresql')
-    expect(code).toContain(
-      'a = models.ForeignKey("Post", on_delete=models.CASCADE, related_name="+", db_column="A", db_index=False)',
-    )
-    expect(code).toContain(
-      'b = models.ForeignKey("Tag", on_delete=models.CASCADE, related_name="+", db_column="B", db_index=False)',
-    )
+    expect(code).toBe(`from django.db import models
+
+
+class User(models.Model):
+    id = models.IntegerField(primary_key=True)
+
+    class Meta:
+        db_table = "User"
+
+
+class Post(models.Model):
+    id = models.IntegerField(primary_key=True)
+    tags: "models.ManyToManyField[Tag, Owner]" = models.ManyToManyField("Tag", through="Owner", related_name="posts")
+    user = models.ForeignKey("User", on_delete=models.RESTRICT, related_name="posts", db_column="userId", db_index=False)
+
+    class Meta:
+        db_table = "Post"
+
+
+class Tag(models.Model):
+    id = models.IntegerField(primary_key=True)
+
+    class Meta:
+        db_table = "Tag"
+
+
+class Owner(models.Model):
+    pk = models.CompositePrimaryKey("a_id", "b_id")
+    a = models.ForeignKey("Post", on_delete=models.CASCADE, related_name="+", db_column="A", db_index=False)
+    b = models.ForeignKey("Tag", on_delete=models.CASCADE, related_name="+", db_column="B", db_index=False)
+
+    class Meta:
+        db_table = "_owner"
+        indexes = [
+            models.Index(fields=["b"]),
+        ]
+`)
   })
 })

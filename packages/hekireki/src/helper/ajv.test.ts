@@ -371,21 +371,17 @@ export type OrderRelations = FromSchema<typeof OrderRelationsSchema>`)
 
   describe('edge cases', () => {
     it('all Prisma scalar types produce valid JSON Schema', () => {
-      const allTypes = [
-        'String',
-        'Int',
-        'Float',
-        'Boolean',
-        'DateTime',
-        'BigInt',
-        'Decimal',
-        'Json',
-        'Bytes',
-      ]
-      for (const t of allTypes) {
-        expect(PRISMA_TO_AJV[t]).toBeDefined()
-        expect(typeof PRISMA_TO_AJV[t]).toBe('string')
-      }
+      expect(PRISMA_TO_AJV).toStrictEqual({
+        String: "{ type: 'string' as const }",
+        Int: "{ type: 'integer' as const }",
+        Float: "{ type: 'number' as const }",
+        Boolean: "{ type: 'boolean' as const }",
+        DateTime: "{ type: 'string' as const, format: 'date-time' as const }",
+        BigInt: "{ type: 'integer' as const }",
+        Decimal: "{ type: 'number' as const }",
+        Json: '{}',
+        Bytes: "{ type: 'string' as const }",
+      })
     })
 
     it('generates schema with all optional fields (no required array)', () => {
@@ -430,8 +426,24 @@ export type OrderRelations = FromSchema<typeof OrderRelationsSchema>`)
         },
       ]
       const result = ajvSchemaCode(models, false)
-      expect(result).toContain('export const UserSchema')
-      expect(result).toContain('export const PostSchema')
+      expect(result).toBe(`export const UserSchema = {
+  type: 'object' as const,
+  properties: {
+    id: { type: 'string' as const },
+  },
+  required: ['id'] as const,
+  additionalProperties: false,
+} as const
+
+export const PostSchema = {
+  type: 'object' as const,
+  properties: {
+    id: { type: 'string' as const },
+    title: { type: 'string' as const },
+  },
+  required: ['id', 'title'] as const,
+  additionalProperties: false,
+} as const`)
     })
 
     it('relation returns null for empty relations', () => {
@@ -442,8 +454,14 @@ export type OrderRelations = FromSchema<typeof OrderRelationsSchema>`)
       const result = makeAjvRelations({ name: 'User' }, [
         { key: 'posts', targetModel: 'Post', isMany: true },
       ])
-      expect(result).not.toContain('export type')
-      expect(result).toContain('export const UserRelationsSchema')
+      expect(result).toBe(`export const UserRelationsSchema = {
+  type: 'object' as const,
+  properties: {
+    ...UserSchema.properties,
+    posts: { type: 'array' as const, items: PostSchema },
+  },
+  additionalProperties: false,
+} as const`)
     })
   })
 

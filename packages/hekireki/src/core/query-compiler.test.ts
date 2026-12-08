@@ -43,10 +43,6 @@ const HERE = import.meta.dirname
 
 const outside = mkdtempSync(path.join(tmpdir(), 'hekireki-query-compiler-'))
 
-afterAll(() => {
-  rmSync(outside, { recursive: true, force: true })
-})
-
 function compile(
   provider: 'postgresql' | 'mysql' | 'sqlite',
   schemaPath = HERE,
@@ -76,17 +72,37 @@ function assertFailure<A, E>(exit: Exit.Exit<A, E>): asserts exit is Exit.Failur
 }
 
 describe('compileQueries', () => {
+  afterAll(() => {
+    rmSync(outside, { recursive: true, force: true })
+  })
+
   it.each([
-    ['postgresql', 'SELECT "public"."User"."id", "public"."User"."email" FROM "public"."User"'],
-    ['mysql', 'SELECT `User`.`id`, `User`.`email` FROM `User`'],
-    ['sqlite', 'SELECT `main`.`User`.`id`, `main`.`User`.`email` FROM `main`.`User`'],
-  ] as const)('compiles every query on %s, with no database', async (provider, select) => {
+    [
+      'postgresql',
+      [
+        {
+          sql: 'SELECT "public"."User"."id", "public"."User"."email" FROM "public"."User" WHERE 1=1 OFFSET $1',
+          params: ['0'],
+        },
+      ],
+    ],
+    ['mysql', [{ sql: 'SELECT `User`.`id`, `User`.`email` FROM `User` WHERE 1=1', params: [] }]],
+    [
+      'sqlite',
+      [
+        {
+          sql: 'SELECT `main`.`User`.`id`, `main`.`User`.`email` FROM `main`.`User` WHERE 1=1 LIMIT ? OFFSET ?',
+          params: [-1, '0'],
+        },
+      ],
+    ],
+  ] as const)('compiles every query on %s, with no database', async (provider, statements) => {
     const exit = await compile(provider)
     assertSuccess(exit)
     const compiled = exit.value
     expect(compiled.every((query) => query.error === null)).toBe(true)
     const findMany = compiled.find((query) => query.example.code === 'await prisma.user.findMany()')
-    expect(findMany?.statements?.[0]?.sql.startsWith(select)).toBe(true)
+    expect(findMany?.statements).toStrictEqual(statements)
   })
 
   it('reads a relation with a query of its own, bound to the rows before', async () => {
@@ -126,6 +142,8 @@ describe('compileQueries', () => {
   it('fails where the schema has no @prisma/client to compile with', async () => {
     const exit = await compile('postgresql', path.join(outside, 'schema.prisma'))
     assertFailure(exit)
-    expect(String(exit.cause)).toContain('@prisma/client is not installed')
+    expect(String(exit.cause)).toBe(
+      'Cause([Fail(QueryCompilerError: @prisma/client is not installed where the schema is)])',
+    )
   })
 })

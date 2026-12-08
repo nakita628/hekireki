@@ -974,12 +974,41 @@ class Shift(models.Model):
       }),
     ]
     const code = djangoCode([makeModel('Visit', fields)], [], [], 'postgresql')
-    expect(code)
-      .toContain(`class AutoNowDateTimeField(models.DateTimeField):  # type: ignore[type-arg]
+    expect(code).toBe(`from datetime import datetime
+from typing import Any, TypeVar
+
+from django.db import models
+from django.utils import timezone
+
+
+class AutoNowDateTimeField(models.DateTimeField):  # type: ignore[type-arg]
     def stamp(self) -> datetime:
-        return now_milliseconds()`)
-    expect(code).toContain('    seen = AutoNowDateTimeField(auto_now=True)\n')
-    expect(code).not.toContain('UtcDateTimeField')
+        return now_milliseconds()
+
+    def pre_save(self, model_instance: models.Model, add: bool) -> Any:
+        if not self.auto_now:
+            return super().pre_save(model_instance, add)
+        value = self.stamp()
+        setattr(model_instance, self.attname, value)
+        return value
+
+
+${AUTO_NOW_QUERY_SET}
+
+
+def now_milliseconds() -> datetime:
+    now = timezone.now()
+    return now.replace(microsecond=now.microsecond // 1000 * 1000)
+
+
+class Visit(models.Model):
+    id = models.AutoField(primary_key=True)
+    seen = AutoNowDateTimeField(auto_now=True)
+    objects = AutoNowQuerySet.as_manager()
+
+    class Meta:
+        db_table = "Visit"
+`)
   })
 
   it('keeps a timestamptz as Django has it and holds every other DateTime in UTC', () => {
@@ -1032,11 +1061,28 @@ class Clock(models.Model):
       ...fields.slice(0, 2),
       makeField({ name: 'stamped', type: 'DateTime', nativeType: ['Timestamp', ['3']] }),
     ]
-    expect(djangoCode([makeModel('Clock', mysql)], [], [], 'mysql')).toContain(
-      `    plain = UtcDateTimeField()
+    expect(djangoCode([makeModel('Clock', mysql)], [], [], 'mysql'))
+      .toBe(`from datetime import datetime
+from datetime import timezone as dt_timezone
+from typing import Any
+
+from django.conf import settings
+from django.db import models
+from django.db.backends.base.base import BaseDatabaseWrapper
+from django.utils import timezone
+
+
+${UTC_DATETIME_FIELD}
+
+
+class Clock(models.Model):
+    id = models.AutoField(primary_key=True)
+    plain = UtcDateTimeField()
     stamped = UtcDateTimeField()
-`,
-    )
+
+    class Meta:
+        db_table = "Clock"
+`)
   })
 
   it('writes a String with no native type as CharField(max_length=191) on MySQL', () => {
@@ -1048,17 +1094,32 @@ class Clock(models.Model):
       makeField({ name: 'bio', type: 'String', nativeType: ['Text', []] }),
       makeField({ name: 'code', type: 'String', nativeType: ['VarChar', ['8']] }),
     ]
-    const body = `    id = models.CharField(max_length=191, primary_key=True, default=None)
+    expect(djangoCode([makeModel('User', fields)], [], [], 'mysql'))
+      .toBe(`from django.db import models
+
+
+class User(models.Model):
+    id = models.CharField(max_length=191, primary_key=True, default=None)
     email = models.CharField(max_length=191, null=True, unique=True)
     bio = models.TextField()
     code = models.CharField(max_length=8)
-`
-    expect(djangoCode([makeModel('User', fields)], [], [], 'mysql')).toContain(body)
-    expect(djangoCode([makeModel('User', fields)], [], [], 'postgresql')).toContain(
-      `    id = models.TextField(primary_key=True, default=None)
+
+    class Meta:
+        db_table = "User"
+`)
+    expect(djangoCode([makeModel('User', fields)], [], [], 'postgresql'))
+      .toBe(`from django.db import models
+
+
+class User(models.Model):
+    id = models.TextField(primary_key=True, default=None)
     email = models.TextField(null=True, unique=True)
-`,
-    )
+    bio = models.TextField()
+    code = models.CharField(max_length=8)
+
+    class Meta:
+        db_table = "User"
+`)
   })
 
   it('handles BigInt, Decimal, DateTime and escaped string defaults', () => {
@@ -2706,8 +2767,27 @@ class OrgProfile(models.Model):
     ]
 
     const code = djangoCode(models)
-    expect(code).toContain('    id = models.AutoField(primary_key=True)\n')
-    expect(code).toContain('    id = models.TextField(primary_key=True, default=cuid_str)\n')
+    expect(code).toBe(`import cuid  # type: ignore[import-untyped, unused-ignore]
+from django.db import models
+
+
+def cuid_str() -> str:
+    return str(cuid.cuid())
+
+
+class Counter(models.Model):
+    id = models.AutoField(primary_key=True)
+
+    class Meta:
+        db_table = "Counter"
+
+
+class Token(models.Model):
+    id = models.TextField(primary_key=True, default=cuid_str)
+
+    class Meta:
+        db_table = "Token"
+`)
   })
 
   it('escapes keywords used as enum value names with a trailing underscore', () => {
@@ -3379,13 +3459,45 @@ model CalendarCache {
   @@id([credentialId, key])
 }
 `)
-    expect(code).toContain(
-      '    public_typebot = models.ForeignKey("PublicTypebot", on_delete=models.CASCADE, related_name="caches", db_column="publicTypebotId", db_index=False)',
-    )
     // Prisma's implicit action follows the key too: Restrict, not SetNull, over a required column.
-    expect(code).toContain(
-      '    credential = models.ForeignKey("Credential", on_delete=models.RESTRICT, related_name="caches", db_column="credentialId", db_index=False)',
-    )
+    expect(code).toBe(`from django.db import models
+
+
+class PublicTypebot(models.Model):
+    id = models.TextField(primary_key=True, default=None)
+
+    class Meta:
+        db_table = "PublicTypebot"
+
+
+class RuntimeMediaIdCache(models.Model):
+    pk = models.CompositePrimaryKey("public_typebot_id", "provider", "url")
+    provider = models.TextField()
+    url = models.TextField()
+    public_typebot = models.ForeignKey("PublicTypebot", on_delete=models.CASCADE, related_name="caches", db_column="publicTypebotId", db_index=False)
+
+    class Meta:
+        db_table = "RuntimeMediaIdCache"
+        constraints = [
+            models.UniqueConstraint(fields=["public_typebot", "provider", "url"], name="RuntimeMediaIdCache_publicTypebotId_provider_url_key"),
+        ]
+
+
+class Credential(models.Model):
+    id = models.IntegerField(primary_key=True)
+
+    class Meta:
+        db_table = "Credential"
+
+
+class CalendarCache(models.Model):
+    pk = models.CompositePrimaryKey("credential_id", "key")
+    credential = models.ForeignKey("Credential", on_delete=models.RESTRICT, related_name="caches", db_column="credentialId", db_index=False)
+    key = models.TextField()
+
+    class Meta:
+        db_table = "CalendarCache"
+`)
   })
 
   // TextChoices is a str: a member named `replace` assigns a string over str.replace, which mypy
@@ -3403,17 +3515,22 @@ model Script {
   mode Mode @default(replace)
 }
 `)
-    expect(code).toContain(
-      [
-        'class Mode(models.TextChoices):',
-        '    replace_ = "replace"',
-        '    center_ = "center"',
-        '    plain = "plain"',
-      ].join('\n'),
-    )
-    expect(code).toContain(
-      '    mode = models.TextField(choices=Mode.choices, default=Mode.replace_)',
-    )
+    expect(code).toBe(`from django.db import models
+
+
+class Mode(models.TextChoices):
+    replace_ = "replace"
+    center_ = "center"
+    plain = "plain"
+
+
+class Script(models.Model):
+    id = models.IntegerField(primary_key=True)
+    mode = models.TextField(choices=Mode.choices, default=Mode.replace_)
+
+    class Meta:
+        db_table = "Script"
+`)
   })
 
   // postiz's mastra_messages: the map: names are too long for Django, so both indexes would be
@@ -3429,13 +3546,30 @@ model mastra_messages {
   @@index([thread_id, createdAt(sort: Desc)], map: "mastra_messages_thread_id_createdat_idx")
 }
 `)
-    expect(code).toContain(
-      [
-        '        indexes = [',
-        '            models.Index(fields=["thread_id", "-created_at"]),',
-        '        ]',
-      ].join('\n'),
-    )
+    expect(code).toBe(`from datetime import datetime
+from datetime import timezone as dt_timezone
+from typing import Any
+
+from django.conf import settings
+from django.db import models
+from django.db.backends.base.base import BaseDatabaseWrapper
+from django.utils import timezone
+
+
+${UTC_DATETIME_FIELD}
+
+
+class MastraMessages(models.Model):
+    id = models.TextField(primary_key=True, default=None)
+    thread_id = models.TextField()
+    created_at = UtcDateTimeField(db_column="createdAt")
+
+    class Meta:
+        db_table = "mastra_messages"
+        indexes = [
+            models.Index(fields=["thread_id", "-created_at"]),
+        ]
+`)
   })
 })
 

@@ -1287,13 +1287,11 @@ describe('helper/dbml', () => {
               isGenerated: false,
               isUpdatedAt: false,
             },
-            ...[
-              'PostToUser',
-              'PostSetNullToUser',
-              'PostSetDefaultToUser',
-              'PostNoActionToUser',
-              'PostRestrictToUser',
-            ].map(postsFieldDmmf),
+            postsFieldDmmf('PostToUser', 0),
+            postsFieldDmmf('PostSetNullToUser', 1),
+            postsFieldDmmf('PostSetDefaultToUser', 2),
+            postsFieldDmmf('PostNoActionToUser', 3),
+            postsFieldDmmf('PostRestrictToUser', 4),
           ],
           primaryKey: null,
           uniqueFields: [],
@@ -1519,13 +1517,11 @@ describe('helper/dbml', () => {
           name: 'User',
           fields: [
             makeField({ name: 'id', type: 'String', isId: true }),
-            ...[
-              'CascadePostToUser',
-              'SetNullPostToUser',
-              'SetDefaultPostToUser',
-              'NoActionPostToUser',
-              'RestrictPostToUser',
-            ].map(postsField),
+            postsField('CascadePostToUser', 0),
+            postsField('SetNullPostToUser', 1),
+            postsField('SetDefaultPostToUser', 2),
+            postsField('NoActionPostToUser', 3),
+            postsField('RestrictPostToUser', 4),
           ],
         }),
         makeModel({
@@ -1834,7 +1830,9 @@ describe('helper/dbml', () => {
         'Ref _tagging_A_fk: _tagging.A > Post.id [delete: cascade, update: cascade]',
         'Ref _tagging_B_fk: _tagging.B > Tag.tag_id [delete: cascade, update: cascade]',
       ])
-      expect(makeTables(models).at(-1)).toContain('  A Int [not null]\n  B String')
+      expect(makeTables(models).at(-1)).toBe(
+        'Table _tagging {\n  A Int [not null]\n  B String [not null]\n\n  indexes {\n    (A, B) [unique]\n    B\n  }\n}',
+      )
     })
 
     it('points both columns of a self-relation at the same table, once', () => {
@@ -1983,21 +1981,23 @@ describe('helper/dbml', () => {
     })
 
     it('writes columns under their @map names', () => {
-      expect(makeTables([user], [role])[0]).toContain('  created_at DateTime [not null]')
+      expect(makeTables([user], [role])[0]).toBe(
+        "Table users {\n  id Int [pk]\n  created_at DateTime [not null]\n  visibility visibility_level [default: 'link_only', not null]\n}",
+      )
     })
 
     it('writes an enum, its values, and a column of it under their mapped names', () => {
       expect(makeEnums([role])).toStrictEqual([
         'Enum visibility_level {\n  public\n  link_only\n  DRAFT\n}',
       ])
-      expect(makeTables([user], [role])[0]).toContain(
-        "  visibility visibility_level [default: 'link_only', not null]",
+      expect(makeTables([user], [role])[0]).toBe(
+        "Table users {\n  id Int [pk]\n  created_at DateTime [not null]\n  visibility visibility_level [default: 'link_only', not null]\n}",
       )
     })
 
     it('writes the columns of a composite key or unique under their @map names', () => {
-      expect(makeTables([post], [])[0]).toContain(
-        '  indexes {\n    (tenant_id, slug) [pk]\n    (tenant_id, author_id) [unique]\n  }',
+      expect(makeTables([post], [])[0]).toBe(
+        'Table posts {\n  tenant_id Int [not null]\n  slug String [not null]\n  author_id Int [not null]\n\n  indexes {\n    (tenant_id, slug) [pk]\n    (tenant_id, author_id) [unique]\n  }\n}',
       )
     })
 

@@ -219,10 +219,15 @@ describe('makeConversions on PostgreSQL', () => {
       column: field('Int'),
       existing: held('bigint'),
     })
-    expect(range).toMatchObject({
-      what: 'values outside Int (-2147483648 to 2147483647)',
-      condition: '("x" < -2147483648 OR "x" > 2147483647)',
+    expect(range).toStrictEqual({
       bounds: { min: '-2147483648', max: '2147483647' },
+      length: null,
+      kind: 'value-out-of-range',
+      severity: 'blocking',
+      what: 'values outside Int (-2147483648 to 2147483647)',
+      unit: 'value',
+      hint: 'Move or clamp them, or keep the wider type, before the type changes.',
+      condition: '("x" < -2147483648 OR "x" > 2147483647)',
     })
     const decimal = makeConversions({
       dialect,
@@ -246,10 +251,15 @@ describe('makeConversions on PostgreSQL', () => {
       column: field('String', { nativeType: ['VarChar', ['10']] }),
       existing: held('text'),
     })
-    expect(length).toMatchObject({
-      what: 'values longer than 10 characters',
-      condition: 'CHAR_LENGTH("x") > 10',
+    expect(length).toStrictEqual({
+      bounds: null,
       length: 10,
+      kind: 'value-too-long',
+      severity: 'blocking',
+      what: 'values longer than 10 characters',
+      unit: 'value',
+      hint: 'Shorten them, or keep the column wider, before the type changes.',
+      condition: 'CHAR_LENGTH("x") > 10',
     })
   })
 })

@@ -49,8 +49,8 @@ type Target = {
   readonly port: number
   /** Whether Studio can ask a schema engine of this database: the wasm one, or the native one on its URL. */
   readonly migratable: boolean
-  /** What the migration for the added field looks like on this database. */
-  readonly added: RegExp
+  /** The statement that adds the field on this database, as the schema engine writes it. */
+  readonly added: string
   readonly drop: (url: string) => Promise<void>
 }
 
@@ -75,7 +75,7 @@ const TARGETS: readonly Target[] = [
     },
     port: 5921,
     migratable: true,
-    added: /ALTER TABLE "User" ADD COLUMN\s+"nickname" TEXT/u,
+    added: 'ALTER TABLE "User" ADD COLUMN     "nickname" TEXT',
     drop: async (url) => {
       const client = new Client({ connectionString: url })
       await client.connect()
@@ -105,7 +105,7 @@ const TARGETS: readonly Target[] = [
     },
     port: 5922,
     migratable: true,
-    added: /ALTER TABLE `User` ADD COLUMN `nickname` VARCHAR\(191\)/u,
+    added: 'ALTER TABLE `User` ADD COLUMN `nickname` VARCHAR(191) NULL',
     drop: async (url) => {
       const connection = await mysql.createConnection(url)
       try {
@@ -273,7 +273,18 @@ describe.each(TARGETS)('the Migrate page on $dialect', (target) => {
       expect(diff.json.drift).toBe(false)
       const status = await call('/api/migrate')
       expect(status.status).toBe(200)
-      expect(status.json).toMatchObject({ drift: false, pending: [], applied: [] })
+      expect(status.json).toStrictEqual({
+        migrationsDir: join(state.dir, 'migrations'),
+        hasMigrationsTable: false,
+        applied: [],
+        pending: [],
+        failed: [],
+        edited: [],
+        divergence: null,
+        drift: false,
+        baselineNeeded: false,
+        missingFiles: [],
+      })
     },
   )
 
@@ -288,21 +299,23 @@ describe.each(TARGETS)('the Migrate page on $dialect', (target) => {
       const diff = await call('/api/migrate/diff')
       expect(diff.status).toBe(200)
       expect(diff.json.drift).toBe(true)
-      const sql = String(diff.json.sql)
-      expect(sql).toMatch(target.added)
       // Only the added column: nothing else of the schema is seen as different.
-      expect(sql.match(/ALTER TABLE|CREATE TABLE|DROP TABLE/gu)).toHaveLength(1)
+      expect(diff.json.sql).toBe(`-- AlterTable\n${target.added};\n`)
 
       const planned = await call('/api/migrate/plan', { name: 'nickname' })
       expect(planned.status).toBe(200)
       const steps = planned.json.steps as { statements: string[]; destructive: boolean }[]
       expect(steps).toHaveLength(1)
       expect(steps[0]?.destructive).toBe(false)
-      expect(steps[0]?.statements[0]).toMatch(target.added)
+      expect(steps[0]?.statements).toStrictEqual([target.added])
 
       // And it runs, leaving the database in step with the schema again.
       const applied = await call('/api/migrate/apply', { statements: steps[0]?.statements ?? [] })
-      expect(applied.json).toMatchObject({ ok: true, failedAt: null })
+      expect(applied.json).toStrictEqual({
+        results: [{ sql: target.added, affected: 0, error: null }],
+        failedAt: null,
+        ok: true,
+      })
       const after = await call('/api/migrate/diff')
       expect(after.json.drift).toBe(false)
 
@@ -356,7 +369,18 @@ describe.each(TARGETS)('the Migrate page on $dialect', (target) => {
           'DELETE FROM "User"',
         ],
       })
-      expect(wrecked.json).toMatchObject({ ok: true })
+      expect(wrecked.json).toStrictEqual({
+        results: [
+          { sql: 'DROP TABLE "Post"', affected: 0, error: null },
+          { sql: 'ALTER TABLE "User" DROP COLUMN "email"', affected: 0, error: null },
+          { sql: 'ALTER TABLE "User" ALTER COLUMN "role" DROP DEFAULT', affected: 0, error: null },
+          { sql: 'ALTER TABLE "User" ALTER COLUMN "role" TYPE text', affected: 0, error: null },
+          { sql: 'DROP TYPE "Role"', affected: 0, error: null },
+          { sql: 'DELETE FROM "User"', affected: 2, error: null },
+        ],
+        failedAt: null,
+        ok: true,
+      })
       expect((await call('/api/migrate/diff')).json.drift).toBe(true)
 
       const restored = await call('/api/migrate/backups/restore', { name })
@@ -419,8 +443,9 @@ describe.each(TARGETS)('the Migrate page on $dialect', (target) => {
       expect(restored.status).not.toBe(200)
       // Why is in the problem's errors: what PostgreSQL said of the view that depends on the table.
       const [why] = restored.json.errors as { message: string }[]
-      expect(why?.message).toContain('nothing was changed')
-      expect(why?.message).toContain('other objects depend on it')
+      expect(why.message).toBe(
+        'The backup could not be restored, and nothing was changed: cannot drop table "User" because other objects depend on it',
+      )
       // And nothing was: the rows are still gone, and the view is still there.
       expect(await sql(`SELECT COUNT(*)::int AS "rows" FROM "User"`)).toStrictEqual([{ rows: 0 }])
       expect(await sql(`SELECT COUNT(*)::int AS "rows" FROM "Emails"`)).toStrictEqual([{ rows: 0 }])
@@ -464,23 +489,43 @@ describe.each(TARGETS)('the Migrate page on $dialect', (target) => {
       const steps = planned.json.steps as { kind: string; statements: string[] }[]
       const [fix, ...migration] = steps
       // Seven rows in threes: three statements that take a batch each, and one that takes the rest.
-      expect(fix?.kind).toBe('fix')
-      expect(fix?.statements).toHaveLength(4)
-      expect(fix?.statements[0]).toContain('WHERE ctid IN (SELECT ctid FROM')
-      expect(fix?.statements[0]).toContain('LIMIT 3)')
+      expect(fix.kind).toBe('fix')
+      const batch = `UPDATE "User" SET "name" = 'unknown' WHERE ctid IN (SELECT ctid FROM "User" WHERE "name" IS NULL LIMIT 3)`
+      const remainder = `UPDATE "User" SET "name" = 'unknown' WHERE "name" IS NULL`
+      expect(fix.statements).toStrictEqual([batch, batch, batch, remainder])
 
       const nameless = `SELECT COUNT(*)::int AS "rows" FROM "User" WHERE "name" IS NULL`
-      const first = await call('/api/migrate/apply', { statements: fix?.statements.slice(0, 1) })
-      expect(first.json).toMatchObject({ ok: true })
+      const first = await call('/api/migrate/apply', { statements: fix.statements.slice(0, 1) })
+      expect(first.json).toStrictEqual({
+        results: [{ sql: batch, affected: 3, error: null }],
+        failedAt: null,
+        ok: true,
+      })
       expect(await sql(nameless)).toStrictEqual([{ rows: 4 }])
-      const rest = await call('/api/migrate/apply', { statements: fix?.statements.slice(1) })
-      expect(rest.json).toMatchObject({ ok: true })
+      const rest = await call('/api/migrate/apply', { statements: fix.statements.slice(1) })
+      expect(rest.json).toStrictEqual({
+        results: [
+          { sql: batch, affected: 3, error: null },
+          { sql: batch, affected: 1, error: null },
+          { sql: remainder, affected: 0, error: null },
+        ],
+        failedAt: null,
+        ok: true,
+      })
       expect(await sql(nameless)).toStrictEqual([{ rows: 0 }])
       for (const step of migration) {
         // A migration is an order, not a set: each step runs on what the one before it left.
         // oxlint-disable-next-line no-await-in-loop -- sequential by definition
         const applied = await call('/api/migrate/apply', { statements: step.statements })
-        expect(applied.json).toMatchObject({ ok: true })
+        expect(applied.json).toStrictEqual({
+          results: step.statements.map((statement) => ({
+            sql: statement,
+            affected: 0,
+            error: null,
+          })),
+          failedAt: null,
+          ok: true,
+        })
       }
       expect((await call('/api/migrate/diff')).json.drift).toBe(false)
 

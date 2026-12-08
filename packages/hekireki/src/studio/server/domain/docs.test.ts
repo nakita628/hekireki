@@ -115,9 +115,30 @@ describe('makeDocs', () => {
       .find((t) => t.name === 'UserCreateInput')
       ?.fields.find((f) => f.name === 'role')
     expect(role?.types).toStrictEqual([{ type: 'Role', isList: false, location: 'enumTypes' }])
-    expect(docs.outputTypes.slice(0, 2).map((t) => t.name)).toStrictEqual(['User', 'Post'])
-    expect(docs.outputTypes.map((t) => t.name)).not.toContain('Query')
-    expect(docs.outputTypes.map((t) => t.name)).not.toContain('Mutation')
+    expect(docs.outputTypes.map((t) => t.name)).toStrictEqual([
+      'User',
+      'Post',
+      'CreateManyUserAndReturnOutputType',
+      'UpdateManyUserAndReturnOutputType',
+      'CreateManyPostAndReturnOutputType',
+      'UpdateManyPostAndReturnOutputType',
+      'AggregateUser',
+      'UserGroupByOutputType',
+      'AggregatePost',
+      'PostGroupByOutputType',
+      'AffectedRowsOutput',
+      'UserCountOutputType',
+      'UserCountAggregateOutputType',
+      'UserAvgAggregateOutputType',
+      'UserSumAggregateOutputType',
+      'UserMinAggregateOutputType',
+      'UserMaxAggregateOutputType',
+      'PostCountAggregateOutputType',
+      'PostAvgAggregateOutputType',
+      'PostSumAggregateOutputType',
+      'PostMinAggregateOutputType',
+      'PostMaxAggregateOutputType',
+    ])
     const user = docs.outputTypes.find((t) => t.name === 'User')
     expect(user?.fields.find((f) => f.name === 'email')).toStrictEqual({
       name: 'email',
@@ -130,8 +151,14 @@ describe('makeDocs', () => {
     const docs = docsOf(SCHEMA)
     expect(docs.enumTypes[0]).toStrictEqual({ name: 'Role', values: ['ADMIN', 'VIEWER'] })
     const names = docs.enumTypes.map((t) => t.name)
-    expect(names).toContain('SortOrder')
-    expect(names).toContain('UserScalarFieldEnum')
+    expect(names).toStrictEqual([
+      'Role',
+      'TransactionIsolationLevel',
+      'UserScalarFieldEnum',
+      'PostScalarFieldEnum',
+      'SortOrder',
+      'QueryMode',
+    ])
     // Every non-scalar type the models and operations mention has a section to link to.
     const sections = new Set([
       ...docs.inputTypes.map((t) => t.name),

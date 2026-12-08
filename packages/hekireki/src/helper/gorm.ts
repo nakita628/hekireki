@@ -53,10 +53,9 @@ const GORM_NATIVE_FIXED: { [k: string]: string } = {
 const GORM_NATIVE_TEMPORAL = new Set(['Timestamp', 'Timestamptz', 'DateTime', 'Time', 'Timetz'])
 
 function resolveNativeType(field: DMMF.Field) {
-  if (!field.nativeType) return null
+  if (field.nativeType === undefined || field.nativeType === null) return null
 
-  const [nativeName, nativeArgs] = field.nativeType
-  const args = nativeArgs ?? []
+  const [nativeName, args] = field.nativeType
 
   if (nativeName === 'VarChar' || nativeName === 'Char') {
     return args.length > 0 ? `varchar(${args[0]})` : null
@@ -142,7 +141,7 @@ function getAssociations(
 }
 
 function formatGoDefault(def: DMMF.Field['default'], type: string, kind: DMMF.FieldKind) {
-  if (def === undefined || def === null) return null
+  if (def === undefined) return null
   if (typeof def === 'boolean') return def ? 'true' : 'false'
   if (typeof def === 'number') return String(def)
   if (typeof def !== 'string') return null
@@ -272,7 +271,7 @@ function primaryKeyTags(field: DMMF.Field, isPk: boolean, provider: string | und
 // @unique String fails AutoMigrate).
 function isMysqlDefaultString(field: DMMF.Field, provider: string | undefined) {
   if (provider !== 'mysql' || field.type !== 'String' || field.kind !== 'scalar') return false
-  return !field.isList && !field.nativeType
+  return !field.isList && (field.nativeType === undefined || field.nativeType === null)
 }
 
 // The column Prisma Migrate makes on PostgreSQL where GORM's postgres driver would make another:
@@ -324,9 +323,9 @@ const LIST_NATIVE_NAMES: { readonly [name: string]: string } = {
  * An enum list is read and written as text, as an enum is.
  */
 function scalarListColumnType(field: DMMF.Field, provider: string | undefined) {
-  if (field.nativeType) {
+  if (field.nativeType !== undefined && field.nativeType !== null) {
     const [name, args] = field.nativeType
-    const params = (args ?? []).length > 0 ? `(${(args ?? []).join(',')})` : ''
+    const params = args.length > 0 ? `(${args.join(',')})` : ''
     return `${LIST_NATIVE_NAMES[name] ?? name.toLowerCase()}${params}[]`
   }
   if (field.kind === 'enum') return 'text[]'
@@ -361,7 +360,7 @@ function sizeTag(field: DMMF.Field, provider: string | undefined) {
     field.kind === 'scalar' &&
     field.type === 'Int' &&
     !field.isList &&
-    !field.nativeType
+    (field.nativeType === undefined || field.nativeType === null)
     ? 'size:32'
     : null
 }
@@ -568,7 +567,9 @@ function goFieldNames(model: DMMF.Model) {
 // The Go name of a field of the named model.
 function goFieldNameIn(models: readonly DMMF.Model[], modelName: string, fieldName: string) {
   const model = models.find((m) => m.name === modelName)
-  return (model ? goFieldNames(model).get(fieldName) : undefined) ?? goFieldName(fieldName)
+  return (
+    (model !== undefined ? goFieldNames(model).get(fieldName) : undefined) ?? goFieldName(fieldName)
+  )
 }
 
 function goModelName(name: string) {
@@ -986,8 +987,8 @@ export function generateModelStruct(
   // A model with no @id or @@id is keyed by its first unique fields, as a composite key is: GORM
   // needs a primary key to load an association, and the other models name this one.
   const idField = model.fields.find((f) => f.isId)
-  const compositePkFieldNames = new Set(idField ? [] : primaryKeyFields(model))
-  const isCompositePk = !idField && compositePkFieldNames.size > 0
+  const compositePkFieldNames = new Set(idField !== undefined ? [] : primaryKeyFields(model))
+  const isCompositePk = idField === undefined && compositePkFieldNames.size > 0
 
   const associations = getAssociations(model, allModels, provider)
 

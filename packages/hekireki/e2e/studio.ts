@@ -143,7 +143,7 @@ export function editorOf(page: Page) {
         // Monaco positions lines absolutely and renders spaces as no-break spaces.
         .map((node) => ({
           top: Number.parseInt(node instanceof HTMLElement ? node.style.top : '0', 10),
-          text: (node.textContent ?? '').replaceAll(' ', ' '),
+          text: node.textContent.replaceAll(' ', ' '),
         }))
         .toSorted((a, b) => a.top - b.top)
         .map((line) => line.text),

@@ -11,12 +11,6 @@ import { er } from './er.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 function tmp() {
   const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-er-'))
   dirs.push(dir)
@@ -82,50 +76,74 @@ function failure(exit: Exit.Exit<unknown, { readonly message: string }>) {
   return Exit.isFailure(exit) ? String(exit.cause) : ''
 }
 
+const MERMAID = '```mermaid\nerDiagram\n    User {\n        int id PK\n    }\n```'
+
+const DBML = 'Table User {\n  id Int [pk]\n}'
+
+const SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="160" viewBox="0 0 420 160">
+<defs>
+<pattern id="dots" x="-0.7" y="-0.7" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="0.7" cy="0.7" r="0.7" fill="#d4d4dc"/></pattern>
+<filter id="node-shadow" x="-5%" y="-5%" width="110%" height="115%"><feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#000000" flood-opacity="0.08"/></filter>
+</defs>
+<rect x="0" y="0" width="420" height="160" fill="#f7f8fb"/>
+<rect x="0" y="0" width="420" height="160" fill="url(#dots)"/>
+<g class="model-node"><clipPath id="node-clip-0"><rect x="40" y="40" width="340" height="74" rx="8"/></clipPath><rect x="40" y="40" width="340" height="74" rx="8" fill="#ffffff" stroke="#cfd3e0" filter="url(#node-shadow)"/><rect x="40" y="40" width="340" height="36" fill="#1f2233" clip-path="url(#node-clip-0)"/><text x="50" y="62.68" font-family="ui-monospace, SF Mono, Menlo, Consolas, Liberation Mono, DejaVu Sans Mono, monospace" font-size="13" font-weight="700" fill="#f4f5fa">User</text><g transform="translate(50 89.5) scale(0.46)" fill="none" stroke="#b45309" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></g><text x="67" y="99.32" font-family="ui-monospace, SF Mono, Menlo, Consolas, Liberation Mono, DejaVu Sans Mono, monospace" font-size="12" fill="#16181f">id</text><text x="370" y="98.96" font-family="ui-monospace, SF Mono, Menlo, Consolas, Liberation Mono, DejaVu Sans Mono, monospace" font-size="11" text-anchor="end" fill="#6b7084">Int</text></g>
+</svg>`
+
+const PNG_SIGNATURE = '\u0089PNG\r\n\u001A\n'
+
 describe('er', () => {
-  it.each([
-    ['er.md', '```mermaid'],
-    ['schema.dbml', 'Table User {'],
-  ])('writes %s from the extension it was given', async (name, marker) => {
-    const dir = tmp()
-    const file = path.join(dir, name)
-    expect(Exit.isSuccess(await run(file))).toBe(true)
-    expect(readFileSync(file, 'utf8')).toContain(marker)
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it.each([
-    ['er.svg', '<svg'],
-    ['er.png', 'PNG'],
-  ])('draws %s from the extension it was given', async (name, marker) => {
+    ['er.md', MERMAID],
+    ['schema.dbml', DBML],
+    ['er.svg', SVG],
+  ])('writes %s from the extension it was given', async (name, expected) => {
     const dir = tmp()
     const file = path.join(dir, name)
     expect(Exit.isSuccess(await run(file))).toBe(true)
-    expect(readFileSync(file, 'latin1').slice(0, 8)).toContain(marker)
+    expect(readFileSync(file, 'utf8')).toBe(expected)
+  })
+
+  it('draws er.png from the extension it was given', async () => {
+    const dir = tmp()
+    const file = path.join(dir, 'er.png')
+    expect(Exit.isSuccess(await run(file))).toBe(true)
+    expect(readFileSync(file, 'latin1').slice(0, 8)).toBe(PNG_SIGNATURE)
   })
 
   it('takes the extension however it is cased', async () => {
     const dir = tmp()
     const file = path.join(dir, 'ER.DBML')
     expect(Exit.isSuccess(await run(file))).toBe(true)
-    expect(readFileSync(file, 'utf8')).toContain('Table User {')
+    expect(readFileSync(file, 'utf8')).toBe(DBML)
   })
 
   // The bug this shape was chosen to make impossible: an unknown extension used to fall through
   // to DBML, so `er.jpeg` was a text file with a picture's name.
   it('refuses an extension it has no format for, rather than guessing', async () => {
-    const message = failure(await run(path.join(tmp(), 'er.jpeg')))
-    expect(message).toContain('has to name a file ending in .md, .dbml, .png, .svg')
-    expect(message).toContain('ends in ".jpeg"')
+    const file = path.join(tmp(), 'er.jpeg')
+    expect(failure(await run(file))).toBe(
+      `Cause([Fail(GeneratorConfigError: output for Hekireki-ER has to name a file ending in .md, .dbml, .png, .svg, not a directory; "${file}" ends in ".jpeg".)])`,
+    )
   })
 
   it('refuses a path with no extension, which used to mean a directory', async () => {
-    const message = failure(await run(path.join(tmp(), 'diagram')))
-    expect(message).toContain('not a directory')
-    expect(message).toContain('ends in nothing')
+    const file = path.join(tmp(), 'diagram')
+    expect(failure(await run(file))).toBe(
+      `Cause([Fail(GeneratorConfigError: output for Hekireki-ER has to name a file ending in .md, .dbml, .png, .svg, not a directory; "${file}" ends in nothing.)])`,
+    )
   })
 
   it('says that output or outputs is required when there is neither', async () => {
-    expect(failure(await run(null))).toContain('output or outputs is required for Hekireki-ER')
+    expect(failure(await run(null))).toBe(
+      'Cause([Fail(GeneratorConfigError: output or outputs is required for Hekireki-ER: output names one file, outputs lists several, each ending in .md, .dbml, .png, .svg.)])',
+    )
   })
 
   it('reads the theme of a drawing', async () => {
@@ -140,22 +158,42 @@ describe('er', () => {
   // An option the chosen format cannot read is a mistake in the schema, not something to skip
   // over: `theme` on a `.md` output would otherwise look like it did something.
   it.each([
-    ['er.md', { theme: 'dark' }, '"theme"', '.md takes no options'],
-    ['er.dbml', { theme: 'dark' }, '"theme"', '.dbml takes no options'],
+    [
+      'er.md',
+      { theme: 'dark' },
+      'Hekireki-ER does not read "theme" for a .md output; .md takes no options.',
+    ],
+    [
+      'er.dbml',
+      { theme: 'dark' },
+      'Hekireki-ER does not read "theme" for a .dbml output; .dbml takes no options.',
+    ],
     // DBML always writes the @map / @@map names; the switch that turned that off is gone.
-    ['er.dbml', { mapToDbSchema: 'false' }, '"mapToDbSchema"', '.dbml takes no options'],
-    ['er.svg', { mapToDbSchema: 'false' }, '"mapToDbSchema"', '.svg takes theme'],
-    ['er.png', { nope: '1' }, '"nope"', '.png takes theme'],
-  ])('refuses %s carrying an option it cannot read', async (name, config, named, tail) => {
-    const message = failure(await run(path.join(tmp(), name), config))
-    expect(message).toContain('Hekireki-ER does not read')
-    expect(message).toContain(named)
-    expect(message).toContain(tail)
+    [
+      'er.dbml',
+      { mapToDbSchema: 'false' },
+      'Hekireki-ER does not read "mapToDbSchema" for a .dbml output; .dbml takes no options.',
+    ],
+    [
+      'er.svg',
+      { mapToDbSchema: 'false' },
+      'Hekireki-ER does not read "mapToDbSchema" for a .svg output; .svg takes theme.',
+    ],
+    [
+      'er.png',
+      { nope: '1' },
+      'Hekireki-ER does not read "nope" for a .png output; .png takes theme.',
+    ],
+  ])('refuses %s carrying an option it cannot read', async (name, config, message) => {
+    expect(failure(await run(path.join(tmp(), name), config))).toBe(
+      `Cause([Fail(GeneratorConfigError: ${message})])`,
+    )
   })
 
   it('names every option it cannot read, not just the first', async () => {
-    const message = failure(await run(path.join(tmp(), 'er.md'), { theme: 'dark', nope: '1' }))
-    expect(message).toContain('"theme", "nope"')
+    expect(failure(await run(path.join(tmp(), 'er.md'), { theme: 'dark', nope: '1' }))).toBe(
+      'Cause([Fail(GeneratorConfigError: Hekireki-ER does not read "theme", "nope" for a .md output; .md takes no options.)])',
+    )
   })
 
   // One ER model in several formats is one generator block: `outputs` lists every file, each a
@@ -171,19 +209,19 @@ describe('er', () => {
         ),
       ),
     ).toBe(true)
-    expect(readFileSync(path.join(dir, 'docs/er.md'), 'utf8')).toContain('```mermaid')
-    expect(readFileSync(path.join(dir, 'docs/schema.dbml'), 'utf8')).toContain('Table User {')
-    expect(readFileSync(path.join(dir, 'images/er.svg'), 'utf8')).toContain('<svg')
-    expect(readFileSync(path.join(dir, 'er.png'), 'latin1').slice(0, 8)).toContain('PNG')
+    expect(readFileSync(path.join(dir, 'docs/er.md'), 'utf8')).toBe(MERMAID)
+    expect(readFileSync(path.join(dir, 'docs/schema.dbml'), 'utf8')).toBe(DBML)
+    expect(readFileSync(path.join(dir, 'images/er.svg'), 'utf8')).toBe(SVG)
+    expect(readFileSync(path.join(dir, 'er.png'), 'latin1').slice(0, 8)).toBe(PNG_SIGNATURE)
   })
 
   it('takes outputs written as one name, and an absolute path as it is', async () => {
     const dir = tmp()
     expect(Exit.isSuccess(await run(null, { outputs: 'docs/er.svg' }, dir))).toBe(true)
-    expect(readFileSync(path.join(dir, 'docs/er.svg'), 'utf8')).toContain('<svg')
+    expect(readFileSync(path.join(dir, 'docs/er.svg'), 'utf8')).toBe(SVG)
     const absolute = path.join(tmp(), 'er.md')
     expect(Exit.isSuccess(await run(null, { outputs: [absolute] }, dir))).toBe(true)
-    expect(readFileSync(absolute, 'utf8')).toContain('```mermaid')
+    expect(readFileSync(absolute, 'utf8')).toBe(MERMAID)
   })
 
   it('reads an option for any format outputs names', async () => {
@@ -206,30 +244,31 @@ describe('er', () => {
   })
 
   it('names every format when it refuses an option none of them reads', async () => {
-    const message = failure(await run(null, { outputs: ['er.md', 'er.svg'], nope: '1' }, tmp()))
-    expect(message).toContain('does not read "nope" for the .md, .svg outputs')
-    expect(message).toContain('.md takes no options, .svg takes theme')
+    expect(failure(await run(null, { outputs: ['er.md', 'er.svg'], nope: '1' }, tmp()))).toBe(
+      'Cause([Fail(GeneratorConfigError: Hekireki-ER does not read "nope" for the .md, .svg outputs; .md takes no options, .svg takes theme.)])',
+    )
   })
 
   it.each([
     ['er.jpeg', '".jpeg"'],
     ['docs', 'nothing'],
   ])('refuses %s in outputs, which names no format', async (name, ending) => {
-    const message = failure(await run(null, { outputs: ['er.md', name] }, tmp()))
-    expect(message).toContain('outputs for Hekireki-ER has to name files ending in')
-    expect(message).toContain(`"${name}" ends in ${ending}`)
+    expect(failure(await run(null, { outputs: ['er.md', name] }, tmp()))).toBe(
+      `Cause([Fail(GeneratorConfigError: outputs for Hekireki-ER has to name files ending in .md, .dbml, .png, .svg; "${name}" ends in ${ending}.)])`,
+    )
   })
 
   it('refuses an empty outputs, which would write nothing', async () => {
-    expect(failure(await run(null, { outputs: [] }, tmp()))).toContain(
-      'outputs for Hekireki-ER has to name at least one file',
+    expect(failure(await run(null, { outputs: [] }, tmp()))).toBe(
+      'Cause([Fail(GeneratorConfigError: outputs for Hekireki-ER has to name at least one file.)])',
     )
   })
 
   // Two places to name files would leave it unclear which one wins, so a block uses one.
   it('refuses output and outputs together', async () => {
     const dir = tmp()
-    const message = failure(await run(path.join(dir, 'er.md'), { outputs: ['er.svg'] }, dir))
-    expect(message).toContain('Hekireki-ER takes output or outputs, not both')
+    expect(failure(await run(path.join(dir, 'er.md'), { outputs: ['er.svg'] }, dir))).toBe(
+      'Cause([Fail(GeneratorConfigError: Hekireki-ER takes output or outputs, not both: output names one file, outputs lists several.)])',
+    )
   })
 })

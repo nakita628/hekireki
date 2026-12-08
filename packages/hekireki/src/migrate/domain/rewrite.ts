@@ -463,7 +463,7 @@ function rewriteAlters(
             mark(`enum ${plan.name}.${map.column}`)
             const values = [...new Set([...map.existing, ...map.members])]
             return [
-              `ALTER TABLE ${plan.name} MODIFY ${q(map.column)} ENUM(${values.map(text).join(', ')}) ${nullable(plan.table, map.column) ? 'NULL' : 'NOT NULL'}`,
+              `ALTER TABLE ${plan.name} MODIFY ${q(map.column)} ENUM(${values.map((value) => text(value)).join(', ')}) ${nullable(plan.table, map.column) ? 'NULL' : 'NOT NULL'}`,
               `UPDATE ${plan.name} SET ${q(map.column)} = ${caseMap(
                 q(map.column),
                 map.mapping.map((m) => ({ from: text(m.from), to: text(m.to) })),

@@ -15,15 +15,6 @@ import { authModule } from './zod-openapi-hono.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  vi.unstubAllEnvs()
-  vi.unstubAllGlobals()
-})
-
-afterAll(() => {
-  for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
-})
-
 /** A fresh copy of the module, so the JWKS cache of one test is not another's. */
 async function loadAuth(kind: AuthKind) {
   const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-auth-'))
@@ -69,13 +60,23 @@ describe('auth = "jwt"', () => {
     vi.stubEnv('JWT_AUDIENCE', 'api')
   })
 
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  })
+
+  afterAll(() => {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+  })
+
   it('lets a token through that is signed, from the issuer, for the audience, and short-lived', async () => {
     const app = await loadAuth('jwt')
+    const payload = claims()
     const response = await app.request('/users/me', {
-      headers: { Authorization: `Bearer ${await sign(claims(), SECRET)}` },
+      headers: { Authorization: `Bearer ${await sign(payload, SECRET)}` },
     })
     expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({ sub: 'u1' })
+    expect(await response.json()).toStrictEqual(payload)
   })
 
   it('refuses a request without a token', async () => {
@@ -180,6 +181,15 @@ describe('auth = "jwks"', () => {
     vi.stubEnv('JWKS_URI', JWKS_URI)
     vi.stubEnv('JWT_ISSUER', 'https://issuer.test')
     vi.stubEnv('JWT_AUDIENCE', 'api')
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  })
+
+  afterAll(() => {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
   })
 
   it('lets a token through that is signed with a published key, and fetches the keys once', async () => {
@@ -321,14 +331,24 @@ describe('auth = "cloudflare-access"', () => {
     vi.stubEnv('CF_ACCESS_AUD', AUD)
   })
 
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  })
+
+  afterAll(() => {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true })
+  })
+
   it('lets through the token Access puts in Cf-Access-Jwt-Assertion, its payload to the handler', async () => {
     const { privateJwk, publicJwk } = await rsaKeyPair('k1')
     const fetchMock = publishCerts([publicJwk])
     const app = await loadAuth('cloudflare-access')
-    const token = await sign(claims(), privateJwk)
+    const payload = claims()
+    const token = await sign(payload, privateJwk)
     const answer = await askWith(app, { 'Cf-Access-Jwt-Assertion': token })
     expect(answer.status).toBe(200)
-    expect(answer.body).toMatchObject({ email: 'someone@example.com' })
+    expect(answer.body).toStrictEqual(payload)
     expect(await statusWith(app, { 'Cf-Access-Jwt-Assertion': token })).toBe(200)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })

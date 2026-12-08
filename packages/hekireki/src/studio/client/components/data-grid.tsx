@@ -122,7 +122,7 @@ function CellEditor({
     if (event.key === 'Enter') onCommit(text)
     if (event.key === 'Escape') onCancel()
   }
-  if (options) {
+  if (options !== null) {
     return (
       <select
         autoFocus
@@ -179,7 +179,7 @@ function NewRowCells({
     const options = optionsFor(schema, field)
     return (
       <Table.Cell key={field.name}>
-        {options ? (
+        {options !== null ? (
           <select
             className="cell-input"
             aria-label={field.name}
@@ -419,9 +419,14 @@ export function DataGrid({
       // the arrow keys walk into a cell's own buttons, and ⌘C from one still copies its cell.
       onKeyDownCapture={(event: React.KeyboardEvent) => {
         const target = event.target instanceof HTMLElement ? event.target : null
-        if (target?.closest('input, select, textarea')) return
+        if (target !== null && target.closest('input, select, textarea') !== null) return
         if (event.key === 'Enter') {
-          if (editing !== null || target?.closest('button, [role="menuitem"]')) return
+          if (
+            editing !== null ||
+            (target !== null && target.closest('button, [role="menuitem"]') !== null)
+          ) {
+            return
+          }
           if (openEditor(picked())) {
             event.preventDefault()
             event.stopPropagation()

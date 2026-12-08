@@ -80,7 +80,7 @@ function dateLiteral(dialect: Dialect, value: Date) {
 
 /** The SQL literal for a value in the column, as the dialect reads it. */
 export function renderLiteral(dialect: Dialect, column: ColumnShape, value: SeedValue) {
-  if (value === null || value === undefined) return 'NULL'
+  if (value === null) return 'NULL'
   if (column.isList) return listLiteral(dialect, column, value)
   if (column.type === 'Json') return stringLiteral(dialect, JSON.stringify(jsonValue(value)))
   if (typeof value === 'string') {
@@ -103,7 +103,7 @@ function jsonValue(value: SeedValue): unknown {
   if (typeof value === 'bigint') return value.toString()
   if (value instanceof Date) return value.toISOString()
   if (value instanceof Uint8Array) return Buffer.from(value).toString('base64')
-  if (Array.isArray(value)) return value.map(jsonValue)
+  if (Array.isArray(value)) return value.map((item: SeedValue) => jsonValue(item))
   if (typeof value === 'object') {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, jsonValue(v)]))
   }

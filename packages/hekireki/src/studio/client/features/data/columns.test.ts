@@ -2,10 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 
 import { columnsStorageKey, loadHiddenColumns, saveHiddenColumns } from './columns.js'
 
-afterEach(() => {
-  vi.unstubAllGlobals()
-})
-
 function stubStorage(store: Map<string, string>) {
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => store.get(key) ?? null,
@@ -17,6 +13,10 @@ function stubStorage(store: Map<string, string>) {
 }
 
 describe('columnsStorageKey', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
   it('keeps one key per model', () => {
     expect(columnsStorageKey('User')).toBe('hekireki-studio:columns:User')
     expect(columnsStorageKey('User')).not.toBe(columnsStorageKey('Post'))
@@ -24,6 +24,10 @@ describe('columnsStorageKey', () => {
 })
 
 describe('saveHiddenColumns and loadHiddenColumns', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
   it('round-trips the hidden set', () => {
     stubStorage(new Map())
     saveHiddenColumns('User', new Set(['email', 'createdAt']))

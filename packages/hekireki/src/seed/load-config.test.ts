@@ -12,9 +12,9 @@ import { CONFIG_FILE, loadSeedConfig, readConfigUrl, resolveConfigPath } from '.
 
 const dirs: string[] = []
 
-afterEach(() => {
+function cleanup() {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
-})
+}
 
 function tmp() {
   const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-seed-config-'))
@@ -38,6 +38,8 @@ function assertSuccess<A, E>(exit: Exit.Exit<A, E>): asserts exit is Exit.Succes
 }
 
 describe('resolveConfigPath', () => {
+  afterEach(cleanup)
+
   it('looks for hekireki.config.ts and nothing else', async () => {
     expect(CONFIG_FILE).toBe('hekireki.config.ts')
     const dir = tmp()
@@ -58,16 +60,18 @@ describe('resolveConfigPath', () => {
       Exit.succeed(path.join(dir, 'custom.config.ts')),
     )
     writeFileSync(path.join(dir, 'custom.mjs'), 'export default {}\n')
-    expect(failure(await run(resolveConfigPath('custom.mjs', dir)))).toContain(
-      'Config must be a TypeScript file: custom.mjs',
+    expect(failure(await run(resolveConfigPath('custom.mjs', dir)))).toBe(
+      'Cause([Fail(SeedConfigError: Config must be a TypeScript file: custom.mjs\n   Write it as hekireki.config.ts, typed against the schema module.)])',
     )
-    expect(failure(await run(resolveConfigPath('nope.ts', dir)))).toContain(
-      'Config not found: nope.ts\n   Check the path passed to --config.',
+    expect(failure(await run(resolveConfigPath('nope.ts', dir)))).toBe(
+      'Cause([Fail(SeedConfigError: Config not found: nope.ts\n   Check the path passed to --config.)])',
     )
   })
 })
 
 describe('loadSeedConfig', () => {
+  afterEach(cleanup)
+
   it('imports a JavaScript module and validates its default export', async () => {
     const dir = tmp()
     const file = path.join(dir, 'hekireki.config.ts')
@@ -164,9 +168,8 @@ export default config
     const file = path.join(dir, 'hekireki.config.ts')
     writeFileSync(file, 'export const config = {}\n')
     const exit = await run(loadSeedConfig(file))
-    expect(Exit.isFailure(exit)).toBe(true)
-    expect(failure(exit)).toContain(
-      `${file} has no default export.\n   Write \`export default defineConfig({ ... })\`.`,
+    expect(failure(exit)).toBe(
+      `Cause([Fail(SeedConfigError: ${file} has no default export.\n   Write \`export default defineConfig({ ... })\`.)])`,
     )
   })
 
@@ -215,20 +218,24 @@ export default config
     const dir = tmp()
     const file = path.join(dir, 'hekireki.config.ts')
     writeFileSync(file, `export default { migrate: { models: {} } }\n`)
-    expect(failure(await run(loadSeedConfig(file)))).toContain(
-      'migrate: the config no longer holds the decisions of a data migration.\n   Make them on the Migrate page of hekireki studio',
+    expect(failure(await run(loadSeedConfig(file)))).toBe(
+      `Cause([Fail(SeedConfigError: Invalid config in ${file}:\n   migrate: the config no longer holds the decisions of a data migration.\n   Make them on the Migrate page of hekireki studio, which keeps them in .hekireki/migrate.json beside the schema for hekireki migrate check and plan to read.)])`,
     )
   })
 
   it('reports a module that cannot be imported', async () => {
     const dir = tmp()
     const file = path.join(dir, 'hekireki.config.ts')
-    writeFileSync(file, 'export default {\n')
-    expect(failure(await run(loadSeedConfig(file)))).toContain(`Cannot load ${file}:`)
+    writeFileSync(file, "import './missing.js'\n\nexport default {}\n")
+    expect(failure(await run(loadSeedConfig(file)))).toBe(
+      `Cause([Fail(SeedConfigError: Cannot load ${file}: Cannot find module './missing.js' imported from ${file})])`,
+    )
   })
 })
 
 describe('readConfigUrl', () => {
+  afterEach(cleanup)
+
   it('is the url of the config in the directory, null without a config or a url, and the loader error otherwise', async () => {
     const empty = tmp()
     expect(await run(readConfigUrl(empty))).toStrictEqual(Exit.succeed(null))
@@ -243,11 +250,15 @@ describe('readConfigUrl', () => {
     expect(await run(readConfigUrl(withoutUrl))).toStrictEqual(Exit.succeed(null))
     const broken = tmp()
     writeFileSync(path.join(broken, 'hekireki.config.ts'), 'export default { url: 3 }\n')
-    expect(failure(await run(readConfigUrl(broken)))).toContain('Invalid config')
+    expect(failure(await run(readConfigUrl(broken)))).toBe(
+      `Cause([Fail(SeedConfigError: Invalid config in ${path.join(broken, 'hekireki.config.ts')}:\n   url: Expected string)])`,
+    )
   })
 })
 
 describe('loadSeedConfig, every option checked', () => {
+  afterEach(cleanup)
+
   it.each([
     ['seed: 1.5', ['seed: Expected an integer']],
     ["seed: '7'", ['seed: Expected number']],
@@ -516,8 +527,8 @@ describe('loadSeedConfig, every option checked', () => {
     expect(await run(resolveConfigPath('config/seed.mts', dir))).toStrictEqual(
       Exit.succeed(path.join(dir, 'config', 'seed.mts')),
     )
-    expect(failure(await run(resolveConfigPath('config/seed.cts', dir)))).toContain(
-      'Config not found: config/seed.cts',
+    expect(failure(await run(resolveConfigPath('config/seed.cts', dir)))).toBe(
+      'Cause([Fail(SeedConfigError: Config not found: config/seed.cts\n   Check the path passed to --config.)])',
     )
     // An explicit path wins over the hekireki.config.ts that is also there.
     writeFileSync(path.join(dir, 'hekireki.config.ts'), 'export default {}\n')

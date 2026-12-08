@@ -58,7 +58,7 @@ export function jsonToPythonLiteral(value: unknown): string {
   if (value === false) return 'False'
   if (typeof value === 'number') return String(value)
   if (typeof value === 'string') return toPythonString(value)
-  if (Array.isArray(value)) return `[${value.map(jsonToPythonLiteral).join(', ')}]`
+  if (Array.isArray(value)) return `[${value.map((item) => jsonToPythonLiteral(item)).join(', ')}]`
   if (typeof value === 'object') {
     return `{${Object.entries(value)
       .map(([k, v]) => `${toPythonString(k)}: ${jsonToPythonLiteral(v)}`)

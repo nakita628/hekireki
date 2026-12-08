@@ -2,10 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 
 import { layoutStorageKey, loadLayout, saveLayout } from './storage.js'
 
-afterEach(() => {
-  vi.unstubAllGlobals()
-})
-
 function stubStorage(store: Map<string, string>) {
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => store.get(key) ?? null,
@@ -25,6 +21,10 @@ describe('layoutStorageKey', () => {
 })
 
 describe('saveLayout and loadLayout', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
   it('round-trips positions', () => {
     stubStorage(new Map())
     saveLayout('k', { User: { x: 1, y: 2 }, Post: { x: 3, y: 4 } })

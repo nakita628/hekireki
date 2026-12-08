@@ -211,8 +211,8 @@ export function postgresRestoreStatements(input: {
             `SELECT setval(pg_get_serial_sequence(${stringLiteral('postgresql', named(sequence.table))}, ${stringLiteral('postgresql', sequence.column)}), ${sequence.last}, true)`,
           ],
     ),
-    ...input.constraints.filter((one) => !one.foreign).map(constraint),
-    ...input.constraints.filter((one) => one.foreign).map(constraint),
+    ...input.constraints.filter((one) => !one.foreign).map((one) => constraint(one)),
+    ...input.constraints.filter((one) => one.foreign).map((one) => constraint(one)),
     ...input.indexes,
     ...input.triggers,
   ]

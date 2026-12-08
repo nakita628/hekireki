@@ -24,11 +24,11 @@ function findParent(input: RowInput, fk: ForeignKey, given: SeedRow) {
         message: `${table.name} data[${index}].${fk.field}: the relation is required, but ${fk.fromFields.join(', ')} is null.`,
       })
     }
-    const key = wanted.map(keyOf).join(' ')
+    const key = wanted.map((value) => keyOf(value)).join(' ')
     const parent = parents.find((row) => uniqueKey(row, fk.toFields) === key)
     if (parent !== undefined) return parent
     return yield* new SeedGenerationError({
-      message: `${table.name} data[${index}].${fk.field}: no ${fk.toModel} has ${fk.toFields.join(', ')} = ${wanted.map(describeValue).join(', ')}.\n   Give ${fk.toModel} that row, or let the seeder pick one.`,
+      message: `${table.name} data[${index}].${fk.field}: no ${fk.toModel} has ${fk.toFields.join(', ')} = ${wanted.map((value) => describeValue(value)).join(', ')}.\n   Give ${fk.toModel} that row, or let the seeder pick one.`,
     })
   })
 }
@@ -108,7 +108,7 @@ function candidates(input: RowInput, fk: ForeignKey, parents: readonly SeedRow[]
   const open = max === null ? parents : parents.filter((parent) => counted(parent) < max)
   const behind = min === null ? [] : open.filter((parent) => counted(parent) < min)
   // The parents furthest from their `min` come first, so the rows are spread before any is spent.
-  const fewest = Math.min(...behind.map(counted))
+  const fewest = Math.min(...behind.map((parent) => counted(parent)))
   const short = behind.filter((parent) => counted(parent) === fewest)
   return { bound, open, short }
 }

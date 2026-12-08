@@ -183,8 +183,14 @@ describe('generateSeedRows', () => {
     for (const post of rowsOf(result, 'Post')) expect(userIds.has(post['authorId'])).toBe(true)
     for (const comment of rowsOf(result, 'Comment')) {
       expect(postIds.has(comment['postId'])).toBe(true)
-      expect([null, ...userIds]).toContain(comment['authorId'])
     }
+    // An optional relation: null, or a user that exists.
+    const authors = new Set([null, ...userIds])
+    expect(
+      rowsOf(result, 'Comment')
+        .map((comment) => comment['authorId'])
+        .filter((authorId) => !authors.has(authorId)),
+    ).toStrictEqual([])
     for (const follow of rowsOf(result, 'Follow')) {
       expect(userIds.has(follow['followerId'])).toBe(true)
       expect(userIds.has(follow['followingId'])).toBe(true)
@@ -236,12 +242,22 @@ describe('generateSeedRows', () => {
 
   it('links a self relation to an earlier row or leaves it null, never to a later one', () => {
     const result = generate({ count: 12, nullRate: 0 })
-    const categories = rowsOf(result, 'Category')
-    expect(categories[0]?.['parentId']).toBeNull()
-    for (const [index, category] of categories.entries()) {
-      const parent = category['parentId']
-      expect([null, ...categories.slice(0, index).map((row) => row['id'])]).toContain(parent)
-    }
+    expect(
+      rowsOf(result, 'Category').map((category) => [category['id'], category['parentId']]),
+    ).toStrictEqual([
+      [1, null],
+      [2, 1],
+      [3, 2],
+      [4, 3],
+      [5, 2],
+      [6, 4],
+      [7, 6],
+      [8, 3],
+      [9, 7],
+      [10, 5],
+      [11, 1],
+      [12, 8],
+    ])
   })
 
   it('updates a row at or after it was created', () => {
@@ -291,11 +307,13 @@ describe('generateSeedRows', () => {
       count: 4,
       models: { Tag: { count: 5, relations: { posts: { min: 1, max: 1 } } } },
     })
-    expect(rowsOf(fromTags, '_PostToTag')).toHaveLength(5)
-    for (const pair of rowsOf(fromTags, '_PostToTag')) {
-      expect(pair).toHaveProperty('A')
-      expect(pair).toHaveProperty('B')
-    }
+    expect(rowsOf(fromTags, '_PostToTag')).toStrictEqual([
+      { B: 1, A: 4 },
+      { B: 2, A: 1 },
+      { B: 3, A: 4 },
+      { B: 4, A: 3 },
+      { B: 5, A: 4 },
+    ])
   })
 
   it('rejects rules for models and fields the schema does not have', () => {
@@ -378,6 +396,7 @@ describe('generateSeedRows', () => {
   it('inserts real rows as written and fills what they leave out from the defaults', () => {
     const result = generate({
       count: 2,
+      dates: { from: '2025-01-01', to: '2025-12-31' },
       models: {
         User: {
           data: [
@@ -398,17 +417,24 @@ describe('generateSeedRows', () => {
         },
       },
     })
-    const users = rowsOf(result, 'User')
-    expect(users).toHaveLength(2)
-    expect(users[0]).toMatchObject({
-      id: '0195a4c8-3d2e-7f10-8a5b-1c2d3e4f5a01',
-      email: 'ann@example.com',
-      name: 'Ann',
-      role: 'ADMIN',
-    })
-    expect(users[1]).toMatchObject({ email: 'bob@example.com', name: 'Bob', role: 'VIEWER' })
-    expect(users[1]?.['createdAt']).toBeInstanceOf(Date)
-    expect(users[1]?.['updatedAt']).toBeInstanceOf(Date)
+    expect(rowsOf(result, 'User')).toStrictEqual([
+      {
+        id: '0195a4c8-3d2e-7f10-8a5b-1c2d3e4f5a01',
+        email: 'ann@example.com',
+        name: 'Ann',
+        role: 'ADMIN',
+        createdAt: new Date('2025-05-17T07:58:56.922Z'),
+        updatedAt: new Date('2025-10-30T23:36:36.728Z'),
+      },
+      {
+        id: '0195a4c8-3d2e-7f10-8a5b-1c2d3e4f5a02',
+        email: 'bob@example.com',
+        name: 'Bob',
+        role: 'VIEWER',
+        createdAt: new Date('2025-08-06T21:52:49.865Z'),
+        updatedAt: new Date('2025-08-29T16:48:57.401Z'),
+      },
+    ])
     const posts = rowsOf(result, 'Post')
     expect(posts[0]).toStrictEqual({
       id: 7,
@@ -538,16 +564,10 @@ describe('generateSeedRows', () => {
         Post: { count: 3 },
       },
     })
-    const userIds = rowsOf(result, 'Profile').map((row) => row['userId'])
-    expect(userIds).toHaveLength(2)
-    expect(new Set(userIds).size).toBe(2)
-    for (const id of userIds) {
-      expect([
-        `0195a4c8-3d2e-7f10-8a5b-1c2d3e4f5a01`,
-        `0195a4c8-3d2e-7f10-8a5b-1c2d3e4f5a02`,
-        `0195a4c8-3d2e-7f10-8a5b-1c2d3e4f5a03`,
-      ]).toContain(id)
-    }
+    expect(rowsOf(result, 'Profile').map((row) => row['userId'])).toStrictEqual([
+      '0195a4c8-3d2e-7f10-8a5b-1c2d3e4f5a02',
+      '0195a4c8-3d2e-7f10-8a5b-1c2d3e4f5a01',
+    ])
     expect(rowsOf(result, 'Post').every((row) => typeof row['authorId'] === 'string')).toBe(true)
   })
 
@@ -628,8 +648,8 @@ describe('generateSeedRows', () => {
       ['Hello', ann?.['id']],
       ['Second', ann?.['id']],
     ])
-    expect(rowsOf(result, 'Profile')).toMatchObject([
-      { userId: ann?.['id'], bio: 'First programmer.' },
+    expect(rowsOf(result, 'Profile')).toStrictEqual([
+      { id: 1, userId: ann?.['id'], bio: 'First programmer.' },
     ])
     expect(comments.map((row) => [row['body'], row['postId'], row['authorId']])).toStrictEqual([
       ['Nice.', posts[0]?.['id'], null],
@@ -788,12 +808,13 @@ describe('generateSeedRows', () => {
     ).toBe(
       'Post.author: every User already has 1 Post rows (models.User.relations.posts.max).\n   Lower models.Post.count or raise the max.',
     )
-    const short = failure({
-      models: { User: { count: 3, relations: { posts: { min: 2 } } }, Post: { count: 5 } },
-    })
-    expect(short.startsWith('Relations out of bounds, nothing was inserted.\n   User[')).toBe(true)
-    expect(short).toContain('.posts: 1 row, at least 2 expected (models.User.relations.posts.min)')
-    expect(short.split('\n')).toHaveLength(2)
+    expect(
+      failure({
+        models: { User: { count: 3, relations: { posts: { min: 2 } } }, Post: { count: 5 } },
+      }),
+    ).toBe(
+      'Relations out of bounds, nothing was inserted.\n   User[0] { email: "lola.hilll78@hotmail.com" }.posts: 1 row, at least 2 expected (models.User.relations.posts.min)',
+    )
   })
 })
 
@@ -1086,8 +1107,13 @@ describe('generateSeedRows, what the rules may not say', () => {
       failure({
         models: { User: { count: 3, relations: { posts: { min: 2 } } }, Post: { count: 3 } },
       }),
-    ).toMatch(
-      /^Relations out of bounds, nothing was inserted\.\n( {3}User\[\d\] \{ email: "[^"]+" \}\.posts: [01] rows?, at least 2 expected \(models\.User\.relations\.posts\.min\)\n?)+$/u,
+    ).toBe(
+      [
+        'Relations out of bounds, nothing was inserted.',
+        '   User[0] { email: "lola.hilll78@hotmail.com" }.posts: 1 row, at least 2 expected (models.User.relations.posts.min)',
+        '   User[1] { email: "crawford.howell@hotmail.com" }.posts: 1 row, at least 2 expected (models.User.relations.posts.min)',
+        '   User[2] { email: "ivy_bartell@yahoo.com" }.posts: 1 row, at least 2 expected (models.User.relations.posts.min)',
+      ].join('\n'),
     )
   })
 

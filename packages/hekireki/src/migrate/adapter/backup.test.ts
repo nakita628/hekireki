@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -13,10 +13,6 @@ import type { Driver } from '../../database/driver.js'
 import { backupsDirectory, createBackup, listBackups, restoreBackup } from './backup.js'
 
 const dirs: string[] = []
-
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
-})
 
 function project() {
   const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-backup-'))
@@ -69,6 +65,10 @@ function read(file: string, sql: string) {
 }
 
 describe('backups of a SQLite database', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
   it('takes one before a migration, and restores the database as it was, history and all', async () => {
     const { dir, file } = project()
     const taken = await withDriver(dir, file, (driver) => createBackup({ driver, schemaDir: dir }))
@@ -86,7 +86,14 @@ describe('backups of a SQLite database', () => {
     migrated.close()
 
     const listed = await withDriver(dir, file, (driver) => listBackups({ driver, schemaDir: dir }))
-    expect(listed).toMatchObject([{ name: taken.name, restorable: true }])
+    expect(listed).toStrictEqual([
+      {
+        name: taken.name,
+        location: taken.location,
+        size: statSync(taken.location).size,
+        restorable: true,
+      },
+    ])
 
     await withDriver(dir, file, (driver) =>
       restoreBackup({ driver, schemaDir: dir, name: taken.name }),
@@ -118,6 +125,10 @@ describe('backups of a SQLite database', () => {
 })
 
 describe('backups of a remote SQLite database', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
   // A libSQL server (Turso, sqld), as the driver marks it: what a statement would do is never asked.
   const remote: Driver = {
     dialect: 'sqlite',
@@ -135,7 +146,9 @@ describe('backups of a remote SQLite database', () => {
     const run = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
       Effect.runPromise(effect.pipe(Effect.provide(NodeFileSystem.layer)))
     const taken = await run(Effect.flip(createBackup({ driver: remote, schemaDir: dir })))
-    expect(taken.message).toContain('Studio cannot back up a remote SQLite database')
+    expect(taken.message).toBe(
+      'Studio cannot back up a remote SQLite database (Turso, a libSQL server): there is no file here to copy. Use the point-in-time restore of the service.',
+    )
     expect(await run(listBackups({ driver: remote, schemaDir: dir }))).toStrictEqual([])
     const restored = await run(
       Effect.flip(

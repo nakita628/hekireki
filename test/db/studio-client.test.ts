@@ -38,6 +38,11 @@ type Target = {
   /** The packages a project of this dialect installs: the adapter, and the driver Studio opens. */
   readonly packages: readonly string[]
   readonly table: (name: string) => string
+  /** The statements Prisma Client sends for the read and for the batch below, with their values. */
+  readonly sent: {
+    readonly read: readonly (readonly [string, readonly unknown[]])[]
+    readonly batch: readonly (readonly [string, readonly unknown[]])[]
+  }
   readonly port: number
   /** Removes the schema or database of this run, and nothing else. */
   readonly drop: (url: string) => Promise<void>
@@ -50,6 +55,29 @@ const TARGETS: readonly Target[] = [
     isolate: (url) => `${url}${url.includes('?') ? '&' : '?'}schema=${APART}`,
     packages: ['@prisma/adapter-pg', 'pg'],
     table: (name) => `"${name}"`,
+    sent: {
+      read: [
+        [
+          `SELECT "${APART}"."User"."id", "${APART}"."User"."email", "${APART}"."User"."name" FROM "${APART}"."User" WHERE "${APART}"."User"."email"::text LIKE ('%' || $1) ORDER BY "${APART}"."User"."id" ASC OFFSET $2`,
+          ['example.com', '0'],
+        ],
+        [
+          `SELECT "${APART}"."Post"."id", "${APART}"."Post"."title", "${APART}"."Post"."authorId" FROM "${APART}"."Post" WHERE ("${APART}"."Post"."published" = $1 AND "${APART}"."Post"."authorId" IN ($2,$3)) OFFSET $4`,
+          [true, 1, 2, '0'],
+        ],
+      ],
+      batch: [
+        [
+          `INSERT INTO "${APART}"."Post" ("title","published","authorId") VALUES ($1,$2,$3) RETURNING "${APART}"."Post"."id", "${APART}"."Post"."title", "${APART}"."Post"."published", "${APART}"."Post"."authorId"`,
+          ['Batch', false, 3],
+        ],
+        [
+          `SELECT COUNT(*) AS "_count$_all" FROM (SELECT "${APART}"."Post"."id" FROM "${APART}"."Post" WHERE "${APART}"."Post"."authorId" = $1 OFFSET $2) AS "sub"`,
+          [3, '0'],
+        ],
+        ['COMMIT', []],
+      ],
+    },
     port: 5911,
     drop: async (url) => {
       const client = new Client({ connectionString: url })
@@ -71,6 +99,30 @@ const TARGETS: readonly Target[] = [
     },
     packages: ['@prisma/adapter-mariadb', 'mysql2'],
     table: (name) => `\`${name}\``,
+    sent: {
+      read: [
+        [
+          "SELECT `User`.`id`, `User`.`email`, `User`.`name` FROM `User` WHERE `User`.`email` LIKE CONCAT('%', ?) ORDER BY `User`.`id` ASC",
+          ['example.com'],
+        ],
+        [
+          'SELECT `Post`.`id`, `Post`.`title`, `Post`.`authorId` FROM `Post` WHERE (`Post`.`published` = ? AND `Post`.`authorId` IN (?,?))',
+          [true, 1, 2],
+        ],
+      ],
+      batch: [
+        ['INSERT INTO `Post` (`title`,`published`,`authorId`) VALUES (?,?,?)', ['Batch', false, 3]],
+        [
+          'SELECT `Post`.`id`, `Post`.`title`, `Post`.`published`, `Post`.`authorId` FROM `Post` WHERE `Post`.`id` = ? LIMIT ? OFFSET ?',
+          ['4', '1', '0'],
+        ],
+        [
+          'SELECT COUNT(*) AS `_count$_all` FROM (SELECT `Post`.`id` FROM `Post` WHERE `Post`.`authorId` = ?) AS `sub`',
+          [3],
+        ],
+        ['-- Implicit "COMMIT" query via underlying driver', []],
+      ],
+    },
     port: 5912,
     drop: async (url) => {
       const connection = await mysql.createConnection(url)
@@ -242,16 +294,14 @@ describe.each(TARGETS)('the Prisma Client page on $dialect', (target) => {
     'loads the generated client through the adapter, with TypeScript for the editor',
     async () => {
       expect(state.failure).toBeNull()
-      expect(await call('/api/client')).toStrictEqual({
+      const loaded = await call('/api/client')
+      const { typescript, ...client } = loaded.json as { typescript: string }
+      expect({ status: loaded.status, client }).toStrictEqual({
         status: 200,
-        json: {
-          available: true,
-          source: 'generated/client',
-          error: null,
-          typescript: expect.stringMatching(/^5\./u),
-          typesError: null,
-        },
+        client: { available: true, source: 'generated/client', error: null, typesError: null },
       })
+      // Whichever TypeScript 5 is installed beside the client.
+      expect(typescript.split('.')[0]).toBe('5')
     },
   )
 
@@ -264,19 +314,26 @@ describe.each(TARGETS)('the Prisma Client page on $dialect', (target) => {
           'prisma.user.findMany({ where: { email: { endsWith: "example.com" } }, orderBy: { id: "asc" }, include: { posts: { where: { published: true }, select: { title: true } } } })',
       })
       expect(response.status).toBe(200)
-      expect(response.json).toMatchObject({
+      const answer = response.json as { result: unknown; rowCount: number; truncated: boolean }
+      expect({
+        result: answer.result,
+        rowCount: answer.rowCount,
+        truncated: answer.truncated,
+      }).toStrictEqual({
         result: [
           { id: 1, email: 'ada@example.com', name: 'Ada', posts: [{ title: 'Hello' }] },
           { id: 2, email: 'bob@example.com', name: 'Bob', posts: [{ title: 'Notes' }] },
         ],
         rowCount: 2,
+        truncated: false,
       })
-      const statements = listOf(response.json, 'queries').filter(isStatement)
-      expect(statements.length).toBeGreaterThan(0)
+      const statements = listOf(response.json, 'queries').filter((statement) =>
+        isStatement(statement),
+      )
+      expect(statements.map((statement) => [statement.sql, statement.params])).toStrictEqual(
+        target.sent.read,
+      )
       const [users] = statements
-      expect(users?.sql).toMatch(/^SELECT /u)
-      expect(users?.sql).toContain(target.table('User'))
-      expect(users?.params).toContain('example.com')
       for (const statement of statements) {
         expect(statement.formatted.replaceAll(/\s+/gu, '')).toBe(
           statement.sql.replaceAll(/\s+/gu, ''),
@@ -289,8 +346,16 @@ describe.each(TARGETS)('the Prisma Client page on $dialect', (target) => {
         ),
       )
       expect(replays.map((replay) => replay.status)).toStrictEqual(statements.map(() => 200))
-      const replayed = await call('/api/db/sql', { sql: users?.sql, params: users?.params })
-      expect(replayed.json).toMatchObject({ rowCount: 2 })
+      const replayed = await call('/api/db/sql', { sql: users.sql, params: users.params })
+      const rows = replayed.json as { columns: unknown; rows: unknown; rowCount: number }
+      expect({ columns: rows.columns, rows: rows.rows, rowCount: rows.rowCount }).toStrictEqual({
+        columns: ['id', 'email', 'name'],
+        rows: [
+          { id: 1, email: 'ada@example.com', name: 'Ada' },
+          { id: 2, email: 'bob@example.com', name: 'Bob' },
+        ],
+        rowCount: 2,
+      })
     },
   )
 
@@ -302,7 +367,7 @@ describe.each(TARGETS)('the Prisma Client page on $dialect', (target) => {
         'prisma.post.findMany({ where: { published: true }, include: { author: { select: { email: true } } } })'
       const statementsOf = (json: unknown) =>
         listOf(json, 'queries')
-          .filter(isStatement)
+          .filter((statement) => isStatement(statement))
           .map((statement) => [statement.sql, statement.params])
       const previewed = await call('/api/client/preview', { query })
       const ran = await call('/api/client/run', { query })
@@ -310,14 +375,24 @@ describe.each(TARGETS)('the Prisma Client page on $dialect', (target) => {
       expect(statementsOf(previewed.json).length).toBeGreaterThan(0)
       expect(statementsOf(previewed.json)).toStrictEqual(statementsOf(ran.json))
       // The placeholders are the dialect's own: `$1` on PostgreSQL, `?` on MySQL.
-      const first = listOf(previewed.json, 'queries').find(isStatement)
-      expect(first?.sql).toMatch(target.dialect === 'postgresql' ? /\$1/u : /\?/u)
-      expect(await call('/api/client/analyze', { query })).toMatchObject({
+      const [first] = statementsOf(previewed.json)
+      expect(first[0]).toBe(
+        target.dialect === 'postgresql'
+          ? `SELECT "${APART}"."Post"."id", "${APART}"."Post"."title", "${APART}"."Post"."published", "${APART}"."Post"."authorId" FROM "${APART}"."Post" WHERE "${APART}"."Post"."published" = $1 OFFSET $2`
+          : 'SELECT `Post`.`id`, `Post`.`title`, `Post`.`published`, `Post`.`authorId` FROM `Post` WHERE `Post`.`published` = ?',
+      )
+      expect(await call('/api/client/analyze', { query })).toStrictEqual({
+        status: 200,
         json: {
+          calls: [
+            { model: 'Post', operation: 'findMany', write: false, range: { start: 0, end: 102 } },
+          ],
+          transaction: false,
           touched: [
             { model: 'Post', fields: ['published', 'author'] },
             { model: 'User', fields: ['email'] },
           ],
+          diagnostics: [],
         },
       })
 
@@ -338,14 +413,21 @@ describe.each(TARGETS)('the Prisma Client page on $dialect', (target) => {
           'prisma.$transaction([prisma.post.create({ data: { title: "Batch", authorId: 3 } }), prisma.post.count({ where: { authorId: 3 } })])',
       })
       expect(response.status).toBe(200)
-      expect(response.json).toMatchObject({
-        result: [{ title: 'Batch', published: false, authorId: 3 }, 1],
+      const answer = response.json as { result: unknown; rowCount: number; truncated: boolean }
+      expect({
+        result: answer.result,
+        rowCount: answer.rowCount,
+        truncated: answer.truncated,
+      }).toStrictEqual({
+        result: [{ id: 4, title: 'Batch', published: false, authorId: 3 }, 1],
+        rowCount: 2,
+        truncated: false,
       })
       expect(
         listOf(response.json, 'queries')
-          .filter(isStatement)
-          .some((statement) => statement.sql.startsWith('INSERT')),
-      ).toBe(true)
+          .filter((statement) => isStatement(statement))
+          .map((statement) => [statement.sql, statement.params]),
+      ).toStrictEqual(target.sent.batch)
       expect(await countOf('Post')).toBe(before + 1)
     },
   )
@@ -358,8 +440,15 @@ describe.each(TARGETS)('the Prisma Client page on $dialect', (target) => {
         query: 'prisma.user.create({ data: { email: "ada@example.com" } })',
       })
       expect(response.status).toBe(422)
-      expect(response.json).toMatchObject({
-        detail: expect.stringContaining('Unique constraint failed'),
+      const refusal =
+        'Invalid `prisma.user.create()` invocation:\n\n\nUnique constraint failed on the constraint: `User_email_key`'
+      expect(response.json).toStrictEqual({
+        type: '/problems/validation-failed',
+        title: 'Validation Failed',
+        status: 422,
+        detail: refusal,
+        instance: '/api/client/run',
+        errors: [{ field: 'query', message: refusal }],
       })
       expect(await countOf('User')).toBe(3)
     },
@@ -375,7 +464,7 @@ describe.each(TARGETS)('the Prisma Client page on $dialect', (target) => {
       })
       expect(
         listOf(completions.json, 'items').map((item) => (isRecord(item) ? item.label : null)),
-      ).toStrictEqual(expect.arrayContaining(['id', 'email', 'name', 'posts', 'AND']))
+      ).toStrictEqual(['AND', 'email', 'id', 'name', 'NOT', 'OR', 'posts'])
       expect(
         await call('/api/client/check', { query: 'prisma.post.findMany({ where: { nope: 1 } })' }),
       ).toStrictEqual({

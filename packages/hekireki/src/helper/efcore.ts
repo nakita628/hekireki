@@ -256,7 +256,7 @@ function foreignKeys(
       .filter((f) => f.kind === 'object' && (f.relationFromFields ?? []).length > 0)
       .flatMap((navigation): ForeignKey[] => {
         const principal = modelByName.get(navigation.type)
-        if (!principal) return []
+        if (principal === undefined) return []
         const from = navigation.relationFromFields ?? []
         const to = navigation.relationToFields ?? []
         const sourceOf = new Map(to.map((target, index) => [target, from[index]]))
@@ -268,7 +268,7 @@ function foreignKeys(
         )
         // EF Core matches a foreign key to a key by position, so the pairs follow the order of the
         // key they reference rather than the order `references` lists them in.
-        const pairs = (referenced ? fieldNames(referenced) : to).flatMap((target) => {
+        const pairs = (referenced === undefined ? to : fieldNames(referenced)).flatMap((target) => {
           const source = sourceOf.get(target)
           return source === undefined ? [] : [{ from: source, to: target }]
         })
@@ -462,10 +462,15 @@ function fieldMapping(field: DMMF.Field, names: Names, provider: Provider) {
   }
   const native = field.nativeType ?? null
   if (provider === 'postgresql') {
-    return (native ? postgresNativeMapping(...native) : null) ?? postgresScalarMapping(field.type)
+    return (
+      (native === null ? null : postgresNativeMapping(...native)) ??
+      postgresScalarMapping(field.type)
+    )
   }
   if (provider === 'mysql') {
-    return (native ? mysqlNativeMapping(...native) : null) ?? mysqlScalarMapping(field.type)
+    return (
+      (native === null ? null : mysqlNativeMapping(...native)) ?? mysqlScalarMapping(field.type)
+    )
   }
   return sqliteMapping(field.type)
 }
@@ -779,7 +784,7 @@ function clockArgs(moment: ReturnType<typeof shift>) {
 // without a time zone; see `defaultPlan`.)
 function temporalLiteral(value: string, temporal: TemporalKind) {
   const parsed = parseDateTimeDefault(value)
-  if (!parsed || temporal === 'timetz') return null
+  if (parsed === null || temporal === 'timetz') return null
   const moment = shift(parsed, parsed.offsetMinutes)
   if (moment.year > 9999) return null
   if (temporal === 'date') {
@@ -874,7 +879,10 @@ type DefaultPlan =
 // no native type — and refuses the bare form for any n but 0.
 function nowSql(field: DMMF.Field, clr: ClrMapping, provider: Provider) {
   if (provider !== 'mysql' || clr.temporal !== 'timestamp') return 'CURRENT_TIMESTAMP'
-  const precision = field.nativeType ? (lengthArg(field.nativeType[1]) ?? '0') : '3'
+  const precision =
+    field.nativeType === undefined || field.nativeType === null
+      ? '3'
+      : (lengthArg(field.nativeType[1]) ?? '0')
   return precision === '0' ? 'CURRENT_TIMESTAMP' : `CURRENT_TIMESTAMP(${precision})`
 }
 
@@ -894,7 +902,7 @@ function functionDefaultPlan(
   // now() keeps the DEFAULT Prisma Migrate writes, for a row inserted some other way.
   const sql = def.name === 'now' ? nowSql(field, clr, provider) : null
   const generator = valueGeneratorOf(field, clr)
-  if (!generator) return sql === null ? null : { kind: 'sql', sql }
+  if (generator === null) return sql === null ? null : { kind: 'sql', sql }
   // A value generator fires for a property left null. That is what leaving a required field out
   // means, but an optional field can be set to null on purpose, which Prisma stores as NULL; so an
   // optional field starts out with its generated value instead, and null stays NULL.
@@ -933,7 +941,7 @@ function defaultPlan(
   provider: Provider,
 ): DefaultPlan | null {
   const def = field.default
-  if (def === undefined || def === null) return null
+  if (def === undefined) return null
   if (isFunctionDefault(def)) return functionDefaultPlan(def, field, clr, provider)
   // A timestamp literal means one thing to Prisma Client and another to the DEFAULT clause Prisma
   // Migrate writes for it, so the column keeps the literal verbatim while the property holds what
@@ -1114,7 +1122,7 @@ function dateConverters(plan: EfCorePlan) {
  */
 function isWideNumeric(field: DMMF.Field, provider: Provider) {
   if (provider !== 'postgresql' || field.kind !== 'scalar' || field.type !== 'Decimal') return false
-  if (!field.nativeType) return true
+  if (field.nativeType === undefined || field.nativeType === null) return true
   const [name, args] = field.nativeType
   return name === 'Decimal' && Number(args[1] ?? '0') > 28
 }
@@ -1349,7 +1357,7 @@ function memberType(plan: EfCorePlan, field: DMMF.Field) {
   if (field.isList || !field.isRequired) return null
   if (field.kind === 'object') {
     const target = plan.models.find((m) => m.name === field.type)
-    return target ? generatedRef(plan.names, className(plan.names, target)) : null
+    return target === undefined ? null : generatedRef(plan.names, className(plan.names, target))
   }
   const match = /^\0T\|([^\0]+)\0$/u.exec(fieldPlan(plan, field).clr.clr)
   return match?.[1] ?? null
@@ -1371,9 +1379,10 @@ function entityProperty(plan: EfCorePlan, model: DMMF.Model, field: DMMF.Field) 
   const summary = summaryLines(stripAnnotations(field.documentation), '    ')
   if (field.kind === 'object') {
     const target = plan.models.find((m) => m.name === field.type)
-    const targetType = target
-      ? modelType(plan.names, target)
-      : typeRef(generatedRef(plan.names, field.type))
+    const targetType =
+      target === undefined
+        ? typeRef(generatedRef(plan.names, field.type))
+        : modelType(plan.names, target)
     if (field.isList) {
       return [
         ...summary,
@@ -1588,25 +1597,26 @@ function relationConfig(plan: EfCorePlan, fk: ForeignKey) {
   const dependentProperty = (field: string) => propertyName(names, fk.dependent, field)
   const isOneToOne = fk.inverse !== undefined && !fk.inverse.isList
   const withCall = `.With${isOneToOne ? 'One' : 'Many'}(${
-    fk.inverse ? `p => p.${propertyName(names, fk.principal, fk.inverse.name)}` : ''
+    fk.inverse === undefined ? '' : `p => p.${propertyName(names, fk.principal, fk.inverse.name)}`
   })`
   const dependentFields = new Map(fk.dependent.fields.map((f) => [f.name, f]))
   const isRequired = fk.pairs.every((pair) => dependentFields.get(pair.from)?.isRequired === true)
-  const principalKey = fk.alternateKey
-    ? [
-        `.HasPrincipalKey${isOneToOne ? `<${modelType(names, fk.principal)}>` : ''}(${keyLambda(
-          'p',
-          fk.pairs.map((pair) => propertyName(names, fk.principal, pair.to)),
-        )})`,
-      ]
-    : []
+  const principalKey =
+    fk.alternateKey === null
+      ? []
+      : [
+          `.HasPrincipalKey${isOneToOne ? `<${modelType(names, fk.principal)}>` : ''}(${keyLambda(
+            'p',
+            fk.pairs.map((pair) => propertyName(names, fk.principal, pair.to)),
+          )})`,
+        ]
   // Prisma names the constraint after the columns in the order `fields` lists them.
   const constraint = prismaConstraintName(
     [
       tableName(fk.dependent),
       ...(fk.navigation.relationFromFields ?? []).map((from) => {
         const field = dependentFields.get(from)
-        return field ? columnName(field) : from
+        return field === undefined ? from : columnName(field)
       }),
     ].join('_'),
     '_fkey',
@@ -1690,7 +1700,7 @@ function indexConfig(
     ...(descending.includes(true) ? [`.IsDescending(${descending.join(', ')})`] : []),
     ...(method === undefined ? [] : [`.HasMethod(${csharpString(method)})`]),
     ...(operators.some((operator) => operator !== '')
-      ? [`.HasOperators(${operators.map(csharpString).join(', ')})`]
+      ? [`.HasOperators(${operators.map((operator) => csharpString(operator)).join(', ')})`]
       : []),
   ]
   return chain(`entity.HasIndex(${keyLambda('e', properties)}, ${name})`, calls, '            ')
@@ -1705,17 +1715,18 @@ function entityConfig(plan: EfCorePlan, model: DMMF.Model) {
   const names = plan.names
   const indexes = plan.indexesOf(model)
   const key = entityKey(model, indexes)
-  const keyFields = key ? fieldNames(key) : []
-  const keyLine = key
-    ? chain(
-        `entity.HasKey(${keyLambda(
-          'e',
-          keyFields.map((f) => propertyName(names, model, f)),
-        )})`,
-        [`.HasName(${csharpString(indexName(model, key))})`],
-        '            ',
-      )
-    : ['            entity.HasNoKey();']
+  const keyFields = key === null ? [] : fieldNames(key)
+  const keyLine =
+    key === null
+      ? ['            entity.HasNoKey();']
+      : chain(
+          `entity.HasKey(${keyLambda(
+            'e',
+            keyFields.map((f) => propertyName(names, model, f)),
+          )})`,
+          [`.HasName(${csharpString(indexName(model, key))})`],
+          '            ',
+        )
   // A view is the database's own: mapped with ToView, the entity has no table for EnsureCreated or
   // a migration to create.
   const mapTo = plan.views.has(model.name) ? 'ToView' : 'ToTable'
@@ -1727,7 +1738,9 @@ function entityConfig(plan: EfCorePlan, model: DMMF.Model) {
   // which enforces it with a unique constraint of that name in place of the unique index.
   const referencedKeys = new Set(
     plan.foreignKeys.flatMap((fk) =>
-      fk.principal === model && fk.alternateKey ? [fieldSetKey(fieldNames(fk.alternateKey))] : [],
+      fk.principal === model && fk.alternateKey !== null
+        ? [fieldSetKey(fieldNames(fk.alternateKey))]
+        : [],
     ),
   )
   const indexBlocks = indexes

@@ -139,7 +139,7 @@ describe('openapiDocument', () => {
       'Tag',
       '_TagToUser',
     ])
-    expect(document).not.toHaveProperty('paths')
+    expect(Object.keys(document)).toStrictEqual(['openapi', 'info', 'components'])
   })
 
   it('puts the CRUD of each table before the components, with the input schemas, when asked', () => {
@@ -255,8 +255,59 @@ components:
   })
 
   it('writes a path item as YAML with quoted status codes and paths', () => {
-    const text = openapiContent(DATAMODEL, { ...CONFIG, paths: true, format: 'yaml' })
-    expect(text).toContain(`  "/posts/{id}":
+    const tag: DMMF.Model = {
+      name: 'Tag',
+      dbName: null,
+      schema: null,
+      fields: [makeField({ name: 'id', type: 'Int', isId: true })],
+      uniqueFields: [],
+      uniqueIndexes: [],
+      primaryKey: null,
+      isGenerated: false,
+    }
+    const text = openapiContent(
+      { models: [tag], enums: [], types: [], indexes: [] },
+      { ...CONFIG, paths: true, format: 'yaml' },
+    )
+    expect(text).toBe(`openapi: 3.1.0
+info:
+  title: Blog
+  version: 2.0.0
+paths:
+  "/tags":
+    get:
+      tags:
+        - Tag
+      summary: List tags
+      operationId: listTags
+      responses:
+        "200":
+          description: The tags.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Tag"
+    post:
+      tags:
+        - Tag
+      summary: Create a tag
+      operationId: createTag
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Tag_create"
+      responses:
+        "201":
+          description: The tag made.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tag"
+  "/tags/{id}":
     parameters:
       - name: id
         in: path
@@ -265,18 +316,69 @@ components:
           type: integer
     get:
       tags:
-        - Post
-      summary: Get a post
-      operationId: getPost
+        - Tag
+      summary: Get a tag
+      operationId: getTag
       responses:
         "200":
-          description: The post.
+          description: The tag.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/posts"
+                $ref: "#/components/schemas/Tag"
         "404":
-          description: No post has this key.
+          description: No tag has this key.
+    patch:
+      tags:
+        - Tag
+      summary: Update a tag
+      operationId: updateTag
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Tag_update"
+      responses:
+        "200":
+          description: The tag changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tag"
+        "404":
+          description: No tag has this key.
+    delete:
+      tags:
+        - Tag
+      summary: Delete a tag
+      operationId: deleteTag
+      responses:
+        "204":
+          description: The tag is deleted.
+        "404":
+          description: No tag has this key.
+components:
+  schemas:
+    Tag:
+      type: object
+      properties:
+        id:
+          type: integer
+      required:
+        - id
+    Tag_create:
+      type: object
+      properties:
+        id:
+          type: integer
+      required:
+        - id
+    Tag_update:
+      type: object
+      properties:
+        id:
+          type: integer
 `)
   })
 

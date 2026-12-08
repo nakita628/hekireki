@@ -53,7 +53,7 @@ function enumDefault(
  */
 function defaultKeyword(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[]): OpenApiSchema {
   const dflt = field.default
-  if (!field.hasDefaultValue || dflt === undefined || dflt === null || isFunctionDefault(dflt)) {
+  if (!field.hasDefaultValue || dflt === undefined || isFunctionDefault(dflt)) {
     return {}
   }
   if (typeof dflt === 'object' || field.type === 'Json' || field.type === 'Bytes') return {}
@@ -145,7 +145,7 @@ export function makeOpenApiTable(
     .flatMap((f) => {
       const target = modelByName.get(f.type)
       if (target === undefined) return []
-      const from = (f.relationFromFields ?? []).map(columnName)
+      const from = (f.relationFromFields ?? []).map((name) => columnName(name))
       return [
         `FK ${table}_${from.join('_')}_fkey: (${from.join(', ')}) -> ${target.dbName ?? target.name}`,
       ]

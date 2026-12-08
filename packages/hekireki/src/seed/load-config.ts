@@ -15,8 +15,8 @@ function isSeedValue(value: unknown): value is ConfigSeedValue {
   if (value === null) return true
   if (['string', 'number', 'bigint', 'boolean'].includes(typeof value)) return true
   if (value instanceof Date || value instanceof Uint8Array) return true
-  if (Array.isArray(value)) return value.every(isSeedValue)
-  return typeof value === 'object' && Object.values(value).every(isSeedValue)
+  if (Array.isArray(value)) return value.every((item) => isSeedValue(item))
+  return typeof value === 'object' && Object.values(value).every((item) => isSeedValue(item))
 }
 
 const SeedValue = Schema.declare(isSeedValue, {

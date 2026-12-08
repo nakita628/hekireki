@@ -25,7 +25,9 @@ export function ectoSchemaFiles(
       code: ectoDateTypes(
         Array.isArray(app) ? app.join('.') : app,
         options.provider,
-        new Set(models.flatMap((model) => dateTimeFields(model).map(dateTimeModule))),
+        new Set(
+          models.flatMap((model) => dateTimeFields(model).map((field) => dateTimeModule(field))),
+        ),
       ),
     },
   ].filter((entry) => entry.code.trim().length > 0)

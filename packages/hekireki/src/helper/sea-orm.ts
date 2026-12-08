@@ -179,7 +179,7 @@ function seaOrmFieldNames(model: DMMF.Model) {
 function columnVariant(models: readonly DMMF.Model[], modelName: string, fieldName: string) {
   const model = models.find((m) => m.name === modelName)
   return (
-    (model ? seaOrmFieldNames(model).get(fieldName)?.variant : undefined) ??
+    (model === undefined ? undefined : seaOrmFieldNames(model).get(fieldName)?.variant) ??
     makePascalCase(fieldName)
   )
 }
@@ -249,10 +249,9 @@ const NATIVE_COLUMN_TYPES: { readonly [nativeType: string]: string } = {
 }
 
 export function resolveSeaOrmColumnType(field: DMMF.Field) {
-  if (!field.nativeType) return null
+  if (field.nativeType === undefined || field.nativeType === null) return null
 
-  const [nativeName, nativeArgs] = field.nativeType
-  const args = nativeArgs ?? []
+  const [nativeName, args] = field.nativeType
 
   if (nativeName === 'VarChar' || nativeName === 'Char') {
     return args.length > 0 ? `String(StringLen::N(${args[0]}))` : null
@@ -278,7 +277,7 @@ function generatedIdExpr(field: DMMF.Field) {
 }
 
 function formatRustDefault(def: DMMF.Field['default']) {
-  if (def === undefined || def === null) return null
+  if (def === undefined) return null
   if (typeof def === 'boolean') return def ? 'true' : 'false'
   if (typeof def === 'number') return String(def)
   if (typeof def === 'string') {
@@ -1052,7 +1051,7 @@ export function generateEntityFile(
 // The join table's column is of its model's key: a `uuid` for a `@db.Uuid` key.
 function pkRustType(modelName: string, models: readonly DMMF.Model[]) {
   const pkField = models.find((m) => m.name === modelName)?.fields.find((f) => f.isId)
-  if (!pkField) return 'String'
+  if (pkField === undefined) return 'String'
   return rustTypeForNative(pkField) === 'Uuid' ? 'Uuid' : prismaTypeToRustType(pkField.type, true)
 }
 

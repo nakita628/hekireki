@@ -63,6 +63,9 @@ export default defineConfig({
           // The Result-returning APIs are asserted by narrowing the union first
           // (`if (!result.ok) expect(result.error)…`), which reads as conditional.
           'vitest/no-conditional-expect': 'off',
+          // The second argument is the message a failure prints: `expect(run.status, run.out)`
+          // shows what the command wrote when its exit status is not the one expected.
+          'vitest/valid-expect': ['error', { maxArgs: 2 }],
         },
       },
       {

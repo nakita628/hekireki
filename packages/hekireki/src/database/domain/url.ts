@@ -25,7 +25,7 @@ export function makeDatasourceUrl(input: { readonly configText: string }): Datas
     /url\s*:\s*process\.env(?:\.([A-Za-z_$][\w$]*)|\[\s*["'`]([^"'`]+)["'`]\s*\])/u
       .exec(block)
       ?.slice(1)
-      .find((name) => name !== undefined)
+      .find((name: string | undefined) => name !== undefined)
   if (env !== undefined) return { kind: 'env', name: env } as const
   const literal = /url\s*:\s*["'`]([^"'`]+)["'`]/u.exec(block)?.[1]
   return literal !== undefined ? ({ kind: 'literal', value: literal } as const) : null

@@ -18,7 +18,8 @@ export function makePropertiesGenerator(
       .filter((field) => field.validation !== null && field.validation !== '')
       .map((field) => {
         const base = `${libraryPrefix}.${field.validation}`
-        const wrapped = wrapCardinality ? wrapCardinality(base, field.isRequired) : base
+        const wrapped =
+          wrapCardinality !== undefined ? wrapCardinality(base, field.isRequired) : base
         return [...docBlockLines(field.comment, '  '), `  ${field.fieldName}: ${wrapped}`].join(
           '\n',
         )
@@ -75,13 +76,13 @@ export function validationSchemas(
   }))
 
   const resolveElement = (field: { readonly type: string; readonly kind: string }) => {
-    if (config.typeMapping) {
+    if (config.typeMapping !== undefined) {
       const mapped = config.typeMapping[field.type]
       if (mapped !== undefined && mapped !== '') return mapped
     }
-    if (config.enums && config.formatEnum && field.kind === 'enum') {
+    if (config.enums !== undefined && config.formatEnum !== undefined && field.kind === 'enum') {
       const enumDef = config.enums.find((e) => e.name === field.type)
-      if (enumDef) return config.formatEnum(enumDef.values.map((v) => v.name))
+      if (enumDef !== undefined) return config.formatEnum(enumDef.values.map((v) => v.name))
     }
     return null
   }
@@ -111,7 +112,7 @@ export function validationSchemas(
     })),
   )
 
-  if (config.onWarning) {
+  if (config.onWarning !== undefined) {
     const enumNames = new Set((config.enums ?? []).map((e) => e.name))
     const missing = models.flatMap((model) =>
       model.fields

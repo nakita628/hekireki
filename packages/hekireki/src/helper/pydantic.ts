@@ -74,7 +74,9 @@ const extractPydanticAnnotation = makeValidationExtractor('@p.')
 function pythonBaseType(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[] | undefined) {
   if (field.kind === 'enum') {
     const enumDef = enums?.find((e) => e.name === field.type)
-    return enumDef ? `Literal[${enumDef.values.map((v) => `"${v.name}"`).join(', ')}]` : 'str'
+    return enumDef === undefined
+      ? 'str'
+      : `Literal[${enumDef.values.map((v) => `"${v.name}"`).join(', ')}]`
   }
   const nativeName = field.nativeType?.[0]
   if (nativeName === 'Uuid') return 'UUID'

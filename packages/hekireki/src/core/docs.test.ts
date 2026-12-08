@@ -11,12 +11,6 @@ import { docs } from './docs.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 function tmp() {
   const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-docs-'))
   dirs.push(dir)
@@ -88,16 +82,82 @@ function failure(exit: Exit.Exit<unknown, { readonly message: string }>) {
 }
 
 describe('docs', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('writes the README and the ER diagram into the directory output names', async () => {
     const dir = path.join(tmp(), 'docs')
     expect(Exit.isSuccess(await run(dir))).toBe(true)
-    const readme = readFileSync(path.join(dir, 'README.md'), 'utf8')
-    expect(readme).toContain('![ER diagram](er.svg)')
-    expect(readme).toContain('| `id`  | `Int` | PK NOT NULL |')
     // No datasource, so no SQL: the queries are the calls alone.
-    expect(readme).toContain('<summary>Queries</summary>')
-    expect(readme).toContain('await prisma.user.findMany();')
-    expect(readFileSync(path.join(dir, 'er.svg'), 'utf8')).toContain('<svg')
+    const readme = readFileSync(path.join(dir, 'README.md'), 'utf8')
+    expect(readme).toBe(`# Schema docs
+
+![ER diagram](er.svg)
+
+## Contents
+
+| Model               | Table  | Description |
+| ------------------- | ------ | ----------- |
+| [User](#model-User) | \`User\` |             |
+
+## Models
+
+<a id="model-User"></a>
+
+### User
+
+| Field | Type  | Constraints | Default | Description |
+| ----- | ----- | ----------- | ------- | ----------- |
+| \`id\`  | \`Int\` | PK NOT NULL |         |             |
+
+<details>
+<summary>Queries</summary>
+
+**findMany**: Every row
+
+\`\`\`ts
+await prisma.user.findMany();
+\`\`\`
+
+**count**: How many rows there are
+
+\`\`\`ts
+await prisma.user.count();
+\`\`\`
+
+**findUnique**: One row by what is unique to it
+
+\`\`\`ts
+await prisma.user.findUnique({ where: { id: 1 } });
+\`\`\`
+
+**create**: Create a row
+
+\`\`\`ts
+await prisma.user.create({ data: { id: 1 } });
+\`\`\`
+
+**delete**: Delete a row
+
+\`\`\`ts
+await prisma.user.delete({ where: { id: 1 } });
+\`\`\`
+
+</details>
+`)
+    expect(readFileSync(path.join(dir, 'er.svg'), 'utf8'))
+      .toBe(`<svg xmlns="http://www.w3.org/2000/svg" width="420" height="160" viewBox="0 0 420 160">
+<defs>
+<pattern id="dots" x="-0.7" y="-0.7" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="0.7" cy="0.7" r="0.7" fill="#d4d4dc"/></pattern>
+<filter id="node-shadow" x="-5%" y="-5%" width="110%" height="115%"><feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#000000" flood-opacity="0.08"/></filter>
+</defs>
+<rect x="0" y="0" width="420" height="160" fill="#f7f8fb"/>
+<rect x="0" y="0" width="420" height="160" fill="url(#dots)"/>
+<g class="model-node"><clipPath id="node-clip-0"><rect x="40" y="40" width="340" height="74" rx="8"/></clipPath><rect x="40" y="40" width="340" height="74" rx="8" fill="#ffffff" stroke="#cfd3e0" filter="url(#node-shadow)"/><rect x="40" y="40" width="340" height="36" fill="#1f2233" clip-path="url(#node-clip-0)"/><text x="50" y="62.68" font-family="ui-monospace, SF Mono, Menlo, Consolas, Liberation Mono, DejaVu Sans Mono, monospace" font-size="13" font-weight="700" fill="#f4f5fa">User</text><g transform="translate(50 89.5) scale(0.46)" fill="none" stroke="#b45309" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></g><text x="67" y="99.32" font-family="ui-monospace, SF Mono, Menlo, Consolas, Liberation Mono, DejaVu Sans Mono, monospace" font-size="12" fill="#16181f">id</text><text x="370" y="98.96" font-family="ui-monospace, SF Mono, Menlo, Consolas, Liberation Mono, DejaVu Sans Mono, monospace" font-size="11" text-anchor="end" fill="#6b7084">Int</text></g>
+</svg>`)
   })
 
   // A model with no relation has no diagram of its own, so one left from a run before is stale.
@@ -122,18 +182,21 @@ describe('docs', () => {
   })
 
   it('says that output is required when there is none', async () => {
-    expect(failure(await run(null))).toContain('output is required for Hekireki-Docs')
+    expect(failure(await run(null))).toBe(
+      'Cause([Fail(GeneratorConfigError: output is required for Hekireki-Docs. Please specify output in your generator config.)])',
+    )
   })
 
   it('refuses an output that names a file, rather than writing a directory of that name', async () => {
-    const message = failure(await run(path.join(tmp(), 'README.md')))
-    expect(message).toContain('output for Hekireki-Docs names the directory')
-    expect(message).toContain('ends in ".md"')
+    const output = path.join(tmp(), 'README.md')
+    expect(failure(await run(output))).toBe(
+      `Cause([Fail(GeneratorConfigError: output for Hekireki-Docs names the directory the docs are written into; "${output}" ends in ".md".)])`,
+    )
   })
 
   it('refuses an option it does not read', async () => {
-    expect(failure(await run(path.join(tmp(), 'docs'), { outputs: 'x', nope: '1' }))).toContain(
-      'Hekireki-Docs does not read "outputs", "nope"; it takes theme.',
+    expect(failure(await run(path.join(tmp(), 'docs'), { outputs: 'x', nope: '1' }))).toBe(
+      'Cause([Fail(GeneratorConfigError: Hekireki-Docs does not read "outputs", "nope"; it takes theme.)])',
     )
   })
 })

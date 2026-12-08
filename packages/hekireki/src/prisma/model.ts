@@ -14,7 +14,7 @@ export function columnName(field: DMMF.Field) {
 /** The column a field of `model` named `fieldName` is stored in; the name itself where there is no such field. */
 export function fieldColumn(model: DMMF.Model | undefined, fieldName: string) {
   const field = model?.fields.find((f) => f.name === fieldName)
-  return field ? columnName(field) : fieldName
+  return field !== undefined ? columnName(field) : fieldName
 }
 
 /** The fields a table has a column for: the scalars and the enums, not the relations. */
@@ -29,8 +29,8 @@ export function scalarFields(model: DMMF.Model) {
  */
 export function primaryKeyFields(model: DMMF.Model) {
   const id = model.fields.find((f) => f.isId)
-  if (id) return [id.name]
-  if (model.primaryKey) return [...model.primaryKey.fields]
+  if (id !== undefined) return [id.name]
+  if (model.primaryKey !== null) return [...model.primaryKey.fields]
   const required = new Set(model.fields.filter((f) => f.isRequired).map((f) => f.name))
   return (
     [
@@ -67,7 +67,7 @@ export function isListDefault(
 export function isFunctionDefault(
   def: DMMF.Field['default'],
 ): def is { readonly name: string; readonly args: readonly (string | number)[] } {
-  return def !== null && typeof def === 'object' && !Array.isArray(def) && 'name' in def
+  return typeof def === 'object' && !Array.isArray(def) && 'name' in def
 }
 
 export function isAutoincrement(field: DMMF.Field) {
@@ -170,7 +170,7 @@ export function relationEnds(model: DMMF.Model, models: readonly DMMF.Model[]) {
     if (field.kind !== 'object') return []
     const inverse = backRelation(field, model, models)
     if ((field.relationFromFields ?? []).length > 0) return [{ kind: 'belongsTo', field, inverse }]
-    if (!inverse) return []
+    if (inverse === undefined) return []
     if (field.isList && inverse.isList) {
       return [{ kind: 'manyToMany', field, inverse, isSideA: isJoinSideA(field, model, inverse) }]
     }

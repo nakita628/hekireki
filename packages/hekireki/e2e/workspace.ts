@@ -6,7 +6,7 @@ import { cpSync, mkdirSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-export const E2E_DIR = import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname)
+export const E2E_DIR = import.meta.dirname
 export const FIXTURES_DIR = path.join(E2E_DIR, 'fixtures')
 export const WORKSPACE_DIR = path.join(E2E_DIR, '.workspace')
 export const SCHEMA_DIR = path.join(WORKSPACE_DIR, 'prisma')

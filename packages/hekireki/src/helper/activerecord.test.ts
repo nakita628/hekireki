@@ -1571,10 +1571,13 @@ end`)
         }),
       ],
     })
-    expect(activeRecordModels([comment]))
-      .toContain(`  validates :slot, presence: true, uniqueness: { scope: :post_id }
+    expect(activeRecordModels([comment])).toBe(`class Comment < ApplicationRecord
+  validates :slot, presence: true, uniqueness: { scope: :post_id }
   validates :post_id, uniqueness: { scope: :user_id }
-`)
+
+  belongs_to :post
+  belongs_to :user
+end`)
   })
 
   it('gives each unique set its own column, and a column its own line for a second set', () => {
@@ -1635,19 +1638,25 @@ end`)
           }),
         ],
       })
-    expect(activeRecordModels([code()]))
-      .toContain(`  validates :code, presence: true, uniqueness: { scope: :post_id }
+    expect(activeRecordModels([code()])).toBe(`class Code < ApplicationRecord
+  validates :code, presence: true, uniqueness: { scope: :post_id }
   validates :code, uniqueness: { scope: :user_id }
-`)
+
+  belongs_to :post
+  belongs_to :user
+end`)
     // The own uniqueness stands in for the set on the column's line; the other set is another constraint.
     expect(
       activeRecordModels([
         code({ documentation: '@ar.uniqueness(scope: :post_id, case_sensitive: false)' }),
       ]),
-    )
-      .toContain(`  validates :code, presence: true, uniqueness: { scope: :post_id, case_sensitive: false }
+    ).toBe(`class Code < ApplicationRecord
+  validates :code, presence: true, uniqueness: { scope: :post_id, case_sensitive: false }
   validates :code, uniqueness: { scope: :user_id }
-`)
+
+  belongs_to :post
+  belongs_to :user
+end`)
   })
 
   it('keeps rows with an empty nullable scope column out of the check, as the index does', () => {
@@ -1678,9 +1687,12 @@ end`)
         }),
       ],
     })
-    expect(activeRecordModels([category])).toContain(
-      '  validates :name, presence: true, uniqueness: { scope: :parent_id, conditions: -> { where.not(parent_id: nil) } }\n',
-    )
+    expect(activeRecordModels([category])).toBe(`class Category < ApplicationRecord
+  validates :name, presence: true, uniqueness: { scope: :parent_id, conditions: -> { where.not(parent_id: nil) } }
+
+  belongs_to :parent, class_name: "Category", optional: true, inverse_of: :children
+  has_many :children, class_name: "Category", foreign_key: "parent_id", inverse_of: :parent, dependent: :nullify
+end`)
   })
 
   it('leaves an enum or list member of a @@unique set to the scope', () => {
@@ -1705,9 +1717,14 @@ end`)
         makeField({ name: 'role', type: 'Role', kind: 'enum' }),
       ],
     })
-    expect(activeRecordModels([membership], [membership], enums)).toContain(
-      '  validates :user_id, uniqueness: { scope: :role }\n',
-    )
+    expect(activeRecordModels([membership], [membership], enums))
+      .toBe(`class Membership < ApplicationRecord
+  enum :role, { admin: "ADMIN" }, validate: true
+
+  validates :user_id, uniqueness: { scope: :role }
+
+  belongs_to :user
+end`)
   })
 })
 
@@ -1866,9 +1883,22 @@ describe('implicit order', () => {
       ],
     })
 
-    expect(activeRecordModels([v4])).toContain('self.implicit_order_column = "created_at"')
-    expect(activeRecordModels([v7])).not.toContain('implicit_order_column')
-    expect(activeRecordModels([bare])).not.toContain('implicit_order_column')
+    expect(activeRecordModels([v4])).toBe(`class V4 < ApplicationRecord
+  self.table_name = "V4"
+  self.implicit_order_column = "created_at"
+
+  attribute :id, default: -> { SecureRandom.uuid }
+end`)
+    expect(activeRecordModels([v7])).toBe(`class V7 < ApplicationRecord
+  self.table_name = "V7"
+
+  attribute :id, default: -> { SecureRandom.uuid_v7 }
+end`)
+    expect(activeRecordModels([bare])).toBe(`class Bare < ApplicationRecord
+  self.table_name = "Bare"
+
+  attribute :id, default: -> { Cuid.generate }
+end`)
   })
 })
 
@@ -2043,23 +2073,30 @@ end`)
   has_secure_password
 end`)
     // A named password validates through its own name; the default one keeps its presence.
-    expect(
-      activeRecordModels([user('has_secure_password :recovery', 'recovery_digest')]),
-    ).toContain(
-      `  validates :email_address, presence: true, uniqueness: true
+    expect(activeRecordModels([user('has_secure_password :recovery', 'recovery_digest')]))
+      .toBe(`class User < ApplicationRecord
+  validates :email_address, presence: true, uniqueness: true
 
   has_secure_password :recovery
-end`,
-    )
+end`)
     expect(
       activeRecordModels([
         user('has_secure_password :recovery, validations: false', 'password_digest'),
       ]),
-    ).toContain('validates :password_digest, presence: true')
+    ).toBe(`class User < ApplicationRecord
+  validates :email_address, presence: true, uniqueness: true
+  validates :password_digest, presence: true
+
+  has_secure_password :recovery, validations: false
+end`)
     // validations: false adds no error on the password: the column keeps its own.
-    expect(
-      activeRecordModels([user('has_secure_password validations: false', 'password_digest')]),
-    ).toContain('validates :password_digest, presence: true')
+    expect(activeRecordModels([user('has_secure_password validations: false', 'password_digest')]))
+      .toBe(`class User < ApplicationRecord
+  validates :email_address, presence: true, uniqueness: true
+  validates :password_digest, presence: true
+
+  has_secure_password validations: false
+end`)
   })
 
   it('drops the validator the schema implied when its call says false', () => {
@@ -2287,7 +2324,25 @@ end`)
       tag:
         label: "ラベル"
 `)
-    expect(files[1]?.code).not.toContain('tag')
+    expect(files[1]?.code).toBe(`ja:
+  activerecord:
+    models:
+      todo: "やること"
+    attributes:
+      todo:
+        title: "タイトル"
+    errors:
+      models:
+        todo:
+          attributes:
+            title:
+              blank: "を入力してください"
+              too_long: "%{count}文字以内で入力してください"
+            note:
+              too_long: "の長さが不正です"
+              too_short: "の長さが不正です"
+              wrong_length: "の長さが不正です"
+`)
   })
 })
 
@@ -2313,9 +2368,12 @@ describe('@ar. problems', () => {
       ].join('\n'),
     )
     expect(activeRecordProblems([model])).toStrictEqual([])
-    expect(activeRecordModels([model])).toContain(
-      'validates :title, presence: true, length: { maximum: 140 }',
-    )
+    expect(activeRecordModels([model])).toBe(`# title:: やることの内容。必須で、140 文字以内。
+class Todo < ApplicationRecord
+  self.table_name = "Todo"
+
+  validates :title, presence: true, length: { maximum: 140 }
+end`)
   })
 
   it('refuses a description written after a call', () => {
@@ -2361,7 +2419,13 @@ describe('@ar. problems', () => {
       ],
     })
     expect(activeRecordProblems([model])).toStrictEqual([])
-    expect(activeRecordModels([model])).toContain(`\n  ${line}\n`)
+    expect(activeRecordModels([model])).toBe(`class Todo < ApplicationRecord
+  self.table_name = "Todo"
+
+  validates :title, presence: true
+
+  normalizes :title, with: ->(title) { title.strip }
+end`)
     const open = makeModel({
       name: 'Todo',
       documentation: '@ar.validates :title,\npresence: true',
@@ -2409,7 +2473,11 @@ describe('@ar. problems', () => {
 class Todo < ApplicationRecord
   self.table_name = "Todo"
 end`)
-    expect(activeRecordLocaleFiles([model])[0]?.code).toContain('todo: "Todo"')
+    expect(activeRecordLocaleFiles([model])[0]?.code).toBe(`en:
+  activerecord:
+    models:
+      todo: "Todo"
+`)
   })
 })
 
@@ -2438,9 +2506,13 @@ describe('message keys', () => {
         }),
       ],
     })
-    expect(activeRecordModels([order])).toContain(
-      'validates :quantity, presence: true, numericality: { only_integer: true, greater_than: 0 }',
-    )
+    expect(activeRecordModels([order])).toBe(`class Order < ApplicationRecord
+  self.table_name = "Order"
+
+  validates :quantity, presence: true, numericality: { only_integer: true, greater_than: 0 }
+  validates :shipsAt, presence: true, comparison: { greater_than_or_equal_to: :created_at }
+  validates :terms, inclusion: { in: [ true, false ] }, acceptance: true
+end`)
     expect(activeRecordLocaleFiles([order])[0]?.code).toBe(`ja:
   activerecord:
     errors:
@@ -2475,9 +2547,11 @@ describe('plural forms', () => {
       ],
     })
 
-    expect(activeRecordModels([todo])).toContain(
-      'validates :title, presence: true, length: { maximum: 140 }',
-    )
+    expect(activeRecordModels([todo])).toBe(`class Todo < ApplicationRecord
+  self.table_name = "Todo"
+
+  validates :title, presence: true, length: { maximum: 140 }
+end`)
     expect(activeRecordLocaleFiles([todo])).toStrictEqual([
       {
         fileName: 'models/todo/en.yml',
@@ -2522,9 +2596,11 @@ describe('plural forms', () => {
         makeField({ name: 'title', type: 'String', documentation: '@ar.length(in: { min: 1 })' }),
       ],
     })
-    expect(activeRecordModels([todo])).toContain(
-      'validates :title, presence: true, length: { in: { min: 1 } }',
-    )
+    expect(activeRecordModels([todo])).toBe(`class Todo < ApplicationRecord
+  self.table_name = "Todo"
+
+  validates :title, presence: true, length: { in: { min: 1 } }
+end`)
     expect(activeRecordLocaleFiles([todo])).toStrictEqual([])
   })
 })

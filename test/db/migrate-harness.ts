@@ -192,7 +192,7 @@ export const TARGETS: readonly Target[] = [
       try {
         const [found] = await connection.query(sql)
         const flat: readonly unknown[] = Array.isArray(found) ? found.flat() : []
-        return flat.filter(isRow)
+        return flat.filter((row) => isRow(row))
       } finally {
         await connection.end()
       }

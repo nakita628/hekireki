@@ -146,14 +146,15 @@ describe('drizzleSchema', () => {
       const code = drizzleSchema(datamodel, 'sqlite', [])
 
       expect(code)
-        .toContain(`const bigInteger = customType<{ data: bigint; driverData: number | bigint }>({
+        .toBe(`import { customType, primaryKey, sqliteTable } from 'drizzle-orm/sqlite-core'
+
+const bigInteger = customType<{ data: bigint; driverData: number | bigint }>({
   dataType: () => 'bigint',
   toDriver: (value) => value,
   fromDriver: (value) => BigInt(value),
-})`)
-      expect(code).toContain(
-        "export const sequence = sqliteTable('Sequence', { id: bigInteger('id').notNull(), big: bigInteger('big').notNull() }, (table) => [primaryKey({ columns: [table.id] })])",
-      )
+})
+
+export const sequence = sqliteTable('Sequence', { id: bigInteger('id').notNull(), big: bigInteger('big').notNull() }, (table) => [primaryKey({ columns: [table.id] })])`)
     })
   })
 
@@ -175,11 +176,12 @@ describe('drizzleSchema', () => {
     // SQLite lets a key that is not INTEGER hold NULL; Prisma makes it TEXT NOT NULL PRIMARY KEY.
     it('is NOT NULL on SQLite, and an INTEGER key is left to the rowid', () => {
       const code = drizzleSchema(datamodel, 'sqlite', [])
-      expect(code).toContain(
-        "export const user = sqliteTable('User', { id: text('id').notNull(), email: text('email').notNull() }, (table) => [primaryKey({ columns: [table.id] })])",
-      )
-      expect(code).toContain("id: integer('id').primaryKey()")
-      expect(code).not.toContain("integer('id').primaryKey().notNull()")
+      expect(code)
+        .toBe(`import { integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+
+export const user = sqliteTable('User', { id: text('id').notNull(), email: text('email').notNull() }, (table) => [primaryKey({ columns: [table.id] })])
+
+export const post = sqliteTable('Post', { id: integer('id').primaryKey() })`)
     })
 
     it('names no key whose column is not written, as an Unsupported one', () => {
@@ -193,8 +195,9 @@ describe('drizzleSchema', () => {
         'sqlite',
         [],
       )
-      expect(code).toContain('// unsupported type: geom')
-      expect(code).not.toContain('primaryKey(')
+      expect(code).toBe(`import { sqliteTable } from 'drizzle-orm/sqlite-core'
+
+export const shape = sqliteTable('Shape', { // unsupported type: geom })`)
     })
 
     it('leaves a Boolean key on the column, a rowid either way', () => {
@@ -208,14 +211,18 @@ describe('drizzleSchema', () => {
         'sqlite',
         [],
       )
-      expect(code).toContain("on: integer('on', { mode: 'boolean' }).primaryKey()")
-      expect(code).not.toContain('primaryKey({')
+      expect(code).toBe(`import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'
+
+export const flag = sqliteTable('Flag', { on: integer('on', { mode: 'boolean' }).primaryKey() })`)
     })
 
     it('needs no NOT NULL on PostgreSQL, where PRIMARY KEY implies it', () => {
       const code = drizzleSchema(datamodel, 'postgresql', [])
-      expect(code).toContain("id: text('id').primaryKey(),")
-      expect(code).not.toContain('primaryKey({')
+      expect(code).toBe(`import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+
+export const user = pgTable('User', { id: text('id').primaryKey(), email: text('email').notNull() })
+
+export const post = pgTable('Post', { id: integer('id').primaryKey() })`)
     })
   })
 
@@ -867,9 +874,9 @@ export const relations = defineRelations({ actor, film, cast }, (r) => ({ actor:
           fields: [{ name: 'tenantId' }, { name: 'loginName' }],
         },
       ]),
-    ).toContain(
-      "(table) => [uniqueIndex('member_tenant_email').on(table.tenantId, table.email), uniqueIndex('Member_tenantId_loginName_key').on(table.tenantId, table.loginName)]",
-    )
+    ).toBe(`import { integer, pgTable, text, uniqueIndex } from 'drizzle-orm/pg-core'
+
+export const member = pgTable('Member', { tenantId: integer('tenantId').notNull(), email: text('email').notNull(), loginName: text('loginName').notNull() }, (table) => [uniqueIndex('member_tenant_email').on(table.tenantId, table.email), uniqueIndex('Member_tenantId_loginName_key').on(table.tenantId, table.loginName)])`)
   })
 
   it('emits a composite FK as a table-level foreignKey() and a full-column one()', () => {
@@ -1468,7 +1475,7 @@ describe('dates', () => {
       type: 'DateTime',
       hasDefaultValue: true,
       default: { name: 'now', args: [] },
-      ...(nativeType ? { nativeType } : {}),
+      ...(nativeType === undefined ? {} : { nativeType }),
     })
 
   it('defaults now() to CURRENT_TIMESTAMP on a PostgreSQL date or time helper', () => {
@@ -1541,10 +1548,20 @@ describe('dates', () => {
       }),
     ])
     const code = drizzleSchema(datamodel, 'sqlite', [])
-    expect(code).toContain("import { sql } from 'drizzle-orm'")
-    expect(code.split('\n').at(-1)).toBe(
-      "export const row = sqliteTable('Row', { id: integer('id').primaryKey(), born: utcDateTime('born').notNull().default(sql`'2020-02-29T23:59:59.999+00:00'`) })",
-    )
+    expect(code).toBe(`import { customType, integer, sqliteTable } from 'drizzle-orm/sqlite-core'
+import { sql } from 'drizzle-orm'
+
+const utcDateTime = customType<{ data: Date; driverData: string | number }>({
+  dataType: () => 'datetime',
+  toDriver: (value) => value.toISOString().replace('Z', '+00:00'),
+  fromDriver: (value) => {
+    if (typeof value === 'number' || /^-?\\d+$/u.test(value)) return new Date(Number(value))
+    const iso = value.replace(' ', 'T').replace(/ (?=[+-]\\d\\d:?\\d\\d$)/u, '')
+    return new Date(/T[\\d:.]+$/u.test(iso) ? \`\${iso}Z\` : iso)
+  },
+})
+
+export const row = sqliteTable('Row', { id: integer('id').primaryKey(), born: utcDateTime('born').notNull().default(sql\`'2020-02-29T23:59:59.999+00:00'\`) })`)
   })
 
   it("gives MySQL's bare @db.DateTime and @db.Timestamp fsp 0, and now() the column's precision", () => {
@@ -1565,10 +1582,19 @@ describe('dates', () => {
   })
 
   it.each([
-    ['postgresql', "bytea('value').notNull().default(sql`decode('0001ff', 'hex')`)"],
-    ['mysql', "bytes('value', { type: 'longblob' }).notNull().default(sql`0x0001ff`)"],
-    ['sqlite', "blob('value').notNull().default(sql`X'0001ff'`)"],
-  ] as const)('writes a Bytes and its default on %s as the bytes they are', (provider, column) => {
+    [
+      'postgresql',
+      "export const row = pgTable('Row', { id: integer('id').primaryKey(), value: bytea('value').notNull().default(sql`decode('0001ff', 'hex')`) })",
+    ],
+    [
+      'mysql',
+      "export const row = mysqlTable('Row', { id: int('id').primaryKey(), value: bytes('value', { type: 'longblob' }).notNull().default(sql`0x0001ff`) })",
+    ],
+    [
+      'sqlite',
+      "export const row = sqliteTable('Row', { id: integer('id').primaryKey(), value: blob('value').notNull().default(sql`X'0001ff'`) })",
+    ],
+  ] as const)('writes a Bytes and its default on %s as the bytes they are', (provider, table) => {
     const datamodel = makeDatamodel([
       makeModel({
         name: 'Row',
@@ -1578,7 +1604,7 @@ describe('dates', () => {
         ],
       }),
     ])
-    expect(drizzleSchema(datamodel, provider, []).split('\n').at(-1)).toContain(column)
+    expect(drizzleSchema(datamodel, provider, []).split('\n').at(-1)).toBe(table)
   })
 
   // CockroachDB takes autoincrement() on a BigInt only; an Int key counts with sequence(), which
@@ -1707,12 +1733,14 @@ describe('keys, indexes and foreign keys as Prisma Migrate makes them', () => {
       primaryKey: { name: null, fields: ['x', 'y'] },
       fields: [makeField({ name: 'x', type: 'Int' }), makeField({ name: 'y', type: 'Int' })],
     })
-    expect(drizzleSchema(makeDatamodel([cell]), 'postgresql', [])).toContain(
-      "(table) => [primaryKey({ name: 'GridCell_pkey', columns: [table.x, table.y] })]",
-    )
-    expect(drizzleSchema(makeDatamodel([cell]), 'mysql', [])).toContain(
-      '(table) => [primaryKey({ columns: [table.x, table.y] })]',
-    )
+    expect(drizzleSchema(makeDatamodel([cell]), 'postgresql', []))
+      .toBe(`import { integer, pgTable, primaryKey } from 'drizzle-orm/pg-core'
+
+export const gridCell = pgTable('GridCell', { x: integer('x').notNull(), y: integer('y').notNull() }, (table) => [primaryKey({ name: 'GridCell_pkey', columns: [table.x, table.y] })])`)
+    expect(drizzleSchema(makeDatamodel([cell]), 'mysql', []))
+      .toBe(`import { int, mysqlTable, primaryKey } from 'drizzle-orm/mysql-core'
+
+export const gridCell = mysqlTable('GridCell', { x: int('x').notNull(), y: int('y').notNull() }, (table) => [primaryKey({ columns: [table.x, table.y] })])`)
   })
 
   it('takes part of a TEXT in an index on MySQL', () => {
@@ -1728,9 +1756,13 @@ describe('keys, indexes and foreign keys as Prisma Migrate makes them', () => {
   })
 
   it('has a unique nothing points at an index on PostgreSQL', () => {
-    expect(drizzleSchema(makeDatamodel([account]), 'postgresql', indexes)).toContain(
-      "uniqueIndex('accounts_email_key').on(table.email)",
-    )
+    expect(drizzleSchema(makeDatamodel([account]), 'postgresql', indexes))
+      .toBe(`import { foreignKey, index, integer, pgTable, text, uniqueIndex } from 'drizzle-orm/pg-core'
+import { defineRelations } from 'drizzle-orm'
+
+export const accounts = pgTable('accounts', { id: integer('id').primaryKey(), email: text('email').notNull(), bio: text('bio').notNull(), parentId: integer('parent_id') }, (table) => [uniqueIndex('accounts_email_key').on(table.email), index('accounts_bio_parent_id_idx').on(table.bio, table.parentId), foreignKey({ name: 'accounts_parent_id_fkey', columns: [table.parentId], foreignColumns: [table.id] }).onDelete('set null').onUpdate('cascade')])
+
+export const relations = defineRelations({ accounts }, (r) => ({ accounts: { parent: r.one.accounts({ from: r.accounts.parentId, to: r.accounts.id, alias: 'Tree' }), children: r.many.accounts({ alias: 'Tree' }), logins: r.many.login() } }))`)
   })
 
   it('has the pair of a join table its key on PostgreSQL and a unique index elsewhere', () => {

@@ -249,21 +249,17 @@ describe('helper/arktype', () => {
 
   describe('edge cases', () => {
     it('all Prisma scalar types produce valid ArkType expressions', () => {
-      const allTypes = [
-        'String',
-        'Int',
-        'Float',
-        'Boolean',
-        'DateTime',
-        'BigInt',
-        'Decimal',
-        'Json',
-        'Bytes',
-      ]
-      for (const t of allTypes) {
-        expect(PRISMA_TO_ARKTYPE[t]).toBeDefined()
-        expect(typeof PRISMA_TO_ARKTYPE[t]).toBe('string')
-      }
+      expect(PRISMA_TO_ARKTYPE).toStrictEqual({
+        String: '"string"',
+        Int: '"number"',
+        Float: '"number"',
+        Boolean: '"boolean"',
+        DateTime: '"Date"',
+        BigInt: '"bigint"',
+        Decimal: '"number"',
+        Json: '"unknown"',
+        Bytes: '"unknown"',
+      })
     })
 
     it('handles multiple models in a single arktype() call', () => {
@@ -281,8 +277,16 @@ describe('helper/arktype', () => {
         },
       ]
       const result = arktypeSchemaCode(models, false)
-      expect(result).toContain('export const UserSchema')
-      expect(result).toContain('export const PostSchema')
+      expect(result).toBe(`import { type } from 'arktype'
+
+export const UserSchema = type({
+  id: "string",
+})
+
+export const PostSchema = type({
+  id: "string",
+  title: "string",
+})`)
     })
 
     it('relation returns null for empty relations', () => {
@@ -293,8 +297,9 @@ describe('helper/arktype', () => {
       const result = makeArktypeRelations({ name: 'User' }, [
         { key: 'posts', targetModel: 'Post', isMany: true },
       ])
-      expect(result).not.toContain('export type')
-      expect(result).toContain('export const UserRelationsSchema')
+      expect(result).toBe(
+        'export const UserRelationsSchema = type({...UserSchema.t,posts:PostSchema.array(),})',
+      )
     })
 
     it('uses "unknown" for null validation', () => {

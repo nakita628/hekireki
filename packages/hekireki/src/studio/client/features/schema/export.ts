@@ -28,12 +28,12 @@ async function renderDiagramPng(input: DiagramInput) {
   canvas.width = image.width * EXPORT_SCALE
   canvas.height = image.height * EXPORT_SCALE
   const context = canvas.getContext('2d')
-  if (!context) throw new Error('Canvas is not available in this browser.')
+  if (context === null) throw new Error('Canvas is not available in this browser.')
   context.scale(EXPORT_SCALE, EXPORT_SCALE)
   context.drawImage(image, 0, 0)
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((blob) => {
-      if (blob) resolve(blob)
+      if (blob !== null) resolve(blob)
       else reject(new Error('The diagram could not be encoded as PNG.'))
     }, 'image/png')
   })

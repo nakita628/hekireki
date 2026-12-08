@@ -41,7 +41,7 @@ export function prismaBlocks(source: string): readonly PrismaBlock[] {
     .map((line) => (/^(?:"(?:[^"\\]|\\.)*"|[^"/]|\/(?!\/))*/u.exec(line)?.[0] ?? line).trim())
   return lines.flatMap((line, index) => {
     const opening = /^(\w+)\s+([^\s{]+)\s*\{$/u.exec(line)
-    if (!opening) return []
+    if (opening === null) return []
     const end = blockEnd(lines, index)
     return [
       {
@@ -99,7 +99,7 @@ export function relationMode(blocks: readonly PrismaBlock[]) {
     .flatMap((block) => block.lines)
     .flatMap((line) => {
       const match = setting.exec(line)
-      return match ? [prismaString(match[1] ?? '')] : []
+      return match !== null ? [prismaString(match[1] ?? '')] : []
     })
   return found[0] ?? 'foreignKeys'
 }

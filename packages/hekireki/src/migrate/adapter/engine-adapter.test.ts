@@ -13,10 +13,6 @@ import { engineCommand, openSchemaEngine } from './engine.js'
 
 const directory = mkdtempSync(path.join(tmpdir(), 'hekireki-adapter-'))
 
-afterAll(() => {
-  rmSync(directory, { recursive: true, force: true })
-})
-
 /** A SQLite database with one table, as a migration that has already run would have left it. */
 function makeDatabase(name: string) {
   const file = path.join(directory, `${name}.db`)
@@ -63,6 +59,10 @@ function openOn(file: string) {
 }
 
 describe('makeSchemaEngineAdapter', () => {
+  afterAll(() => {
+    rmSync(directory, { recursive: true, force: true })
+  })
+
   it('lets the engine read the database Studio opened, and write the migration for it', async () => {
     const file = makeDatabase('diff')
     const { engine, db, files } = await Effect.runPromise(openOn(file))
@@ -79,7 +79,7 @@ describe('makeSchemaEngineAdapter', () => {
     )
     // exitCode 2 is what `--exit-code` means by "the diff is not empty".
     expect(diff.exitCode).toBe(2)
-    expect(diff.stdout).toContain('"name" TEXT')
+    expect(diff.stdout).toBe('-- AlterTable\nALTER TABLE "User" ADD COLUMN "name" TEXT;\n')
     await Effect.runPromise(db.close)
   })
 

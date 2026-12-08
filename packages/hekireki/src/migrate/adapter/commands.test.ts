@@ -20,10 +20,6 @@ import { readMigrationsList, writeMigration } from './migrations-dir.js'
 
 const root = mkdtempSync(path.join(tmpdir(), 'hekireki-commands-'))
 
-afterAll(() => {
-  rmSync(root, { recursive: true, force: true })
-})
-
 const SCHEMA = `datasource db {
   provider = "sqlite"
 }
@@ -79,6 +75,10 @@ function openOn(project: ReturnType<typeof makeProject>) {
 }
 
 describe('readMigrationsList', () => {
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
   it('reads every migration directory in order, with the lock beside them', async () => {
     const project = makeProject('history')
     const list = await Effect.runPromise(
@@ -118,6 +118,10 @@ describe('migrationName', () => {
 })
 
 describe('migrationStatus and applyPendingMigrations', () => {
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
   it('reports the migration as pending, applies it, and then finds the database in step', async () => {
     const project = makeProject('apply')
     const opened = await Effect.runPromise(openOn(project))
@@ -154,6 +158,10 @@ describe('migrationStatus and applyPendingMigrations', () => {
 })
 
 describe('applyStatements', () => {
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
   it('runs a migration a step at a time, records it, and leaves the database in step', async () => {
     const project = makeProject('staged')
     const opened = await Effect.runPromise(openOn(project))
@@ -250,11 +258,19 @@ describe('applyStatements', () => {
         ],
       }),
     )
-    expect(applied.ok).toBe(false)
-    expect(applied.failedAt).toBe(1)
     // The third statement is never attempted.
-    expect(applied.results).toHaveLength(2)
-    expect(applied.results[1]?.error).toContain('Nope')
+    expect(applied).toStrictEqual({
+      results: [
+        { sql: 'ALTER TABLE "User" ADD COLUMN "name" TEXT', affected: 1, error: null },
+        {
+          sql: 'ALTER TABLE "Nope" ADD COLUMN "x" TEXT',
+          affected: null,
+          error: 'no such table: Nope',
+        },
+      ],
+      failedAt: 1,
+      ok: false,
+    })
     await Effect.runPromise(opened.db.close)
   })
 })

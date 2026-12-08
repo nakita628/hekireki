@@ -356,8 +356,16 @@ describe('helper/typebox', () => {
         },
       ]
       const result = typeboxSchemaCode(models, false)
-      expect(result).toContain('export const UserSchema')
-      expect(result).toContain('export const PostSchema')
+      expect(result).toBe(`import { Type } from '@sinclair/typebox'
+
+export const UserSchema = Type.Object({
+  id: Type.String(),
+})
+
+export const PostSchema = Type.Object({
+  id: Type.String(),
+  title: Type.String(),
+})`)
     })
 
     it('relation returns null for empty relations', () => {
@@ -368,8 +376,10 @@ describe('helper/typebox', () => {
       const result = makeTypeBoxRelations({ name: 'User' }, [
         { key: 'posts', targetModel: 'Post', isMany: true },
       ])
-      expect(result).not.toContain('export type')
-      expect(result).toContain('export const UserRelationsSchema')
+      expect(result).toBe(`export const UserRelationsSchema = Type.Object({
+  ...UserSchema.properties,
+  posts: Type.Array(PostSchema),
+})`)
     })
   })
 

@@ -13,14 +13,14 @@ describe('separateRoutes', () => {
   const channel = (points: readonly Point[]) => points[2]?.x
 
   it('draws two edges that share a channel a track apart', () => {
-    const [a, b] = separateRoutes([upper, lower], []).map(channel)
+    const [a, b] = separateRoutes([upper, lower], []).map((points) => channel(points))
     expect(Math.abs(Number(a) - Number(b))).toBe(GRID / 2)
   })
 
   it('puts the one that goes further down on the outside, so the two do not cross', () => {
     // On the inside, the edge that goes further down would cross the other on its way in, and
     // the other would cross it on the way out.
-    const [a, b] = separateRoutes([upper, lower], []).map(channel)
+    const [a, b] = separateRoutes([upper, lower], []).map((points) => channel(points))
     expect(Number(b)).toBeLessThan(Number(a))
   })
 

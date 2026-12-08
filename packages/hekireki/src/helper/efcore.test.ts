@@ -26,13 +26,13 @@ function fixture(schema: string, options = DEFAULT_OPTIONS) {
 
 function model(datamodel: DMMF.Datamodel, name: string) {
   const found = datamodel.models.find((m) => m.name === name)
-  if (!found) throw new Error(`no model ${name}`)
+  if (found === undefined) throw new Error(`no model ${name}`)
   return found
 }
 
 function enumOf(datamodel: DMMF.Datamodel, name: string) {
   const found = datamodel.enums.find((e) => e.name === name)
-  if (!found) throw new Error(`no enum ${name}`)
+  if (found === undefined) throw new Error(`no enum ${name}`)
   return found
 }
 
@@ -3457,10 +3457,8 @@ enum Role {
 }
 
 model Event {
-  id    Int       @id
-  role  Role      @default(MEMBER)
-  at    DateTime  @default(now())
-  seen  DateTime? @updatedAt
+  id   Int  @id
+  role Role @default(MEMBER)
 }
 `
 
@@ -3471,15 +3469,64 @@ model Event {
         { ...DEFAULT_OPTIONS, provider },
       )
       const context = contextFile(plan).code
-      expect(context).not.toContain('Npgsql')
-      expect(context).not.toContain('MapEnums')
-      expect(context).toContain(`file sealed class RoleConverter : ValueConverter<Role, string>
+      expect(context).toBe(`#nullable enable
+
+using System;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<Event> Events { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Event>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Event_pkey");
+
+            entity.ToTable("Event");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.Role)
+                .ValueGeneratedNever()
+                .HasDefaultValue(Role.Member)
+                .HasConversion<RoleConverter>()
+                .HasColumnName("role");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+
+file sealed class RoleConverter : ValueConverter<Role, string>
 {
     public RoleConverter()
         : base(v => v == Role.Admin ? "ADMIN" : v == Role.Member ? "member" : v.ToString(), v => v == "ADMIN" ? Role.Admin : v == "member" ? Role.Member : Enum.Parse<Role>(v))
     {
     }
-}`)
+}
+`)
       expect(enumFile(plan, enumOf(datamodel, 'Role')).code).toBe(`#nullable enable
 
 namespace Models;
@@ -3512,7 +3559,48 @@ model Event {
       { ...DEFAULT_OPTIONS, provider: 'mysql' },
     )
     const context = contextFile(plan).code
-    expect(context).toContain(`            entity.Property(e => e.At)
+    expect(context).toBe(`#nullable enable
+
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Microsoft.EntityFrameworkCore.ValueGeneration;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<Event> Events { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Event>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Event_pkey");
+
+            entity.ToTable("Event");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.At)
                 .HasValueGenerator<UtcNowGenerator>()
                 .HasDefaultValueSql("CURRENT_TIMESTAMP(3)")
                 .HasConversion<UtcClockConverter>()
@@ -3529,15 +3617,71 @@ model Event {
             entity.Property(e => e.Clock)
                 .HasConversion<TimeOnlyTimeSpanConverter>()
                 .HasColumnType("time(3)")
-                .HasColumnName("clock");`)
-    expect(context)
-      .toContain(`file sealed class UtcClockConverter : ValueConverter<DateTime, DateTime>
+                .HasColumnName("clock");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        StampUpdatedAt();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        StampUpdatedAt();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private void StampUpdatedAt()
+    {
+        var now = DateTime.UtcNow;
+        foreach (var entry in ChangeTracker.Entries<Event>())
+        {
+            if ((entry.State == EntityState.Added && entry.Entity.Seen == default)
+                || (entry.State == EntityState.Modified && !entry.Property(e => e.Seen).IsModified))
+            {
+                entry.Entity.Seen = now;
+            }
+        }
+    }
+}
+
+file sealed class UtcNowGenerator : ValueGenerator<DateTime>
+{
+    public override bool GeneratesTemporaryValues => false;
+
+    public override DateTime Next(EntityEntry entry) => DateTime.UtcNow;
+}
+
+file sealed class UtcClockConverter : ValueConverter<DateTime, DateTime>
 {
     public UtcClockConverter()
         : base(v => DateTime.SpecifyKind(v.Kind == DateTimeKind.Local ? v.ToUniversalTime() : v, DateTimeKind.Unspecified), v => DateTime.SpecifyKind(v, DateTimeKind.Utc))
     {
     }
-}`)
+}
+
+file sealed class DateOnlyDateTimeConverter : ValueConverter<DateOnly, DateTime>
+{
+    public DateOnlyDateTimeConverter()
+        : base(v => v.ToDateTime(TimeOnly.MinValue), v => DateOnly.FromDateTime(v))
+    {
+    }
+}
+
+file sealed class TimeOnlyTimeSpanConverter : ValueConverter<TimeOnly, TimeSpan>
+{
+    public TimeOnlyTimeSpanConverter()
+        : base(v => v.ToTimeSpan(), v => TimeOnly.FromTimeSpan(v))
+    {
+    }
+}
+`)
   })
 
   // MySQL refuses DEFAULT CURRENT_TIMESTAMP on a DATETIME(3): "Invalid default value". (#196)
@@ -3559,7 +3703,47 @@ model Account {
 `,
       { ...DEFAULT_OPTIONS, provider: 'mysql' },
     )
-    expect(contextFile(plan).code).toContain(`            entity.Property(e => e.CreatedAt)
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using System;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Microsoft.EntityFrameworkCore.ValueGeneration;
+using Visus.Cuid;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<Account> Accounts { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Account>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Account_pkey");
+
+            entity.ToTable("Account");
+
+            entity.Property(e => e.Id)
+                .HasValueGenerator<CuidGenerator>()
+                .HasColumnName("id");
+            entity.Property(e => e.CreatedAt)
                 .HasValueGenerator<UtcNowGenerator>()
                 .HasDefaultValueSql("CURRENT_TIMESTAMP(3)")
                 .HasConversion<UtcClockConverter>()
@@ -3588,7 +3772,39 @@ model Account {
                 .HasDefaultValueSql("CURRENT_TIMESTAMP(3)")
                 .HasConversion<UtcClockConverter>()
                 .HasColumnType("datetime(3)")
-                .HasColumnName("maybe");`)
+                .HasColumnName("maybe");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+
+file sealed class CuidGenerator : ValueGenerator<string>
+{
+    public override bool GeneratesTemporaryValues => false;
+
+#pragma warning disable VISLIB0001
+    public override string Next(EntityEntry entry) => Cuid.NewCuid().ToString();
+#pragma warning restore VISLIB0001
+}
+
+file sealed class UtcNowGenerator : ValueGenerator<DateTime>
+{
+    public override bool GeneratesTemporaryValues => false;
+
+    public override DateTime Next(EntityEntry entry) => DateTime.UtcNow;
+}
+
+file sealed class UtcClockConverter : ValueConverter<DateTime, DateTime>
+{
+    public UtcClockConverter()
+        : base(v => DateTime.SpecifyKind(v.Kind == DateTimeKind.Local ? v.ToUniversalTime() : v, DateTimeKind.Unspecified), v => DateTime.SpecifyKind(v, DateTimeKind.Utc))
+    {
+    }
+}
+`)
   })
 
   it('writes a SQLite DateTime as the text Prisma writes, and a literal default as the UTC instant', () => {
@@ -3607,7 +3823,47 @@ model Event {
       { ...DEFAULT_OPTIONS, provider: 'sqlite' },
     )
     const context = contextFile(plan).code
-    expect(context).toContain(`            entity.Property(e => e.At)
+    expect(context).toBe(`#nullable enable
+
+using System;
+using System.Globalization;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Microsoft.EntityFrameworkCore.ValueGeneration;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<Event> Events { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Event>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Event_pkey");
+
+            entity.ToTable("Event");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.At)
                 .HasValueGenerator<UtcNowGenerator>()
                 .HasDefaultValueSql("CURRENT_TIMESTAMP")
                 .HasConversion<UtcTextConverter>()
@@ -3616,17 +3872,45 @@ model Event {
                 .ValueGeneratedNever()
                 .HasDefaultValueSql("'2024-01-15 10:30:00 +00:00'")
                 .HasConversion<UtcTextConverter>()
-                .HasColumnName("literal");`)
-    expect(context).toContain(`file sealed class UtcTextConverter : ValueConverter<DateTime, string>
+                .HasColumnName("literal");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+
+file sealed class UtcNowGenerator : ValueGenerator<DateTime>
+{
+    public override bool GeneratesTemporaryValues => false;
+
+    public override DateTime Next(EntityEntry entry) => DateTime.UtcNow;
+}
+
+file sealed class UtcTextConverter : ValueConverter<DateTime, string>
 {
     public UtcTextConverter()
         : base(v => (v.Kind == DateTimeKind.Local ? v.ToUniversalTime() : v).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'+00:00'", CultureInfo.InvariantCulture), v => DateTime.Parse(v, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal))
     {
     }
-}`)
-    expect(entityFile(plan, model(datamodel, 'Event')).code).toContain(
-      'public DateTime Literal { get; set; } = new DateTime(2024, 1, 15, 10, 30, 0, 0, DateTimeKind.Utc);',
-    )
+}
+`)
+    expect(entityFile(plan, model(datamodel, 'Event')).code).toBe(`#nullable enable
+
+using System;
+
+namespace Models;
+
+public partial class Event
+{
+    public int Id { get; set; }
+
+    public DateTime At { get; set; }
+
+    public DateTime Literal { get; set; } = new DateTime(2024, 1, 15, 10, 30, 0, 0, DateTimeKind.Utc);
+}
+`)
   })
 })
 
@@ -3667,7 +3951,47 @@ view DailyTotal {
 
   it('is mapped with ToView, and has no key without a unique', () => {
     const { plan } = fixture(VIEWS, { ...DEFAULT_OPTIONS, source: VIEWS })
-    expect(contextFile(plan).code).toContain(`        modelBuilder.Entity<Booking>(entity =>
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<Booking> Bookings { get; set; }
+
+    public virtual DbSet<BookingTimeStatus> BookingTimeStatuses { get; set; }
+
+    public virtual DbSet<DailyTotal> DailyTotals { get; set; }
+
+    public static void MapEnums(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+    }
+
+    public static void MapEnums(NpgsqlDataSourceBuilder dataSource)
+    {
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Booking>(entity =>
         {
             entity.HasKey(e => e.Id).HasName("Booking_pkey");
 
@@ -3700,14 +4024,97 @@ view DailyTotal {
             entity.Property(e => e.Day).HasColumnName("day");
             entity.Property(e => e.Total).HasColumnName("total");
         });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
 `)
   })
 
   it('stays a table when the schema text is not given', () => {
     const { plan } = fixture(VIEWS)
-    const context = contextFile(plan).code
-    expect(context).toContain('entity.ToTable("BookingTimeStatus", "public");')
-    expect(context).not.toContain('ToView')
+    expect(contextFile(plan).code).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<Booking> Bookings { get; set; }
+
+    public virtual DbSet<BookingTimeStatus> BookingTimeStatuses { get; set; }
+
+    public virtual DbSet<DailyTotal> DailyTotals { get; set; }
+
+    public static void MapEnums(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+    }
+
+    public static void MapEnums(NpgsqlDataSourceBuilder dataSource)
+    {
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Booking>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Booking_pkey");
+
+            entity.ToTable("Booking", "public");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+        });
+
+        modelBuilder.Entity<BookingTimeStatus>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("BookingTimeStatus_id_key");
+
+            entity.ToTable("BookingTimeStatus", "public");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.Uid).HasColumnName("uid");
+            entity.Property(e => e.EventTypeId).HasColumnName("eventTypeId");
+        });
+
+        modelBuilder.Entity<DailyTotal>(entity =>
+        {
+            entity.HasNoKey();
+
+            entity.ToTable("daily_totals", "stats");
+
+            entity.Property(e => e.Day).HasColumnName("day");
+            entity.Property(e => e.Total).HasColumnName("total");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 })
 
@@ -3863,20 +4270,178 @@ model Field {
     const postgres = contextFile(
       fixture(`datasource db {\n  provider = "postgresql"\n}\n${narrow}`).plan,
     ).code
-    expect(postgres).not.toContain('NPG9001')
-    expect(postgres).not.toContain('Npgsql.Internal')
+    expect(postgres).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<Field> Fields { get; set; }
+
+    public static void MapEnums(NpgsqlDbContextOptionsBuilder npgsql)
+    {
+    }
+
+    public static void MapEnums(NpgsqlDataSourceBuilder dataSource)
+    {
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Field>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Field_pkey");
+
+            entity.ToTable("Field");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.Price)
+                .HasPrecision(38, 28)
+                .HasColumnName("price");
+            entity.Property(e => e.Bare).HasColumnName("bare");
+            entity.Property(e => e.Money)
+                .HasColumnType("money")
+                .HasColumnName("money");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
     const wide = `
 model Field {
   id        Int     @id
   positionX Decimal @default(0)
 }
 `
-    for (const provider of ['mysql', 'sqlite'] as const) {
-      const { plan } = fixture(`datasource db {\n  provider = "${provider}"\n}\n${wide}`, {
+    const mysql = contextFile(
+      fixture(`datasource db {\n  provider = "mysql"\n}\n${wide}`, {
         ...DEFAULT_OPTIONS,
-        provider,
-      })
-      expect(contextFile(plan).code).not.toContain('WideNumeric')
+        provider: 'mysql',
+      }).plan,
+    ).code
+    expect(mysql).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
     }
+
+    public virtual DbSet<Field> Fields { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Field>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Field_pkey");
+
+            entity.ToTable("Field");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.PositionX)
+                .ValueGeneratedNever()
+                .HasPrecision(65, 30)
+                .HasDefaultValue(0m)
+                .HasColumnName("positionX");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
+    const sqlite = contextFile(
+      fixture(`datasource db {\n  provider = "sqlite"\n}\n${wide}`, {
+        ...DEFAULT_OPTIONS,
+        provider: 'sqlite',
+      }).plan,
+    ).code
+    expect(sqlite).toBe(`#nullable enable
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+
+namespace Models;
+
+public partial class AppDbContext : DbContext
+{
+    public AppDbContext(DbContextOptions<AppDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<Field> Fields { get; set; }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+        ConfigureConventionsPartial(configurationBuilder);
+    }
+
+    partial void ConfigureConventionsPartial(ModelConfigurationBuilder configurationBuilder);
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Field>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("Field_pkey");
+
+            entity.ToTable("Field");
+
+            entity.Property(e => e.Id)
+                .ValueGeneratedNever()
+                .HasColumnName("id");
+            entity.Property(e => e.PositionX)
+                .ValueGeneratedNever()
+                .HasDefaultValue(0m)
+                .HasColumnName("positionX");
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
+`)
   })
 })

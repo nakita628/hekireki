@@ -203,7 +203,7 @@ for (const target of TARGETS) {
           ['db', 'push', '--schema', 'old.prisma', '--url', state.rewrite],
           dir,
         )
-        expect({ status: pushed.status, out: pushed.out }).toMatchObject({ status: 0 })
+        expect(pushed.status, pushed.out).toBe(0)
         await target.exec(
           state.rewrite,
           `${RUN}_rewrite`,
@@ -216,7 +216,7 @@ for (const target of TARGETS) {
           '../new.prisma',
           '--script',
         ])
-        expect({ status: written.status, out: written.out }).toMatchObject({ status: 0 })
+        expect(written.status, written.out).toBe(0)
         writeFileSync(
           join(dir, 'migration.sql'),
           written.stdout
@@ -229,7 +229,7 @@ for (const target of TARGETS) {
           [cli, 'migrate', 'check', '--schema', 'new.prisma', '--url', state.rewrite],
           dir,
         )
-        expect({ status: checked.status, out: checked.out }).toMatchObject({ status: 0 })
+        expect(checked.status, checked.out).toBe(0)
         const planned = run(
           'node',
           [
@@ -247,7 +247,7 @@ for (const target of TARGETS) {
           ],
           dir,
         )
-        expect({ status: planned.status, out: planned.out }).toMatchObject({ status: 0 })
+        expect(planned.status, planned.out).toBe(0)
         await target.exec(
           state.rewrite,
           `${RUN}_rewrite`,
@@ -259,7 +259,7 @@ for (const target of TARGETS) {
           '../new.prisma',
           '--exit-code',
         ])
-        expect({ status: drift.status, out: drift.out }).toMatchObject({ status: 0 })
+        expect(drift.status, drift.out).toBe(0)
         const users = await target.rows(
           state.rewrite,
           `${RUN}_rewrite`,
@@ -308,7 +308,7 @@ for (const target of TARGETS) {
             ['db', 'push', '--schema', 'tree-old.prisma', '--url', state.tree],
             dir,
           )
-          expect({ status: pushed.status, out: pushed.out }).toMatchObject({ status: 0 })
+          expect(pushed.status, pushed.out).toBe(0)
           await target.exec(
             state.tree,
             `${RUN}_tree`,
@@ -334,7 +334,7 @@ for (const target of TARGETS) {
             ],
             tree,
           )
-          expect({ status: checked.status, out: checked.out }).toMatchObject({ status: 0 })
+          expect(checked.status, checked.out).toBe(0)
           const report: {
             readonly checks: readonly Row[]
             readonly previews: readonly { readonly model: string; readonly sql: string }[]
@@ -413,7 +413,7 @@ for (const target of TARGETS) {
             ['db', 'push', '--schema', 'tiers-old.prisma', '--url', state.tiers],
             dir,
           )
-          expect({ status: pushed.status, out: pushed.out }).toMatchObject({ status: 0 })
+          expect(pushed.status, pushed.out).toBe(0)
           await target.exec(
             state.tiers,
             `${RUN}_tiers`,
@@ -455,9 +455,7 @@ for (const target of TARGETS) {
             ['warning', 'Note.subTier → Sub.tier → Plan.tier', 1],
             [mysqlRefuses ? 'blocking' : 'warning', 'Category.parentTier → Category.tier', 1],
           ])
-          expect({ status: checked.status, out: checked.out }).toMatchObject({
-            status: mysqlRefuses ? 1 : 0,
-          })
+          expect(checked.status, checked.out).toBe(mysqlRefuses ? 1 : 0)
           if (mysqlRefuses) {
             await expect(target.exec(state.tiers, `${RUN}_tiers`, report.plan)).rejects.toThrow(
               /foreign key constraint fails/u,
@@ -540,7 +538,7 @@ for (const target of TARGETS) {
             )
           const script = (args: readonly string[]) => {
             const result = run(prisma, ['migrate', 'diff', ...args, '--script'], dir)
-            expect({ status: result.status, out: result.out }).toMatchObject({ status: 0 })
+            expect(result.status, result.out).toBe(0)
             return result.stdout
               .split('\n')
               .filter((line) => !line.startsWith('Loaded Prisma config'))
@@ -552,7 +550,7 @@ for (const target of TARGETS) {
             script(['--from-empty', '--to-schema', 'old.prisma']),
           )
           const initialized = run(prisma, ['migrate', 'deploy'], dir)
-          expect({ status: initialized.status, out: initialized.out }).toMatchObject({ status: 0 })
+          expect(initialized.status, initialized.out).toBe(0)
           await target.exec(
             state.deploy,
             `${RUN}_deploy`,
@@ -579,9 +577,11 @@ for (const target of TARGETS) {
             ],
             dir,
           )
-          expect({ status: planned.status, out: planned.out }).toMatchObject({ status: 0 })
+          expect(planned.status, planned.out).toBe(0)
           const plan = readFileSync(join(dir, 'plan.sql'), 'utf8')
-          expect(plan).toMatch(/^DO \$hekireki\$$/mu)
+          expect(plan.split('\n').filter((line) => line === 'DO $hekireki$')).toStrictEqual([
+            'DO $hekireki$',
+          ])
           expect(plan.trimEnd().endsWith('END $hekireki$;')).toBe(true)
           const before = await target.rows(
             state.deploy,
@@ -601,16 +601,19 @@ for (const target of TARGETS) {
           prismaConfig('new.prisma')
           const failed = run(prisma, ['migrate', 'deploy'], dir)
           expect(failed.status).not.toBe(0)
-          expect(failed.out).toMatch(/column "missing" of relation "User" contains null values/u)
+          // What the database said, on the one line Prisma gives it.
+          expect(failed.out.split('\n').filter((line) => line.startsWith('ERROR: '))).toStrictEqual(
+            ['ERROR: column "missing" of relation "User" contains null values'],
+          )
           expect(
             await target.rows(state.deploy, `${RUN}_deploy`, 'SELECT * FROM "User" ORDER BY id'),
           ).toStrictEqual(before)
 
           const resolved = run(prisma, ['migrate', 'resolve', '--rolled-back', '1_change'], dir)
-          expect({ status: resolved.status, out: resolved.out }).toMatchObject({ status: 0 })
+          expect(resolved.status, resolved.out).toBe(0)
           writeFileSync(join(migrations, '1_change', 'migration.sql'), plan)
           const deployed = run(prisma, ['migrate', 'deploy'], dir)
-          expect({ status: deployed.status, out: deployed.out }).toMatchObject({ status: 0 })
+          expect(deployed.status, deployed.out).toBe(0)
           const drift = run(
             prisma,
             [
@@ -623,7 +626,7 @@ for (const target of TARGETS) {
             ],
             dir,
           )
-          expect({ status: drift.status, out: drift.out }).toMatchObject({ status: 0 })
+          expect(drift.status, drift.out).toBe(0)
           expect(
             (
               await target.rows(

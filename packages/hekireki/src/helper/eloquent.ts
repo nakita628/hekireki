@@ -87,7 +87,9 @@ function phpPropertyType(
  */
 function keyFieldNames(model: DMMF.Model, id: DMMF.Field | undefined): readonly string[] {
   if (id !== undefined) return [id.name]
-  if (model.primaryKey && model.primaryKey.fields.length > 0) return model.primaryKey.fields
+  if (model.primaryKey !== null && model.primaryKey.fields.length > 0) {
+    return model.primaryKey.fields
+  }
   const requiredFields = new Set(model.fields.filter((f) => f.isRequired).map((f) => f.name))
   return (
     [...model.fields.filter((f) => f.isUnique).map((f) => [f.name]), ...model.uniqueFields].find(
@@ -116,8 +118,9 @@ function belongsToAssociation(
   const fromFields = field.relationFromFields ?? []
   if (fromFields.length > 1) return null
   const referencedField = field.relationToFields?.[0] ?? 'id'
-  const ownerKeyColumn = targetModel ? fieldColumn(targetModel, referencedField) : referencedField
-  const targetKey = targetModel ? modelKey(targetModel).columns : ['id']
+  const ownerKeyColumn =
+    targetModel !== undefined ? fieldColumn(targetModel, referencedField) : referencedField
+  const targetKey = targetModel !== undefined ? modelKey(targetModel).columns : ['id']
   return {
     name: field.name,
     targetModel: field.type,
@@ -205,8 +208,8 @@ function findTimestamps(fields: readonly DMMF.Field[]) {
   const exclude = new Set([created?.name, updated?.name].filter((name) => name !== undefined))
 
   return {
-    createdColumn: created ? (created.dbName ?? created.name) : null,
-    updatedColumn: updated ? (updated.dbName ?? updated.name) : null,
+    createdColumn: created !== undefined ? (created.dbName ?? created.name) : null,
+    updatedColumn: updated !== undefined ? (updated.dbName ?? updated.name) : null,
     exclude,
   }
 }
@@ -218,7 +221,7 @@ function findTimestamps(fields: readonly DMMF.Field[]) {
 // value; Json as its text.
 function enumDefault(field: DMMF.Field, def: unknown, enums: readonly DMMF.DatamodelEnum[]) {
   const member = enums.find((e) => e.name === field.type)?.values.find((v) => v.name === def)
-  return member ? phpString(member.dbName ?? member.name) : null
+  return member !== undefined ? phpString(member.dbName ?? member.name) : null
 }
 
 function numberDefault(field: DMMF.Field, def: number) {
@@ -244,7 +247,7 @@ function phpDefault(
   provider: string | undefined,
 ) {
   const def = field.default
-  if (def === undefined || def === null || field.isList || typeof def === 'object') return null
+  if (def === undefined || field.isList || typeof def === 'object') return null
   if (field.kind === 'enum') return enumDefault(field, def, enums)
   if (typeof def === 'boolean') return String(def)
   if (typeof def === 'number') return numberDefault(field, def)
@@ -1203,7 +1206,7 @@ type EloquentAssociations = ReturnType<typeof getAssociations>
 /** A field's function `@default`, if it has one. */
 function functionDefault(field: DMMF.Field) {
   const def = field.default
-  return typeof def === 'object' && def !== null && 'name' in def ? def : undefined
+  return typeof def === 'object' && 'name' in def ? def : undefined
 }
 
 // Laravel 12: HasUuids generates UUIDv7, HasVersion4Uuids generates
@@ -1368,7 +1371,7 @@ function propertyBlocks(
   // `create([...])` drops what is not fillable.
   const keyGiven = key.pkColumn !== null && key.pkUuidTrait === null && !key.isAutoincrement
   const fillableColumns = [
-    ...(keyGiven && key.pkColumn !== null ? [key.pkColumn] : []),
+    ...(keyGiven ? [key.pkColumn] : []),
     ...attributeFields.map((f) => f.dbName ?? f.name),
   ]
   // A new model carries the schema's literal defaults before it is saved, as it will once
@@ -1576,7 +1579,7 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
   const pkUuidTrait = uuidTraitOf(idField)
   const key: ModelKeyInfo = {
     idField,
-    pkColumn: idField ? (idField.dbName ?? idField.name) : null,
+    pkColumn: idField !== undefined ? (idField.dbName ?? idField.name) : null,
     pkUuidTrait,
     isAutoincrement: isAutoincrementKey(idField),
     compositeColumns: idField === undefined ? modelKeyOf.columns : [],
@@ -1597,7 +1600,7 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
   // save(), not in a `creating` listener, which Eloquent drops without an event dispatcher
   // (Capsule outside Laravel).
   const madeIds = attributeFields.flatMap((f) => madeIdEntries(f, ref))
-  const clockDefaults = attributeFields.flatMap(clockDefaultEntries)
+  const clockDefaults = attributeFields.flatMap((f) => clockDefaultEntries(f))
   const insertLines = [...madeIds, ...clockDefaults].flatMap(([column, value]) => [
     `            if (! array_key_exists(${column}, $this->attributes)) {`,
     `                $this->setAttribute(${column}, ${value});`,

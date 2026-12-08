@@ -40,12 +40,17 @@ type Entry = {
   readonly go: () => void
 }
 
+/** The platform the browser names, or none outside a browser, where there is no navigator. */
+function platformOf(browser: { readonly platform: string } | undefined) {
+  return browser?.platform ?? ''
+}
+
 /**
  * The chord the palette opens on, spelled the way the platform writes it. Only the label differs:
  * both Meta and Control are accepted everywhere, so a Mac keyboard on Linux is not left out.
  */
 function shortcutLabel() {
-  const apple = /mac|iphone|ipad/iu.test(globalThis.navigator?.platform ?? '')
+  const apple = /mac|iphone|ipad/iu.test(platformOf(globalThis.navigator))
   return apple ? '⌘K' : 'Ctrl K'
 }
 

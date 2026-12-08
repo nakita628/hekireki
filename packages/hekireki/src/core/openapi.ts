@@ -20,7 +20,7 @@ export function openapi(options: GeneratorOptions) {
         message: `output for Hekireki-OpenAPI must end in .yaml, .yml or .json: ${output}`,
       })
     }
-    const config = options.generator.config ?? {}
+    const config = options.generator.config
     const content = openapiContent(options.dmmf.datamodel, {
       title: getString(config['title']) ?? 'Generated from schema.prisma',
       version: getString(config['version']) ?? '1.0.0',

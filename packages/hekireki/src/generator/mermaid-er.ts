@@ -9,6 +9,6 @@ const ER_FOOTER = ['```'] as const
 export function erContent(models: readonly DMMF.Model[]) {
   const resolveName = (model: string) => models.find((m) => m.name === model)?.dbName ?? model
   const relations = erRelations(models).map((relation) => erRelationLine(relation, resolveName))
-  const modelInfos = models.flatMap(modelInfo)
+  const modelInfos = models.flatMap((model) => modelInfo(model))
   return [...ER_HEADER, ...relations, ...modelInfos, ...ER_FOOTER]
 }

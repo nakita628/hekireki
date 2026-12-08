@@ -76,7 +76,13 @@ export const schema = defineSchema({
       types: [],
       indexes: [],
     })
-    expect(code).toContain("{ name: 'It\\'s', fields: [], uniques: [] }")
+    expect(code).toBe(`import { defineSchema } from 'hekireki'
+
+export const schema = defineSchema({
+  models: [{ name: 'It\\'s', fields: [], uniques: [] }],
+  enums: [],
+})
+`)
   })
 })
 

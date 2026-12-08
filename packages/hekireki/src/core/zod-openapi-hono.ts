@@ -86,7 +86,7 @@ export function zodOpenapiHono(options: GeneratorOptions) {
         message: `output for Hekireki-ZodOpenAPIHono is the directory of the app, not a file: ${output}`,
       })
     }
-    const config = options.generator.config ?? {}
+    const config = options.generator.config
     const prismaImport = getString(config['prisma']) ?? './prisma'
     const authOption = getString(config['auth'])
     const auth = AUTH_KINDS.find((kind) => kind === authOption)

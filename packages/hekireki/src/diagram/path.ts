@@ -32,7 +32,7 @@ export function polylinePath(points: Route) {
     .map((point, index) => {
       const previous = points[index - 1]
       const next = points[index + 1]
-      if (previous && next) return bend(previous, point, next)
+      if (previous !== undefined && next !== undefined) return bend(previous, point, next)
       return `${index === 0 ? 'M' : 'L'}${round(point.x)} ${round(point.y)}`
     })
     .join('')

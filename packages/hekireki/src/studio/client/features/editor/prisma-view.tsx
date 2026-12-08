@@ -254,7 +254,7 @@ export function PrismaView({
   }
 
   const onChange = (next: string) => {
-    if (!file) return
+    if (file === undefined) return
     setDraft((current) => ({ base: current?.base ?? file.content, text: next }))
     scheduleSave(file.path, next)
   }
@@ -365,7 +365,7 @@ export function PrismaView({
 
   const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
     const container = event.currentTarget.parentElement
-    if (!container) return
+    if (container === null) return
     const rect = container.getBoundingClientRect()
     const move = (e: PointerEvent) => {
       setSplit(Math.min(80, Math.max(20, ((e.clientX - rect.left) / rect.width) * 100)))
@@ -382,7 +382,9 @@ export function PrismaView({
     globalThis.addEventListener('pointerup', stop)
   }
 
-  if (!file) return <section className="p-6 text-muted">No schema files loaded.</section>
+  if (file === undefined) {
+    return <section className="p-6 text-muted">No schema files loaded.</section>
+  }
 
   const status = saveStatus({
     pending: steadySaving === true,
@@ -478,7 +480,7 @@ export function PrismaView({
           onPointerDown={startResize}
         />
         <div className="flex min-h-0 min-w-0 flex-col">
-          {schema ? (
+          {schema !== null ? (
             <SchemaCanvas schema={schema} focus={null} highlight={highlight} compact />
           ) : (
             <div className="p-6 text-muted">The diagram appears once the schema parses.</div>

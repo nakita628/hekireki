@@ -44,13 +44,13 @@ function first<T>(items: readonly T[]): T {
 
 function model(datamodel: DMMF.Datamodel, name: string) {
   const found = datamodel.models.find((m) => m.name === name)
-  if (!found) throw new Error(`no model ${name}`)
+  if (found === undefined) throw new Error(`no model ${name}`)
   return found
 }
 
 function enumOf(datamodel: DMMF.Datamodel, name: string) {
   const found = datamodel.enums.find((e) => e.name === name)
-  if (!found) throw new Error(`no enum ${name}`)
+  if (found === undefined) throw new Error(`no enum ${name}`)
   return found
 }
 

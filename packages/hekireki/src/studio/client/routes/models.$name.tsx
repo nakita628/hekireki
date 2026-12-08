@@ -26,7 +26,7 @@ function ModelPage() {
     <SchemaGate>
       {(schema) => {
         const model = schema.models.find((m) => m.name === name)
-        return model ? (
+        return model !== undefined ? (
           <ModelView
             key={model.name}
             schema={schema}

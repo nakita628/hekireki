@@ -40,7 +40,7 @@ function makeDatamodel(
 }
 
 describe('atlasSchema', () => {
-  it('writes none of the documentation the schema has', () => {
+  it('writes the documentation the schema has as # lines, never as a comment attribute', () => {
     const hcl = atlasSchema(
       makeDatamodel([
         makeModel({
@@ -52,7 +52,18 @@ describe('atlasSchema', () => {
       'postgresql',
       {},
     )
-    expect(hcl).not.toContain('comment')
+    expect(hcl).toBe(`# A note.
+table "Note" {
+  schema = schema.public
+  # Its key.
+  column "id" {
+    null = false
+    type = integer
+  }
+}
+
+schema "public" {}
+`)
   })
 
   it('writes the prose of doc comments as # lines', () => {

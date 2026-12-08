@@ -10,12 +10,6 @@ import { loadSnapshot } from './schema.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 const SCHEMA = `model User {
   id   Int    @id @default(autoincrement())
   name String
@@ -54,6 +48,12 @@ const reload = (state: ReturnType<typeof createStudioState>) =>
   Effect.runPromise(loadSnapshot({ state }))
 
 describe('loadSnapshot', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('reports a read error while keeping the schema empty', async () => {
     const state = createStudioState({ schemaPath: '/nowhere/schema.prisma' })
     const before = Date.now()

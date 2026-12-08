@@ -326,7 +326,7 @@ export function makeChecks(input: {
     renamedFrom.get(JSON.stringify([key, column])) ?? column
   const expected = input.expected.map((table) => renamedTable(table, keyOf, nameNow))
 
-  const expectedKeys = new Set(expected.map(keyOf))
+  const expectedKeys = new Set(expected.map((table) => keyOf(table)))
   const expectedByKey = new Map(expected.map((table) => [keyOf(table), table]))
   // The conversions of a column are asked for by the fixes, by their steps and by the checks of
   // its table: worked out once per column and kept.

@@ -178,10 +178,9 @@ function resolveDjangoField(field: DMMF.Field) {
     base === 'DecimalField'
       ? { ctor: base, typeArgs: ['max_digits=65', 'decimal_places=30'] }
       : { ctor: base, typeArgs: [] }
-  if (!field.nativeType) return baseResolved
+  if (field.nativeType === undefined || field.nativeType === null) return baseResolved
 
-  const [nativeName, nativeArgs] = field.nativeType
-  const args = nativeArgs ?? []
+  const [nativeName, args] = field.nativeType
 
   if (nativeName === 'VarChar' || nativeName === 'Char') {
     return args.length > 0
@@ -364,7 +363,7 @@ function modelAttrNames(
       continue
     }
     const owner = fkByScalarName.get(field.name)
-    if (owner) {
+    if (owner !== undefined) {
       // A foreign key is reachable by the relation field's name and by the
       // scalar column it collapsed, and both must answer with one attribute.
       const attr = claimName(attrFor(owner.name), taken)
@@ -453,7 +452,7 @@ function fieldDefaultHelper(
     const pythonType = listElementPythonType(field)
     const items = field.default
       .map((v) =>
-        enumDef && typeof v === 'string'
+        enumDef !== undefined && typeof v === 'string'
           ? `${makePascalCase(field.type)}.${enumMemberName(v)}`
           : scalarElementLiteral(field, v),
       )
@@ -803,7 +802,7 @@ function formatDefaultArgs(model: DMMF.Model, field: DMMF.Field, names: Names) {
   if (generated !== null) return generated
 
   const def = field.default
-  if (def === undefined || def === null) return []
+  if (def === undefined) return []
   // autoincrement() and sequence() are the database's to fill: no Python-side
   // default is emitted (an autoincrement key is the AutoField ctor).
   if (isFunctionDefault(def)) return []
@@ -843,7 +842,9 @@ function columnDjangoField(field: DMMF.Field, provider: string) {
   if (field.kind === 'enum') {
     return { ctor: 'TextField', typeArgs: [`choices=${makePascalCase(field.type)}.choices`] }
   }
-  return provider === 'mysql' && field.type === 'String' && !field.nativeType
+  return provider === 'mysql' &&
+    field.type === 'String' &&
+    (field.nativeType === undefined || field.nativeType === null)
     ? { ctor: 'CharField', typeArgs: ['max_length=191'] }
     : resolveDjangoField(field)
 }
@@ -925,9 +926,9 @@ function toFieldArg(relationField: DMMF.Field, allModels: readonly DMMF.Model[],
   const targetModel = allModels.find((m) => m.name === relationField.type)
   const referencedName = relationField.relationToFields?.[0]
   const referencedField = targetModel?.fields.find((f) => f.name === referencedName)
-  const targetPk = targetModel ? primaryKeyFields(targetModel) : []
-  return referencedField &&
-    targetModel &&
+  const targetPk = targetModel !== undefined ? primaryKeyFields(targetModel) : []
+  return referencedField !== undefined &&
+    targetModel !== undefined &&
     !(targetPk.length === 1 && targetPk[0] === referencedName)
     ? `to_field=${toPythonString(attrNameOf(names, targetModel, referencedField))}`
     : null
@@ -944,14 +945,13 @@ function generateForeignKeyField(
   const attrName = attrNameOf(names, model, relationField)
   const columnName = fieldColumnName(scalarField)
   const backField = backRelation(relationField, model, allModels)
-  const ctor = backField && !backField.isList ? 'OneToOneField' : 'ForeignKey'
+  const ctor = backField !== undefined && !backField.isList ? 'OneToOneField' : 'ForeignKey'
   const target =
     relationField.type === model.name ? '"self"' : `"${makePascalCase(relationField.type)}"`
   // The reverse accessor is read as an attribute on the target, so it goes
   // through the same folding a field name does.
-  const relatedName = backField
-    ? toPythonString(djangoAttrName(makeSnakeCase(backField.name)))
-    : '"+"'
+  const relatedName =
+    backField !== undefined ? toPythonString(djangoAttrName(makeSnakeCase(backField.name))) : '"+"'
 
   const args = [
     target,
@@ -1079,11 +1079,10 @@ function generateManyToManyField(
 ) {
   const backField = backRelation(field, model, allModels)
   const table = m2mTables.find((t) => t.relationName === field.relationName)
-  if (!table) return null
+  if (table === undefined) return null
   const attrName = attrNameOf(names, model, field)
-  const relatedName = backField
-    ? toPythonString(djangoAttrName(makeSnakeCase(backField.name)))
-    : '"+"'
+  const relatedName =
+    backField !== undefined ? toPythonString(djangoAttrName(makeSnakeCase(backField.name))) : '"+"'
   const targetClass = makePascalCase(field.type)
   const args = [
     // A self-referential many-to-many names its own class rather than "self":
@@ -1112,7 +1111,7 @@ function isDeclaringM2MSide(
   m2mTables: readonly { relationName: string; leftModel: string; rightModel: string }[],
 ) {
   const table = m2mTables.find((t) => t.relationName === field.relationName)
-  if (!table) return false
+  if (table === undefined) return false
   if (table.leftModel !== model.name) return false
   if (table.leftModel !== table.rightModel) return true
   // Self-referential: only the first field of the pair declares.
@@ -1163,7 +1162,7 @@ function generateMetaLines(model: DMMF.Model, indexes: readonly DMMF.Index[], na
     names.attr.get(nameKey(model.name, prismaFieldName)) ?? makeSnakeCase(prismaFieldName)
   const columnRef = (prismaFieldName: string) => {
     const fieldObj = model.fields.find((f) => f.name === prismaFieldName)
-    return fieldObj ? fieldColumnName(fieldObj) : prismaFieldName
+    return fieldObj !== undefined ? fieldColumnName(fieldObj) : prismaFieldName
   }
 
   // A @@unique carries its own name only when it was given one with map:;
@@ -1208,10 +1207,7 @@ function generateMetaLines(model: DMMF.Model, indexes: readonly DMMF.Index[], na
       // prefix would collide into models.E029 — an unnamed index lets Django
       // derive a valid, unique one.
       const carriesName =
-        idx.dbName !== undefined &&
-        idx.dbName !== null &&
-        idx.dbName.length <= 30 &&
-        /^[a-zA-Z]/u.test(idx.dbName)
+        idx.dbName !== undefined && idx.dbName.length <= 30 && /^[a-zA-Z]/u.test(idx.dbName)
       const name = carriesName ? `, name=${toPythonString(idx.dbName)}` : ''
       // An explicit index method has its own class in django.contrib.postgres;
       // an unrecognised one falls back to the plain btree Index rather than
@@ -1332,7 +1328,7 @@ export function generateModelBody(
     }
     const isPk = field.name === singlePk
     const owner = fkByScalarName.get(field.name)
-    if (owner) {
+    if (owner !== undefined) {
       return [
         generateForeignKeyField(model, owner, field, allModels, names, isPk),
         ...pythonDocstringLines(

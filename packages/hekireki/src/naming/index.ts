@@ -43,7 +43,7 @@ export function allocate(
   // Each name is chosen against the ones before it, so the two are filled as the candidates are
   // walked rather than copied at every step.
   const names = new Map<string, string>()
-  const taken = new Set(reserved.map(fold))
+  const taken = new Set(reserved.map((name) => fold(name)))
   for (const { key, candidate } of candidates) {
     const name = uniqueName(candidate, (one) => taken.has(fold(one)))
     names.set(key, name)

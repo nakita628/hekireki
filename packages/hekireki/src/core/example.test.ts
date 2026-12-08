@@ -160,10 +160,6 @@ const dmmf = dmmfResult
 
 const outDir = mkdtempSync(path.join(tmpdir(), 'hekireki-example-'))
 
-afterAll(() => {
-  rmSync(outDir, { recursive: true, force: true })
-})
-
 /** Every file under a directory, as paths relative to it, sorted. */
 function listFiles(dir: string, prefix = ''): readonly string[] {
   return (
@@ -217,17 +213,21 @@ function handlerFor(provider: string) {
   return handler
 }
 
-function isPng(file: string) {
-  return file.endsWith('.png')
+function pngsOf(files: readonly string[]) {
+  return files.filter((file) => file.endsWith('.png'))
 }
 
-function isText(file: string) {
-  return !isPng(file)
+function textsOf(files: readonly string[]) {
+  return files.filter((file) => !file.endsWith('.png'))
 }
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
 describe('example/schema.prisma', () => {
+  afterAll(() => {
+    rmSync(outDir, { recursive: true, force: true })
+  })
+
   it('declares every generator the package ships, once each', () => {
     const providers = parsed.config.generators.map((generator) => generator.provider.value)
     expect(new Set(providers)).toStrictEqual(new Set(Object.keys(HANDLERS)))
@@ -259,14 +259,14 @@ describe('example/schema.prisma', () => {
         expect(listFiles(actualDir)).toStrictEqual(expected)
 
         // A raster depends on the fonts of the machine that drew it, so the PNG is checked for shape only.
-        for (const file of expected.filter(isPng)) {
+        for (const file of pngsOf(expected)) {
           const actual = path.join(actualDir, file)
           const bytes = readFileSync(actual)
           expect(bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)).toBe(true)
           expect(statSync(actual).size).toBeGreaterThan(1024)
         }
         // The whole text is compared so a mismatch prints a unified diff, named by its file.
-        for (const file of expected.filter(isText)) {
+        for (const file of textsOf(expected)) {
           expect({ file, content: readFileSync(path.join(actualDir, file), 'utf8') }).toStrictEqual(
             {
               file,

@@ -58,14 +58,14 @@ export function ClientEditor({
 
   useEffect(() => {
     const model = editor.current?.getModel()
-    if (model) applyClientMarkers(model, markers)
+    if (model !== undefined && model !== null) applyClientMarkers(model, markers)
   }, [markers])
 
   useEffect(() => {
     const current = editor.current
     if (current === null || selection === null) return
     const model = current.getModel()
-    if (!model) return
+    if (model === null) return
     const start = model.getPositionAt(selection.start)
     const end = model.getPositionAt(selection.end)
     current.setSelection(
@@ -94,7 +94,7 @@ export function ClientEditor({
     )
     onReady(mounted)
     const model = mounted.getModel()
-    if (model) applyClientMarkers(model, markers)
+    if (model !== null) applyClientMarkers(model, markers)
     mounted.focus()
   }
 

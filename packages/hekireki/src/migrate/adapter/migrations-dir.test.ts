@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -10,10 +10,6 @@ import { migrationsStamp, resolveMigrationsDir } from './migrations-dir.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
-})
-
 function tmp() {
   const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-migrations-dir-'))
   dirs.push(dir)
@@ -21,6 +17,10 @@ function tmp() {
 }
 
 describe('resolveMigrationsDir', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
   it('takes migrations.path relative to prisma.config.ts, and migrations beside the schema without one', async () => {
     const project = tmp()
     const schemaDir = path.join(project, 'prisma')
@@ -61,22 +61,26 @@ describe('resolveMigrationsDir', () => {
 })
 
 describe('migrationsStamp', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
   it('changes with a migration added or edited, and reads a directory that is not there as empty', async () => {
     const base = path.join(tmp(), 'migrations')
     const stamp = () =>
       Effect.runPromise(migrationsStamp(base).pipe(Effect.provide(NodeFileSystem.layer)))
-    const empty = await stamp()
-    expect(await stamp()).toBe(empty)
+    expect(await stamp()).toBe('migration_lock.toml=')
+    const file = path.join(base, '20260101000000_init', 'migration.sql')
     mkdirSync(path.join(base, '20260101000000_init'), { recursive: true })
-    writeFileSync(path.join(base, '20260101000000_init', 'migration.sql'), 'SELECT 1;\n')
-    const added = await stamp()
-    expect(added).not.toBe(empty)
-    expect(added).toContain('20260101000000_init=')
-    writeFileSync(path.join(base, '20260101000000_init', 'migration.sql'), 'SELECT 1;\nSELECT 2;\n')
-    expect(await stamp()).not.toBe(added)
+    writeFileSync(file, 'SELECT 1;\n')
+    expect(await stamp()).toBe(
+      `20260101000000_init=${Math.trunc(statSync(file).mtimeMs)}:10\nmigration_lock.toml=`,
+    )
+    writeFileSync(file, 'SELECT 1;\nSELECT 2;\n')
+    const edited = `20260101000000_init=${Math.trunc(statSync(file).mtimeMs)}:20\nmigration_lock.toml=`
+    expect(await stamp()).toBe(edited)
     // A directory that is not a migration's is no part of it.
     mkdirSync(path.join(base, 'notes'))
-    const withNotes = await stamp()
-    expect(await stamp()).toBe(withNotes)
+    expect(await stamp()).toBe(edited)
   })
 })

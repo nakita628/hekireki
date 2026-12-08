@@ -57,7 +57,7 @@ function readHidden() {
     captionsOverCards: [...document.querySelectorAll('.relation-label')].flatMap((label) =>
       cards
         .filter((card) => overlaps(boxOf(label), card.box))
-        .map((card) => `${label.textContent ?? ''} over ${card.id}`),
+        .map((card) => `${label.textContent} over ${card.id}`),
     ),
   }
 }

@@ -12,12 +12,12 @@ import { DatabaseError } from './errors.js'
 const dirs: string[] = []
 const opened: { readonly close: Effect.Effect<void> }[] = []
 
-afterEach(async () => {
+async function cleanup() {
   await Effect.runPromise(Effect.all(opened.splice(0).map((db) => db.close)))
   for (const dir of dirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true })
   }
-})
+}
 
 function tmp() {
   const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-studio-connect-'))
@@ -85,18 +85,22 @@ describe('disconnectedDatabase', () => {
 // Every failure here has to come back as a *disconnected* database rather than a crash: Studio
 // still serves the schema, the editor and the diagram without a database behind them.
 describe('connectDatabase', () => {
+  afterEach(cleanup)
+
   it('says where to put a URL when there is none anywhere', async () => {
     const db = await connect()
     expect(db.status.connected).toBe(false)
-    expect(db.status.error).toContain('No database URL found.')
-    expect(db.status.error).toContain('name the variable in prisma.config.ts')
+    expect(db.status.error).toBe(
+      'No database URL found.\n   Set `url` in hekireki.config.ts, name the variable in prisma.config.ts (`datasource: { url: env("DATABASE_URL") }`) and set it in .env or the environment, or pass --url <connection string>.',
+    )
   })
 
   it('refuses a URL whose scheme names no database it can drive', async () => {
     const db = await connect({ explicitUrl: 'redis://localhost:6379' })
     expect(db.status.connected).toBe(false)
-    expect(db.status.error).toContain('Cannot tell which database "redis://localhost:6379"')
-    expect(db.status.error).toContain('Use a postgresql://, mysql:// or file: URL.')
+    expect(db.status.error).toBe(
+      'Cannot tell which database "redis://localhost:6379" points at.\n   Use a postgresql://, mysql:// or file: URL.',
+    )
   })
 
   it('opens a sqlite file named by --url and reports the flag as its source', async () => {
@@ -118,7 +122,10 @@ describe('connectDatabase', () => {
       cwd: dir,
       schemaDir: dir,
     })
-    expect(db.target).toStrictEqual({ url: 'file:./dev.db?connection_limit=1', dialect: 'sqlite' })
+    expect(db.target).toStrictEqual({
+      url: 'file:./dev.db?connection_limit=1',
+      dialect: 'sqlite',
+    })
     expect(disconnectedDatabase({ reason: 'none' }).target).toBeNull()
     const refused = await connect({ explicitUrl: 'redis://localhost' })
     expect(refused.target).toBeNull()
@@ -158,14 +165,26 @@ describe('connectDatabase', () => {
       schemaDir: dir,
       env: { DATABASE_URL: 'file:./environment.db' },
     })
-    expect(fromConfig.status).toMatchObject({ url: 'file:./config.db', source: 'hekireki' })
+    expect(fromConfig.status).toStrictEqual({
+      connected: true,
+      dialect: 'sqlite',
+      url: 'file:./config.db',
+      source: 'hekireki',
+      error: null,
+    })
     const fromFlag = await connect({
       explicitUrl: 'file:./flag.db',
       configUrl: 'file:./config.db',
       cwd: dir,
       schemaDir: dir,
     })
-    expect(fromFlag.status).toMatchObject({ url: 'file:./flag.db', source: 'flag' })
+    expect(fromFlag.status).toStrictEqual({
+      connected: true,
+      dialect: 'sqlite',
+      url: 'file:./flag.db',
+      source: 'flag',
+      error: null,
+    })
   })
 
   it('reads .env beside the schema too, the working directory winning when both name the variable', async () => {
@@ -174,7 +193,13 @@ describe('connectDatabase', () => {
     mkdirSync(schemaDir)
     writeFileSync(path.join(schemaDir, '.env'), 'DATABASE_URL="file:./schema.db"\n')
     const fromSchema = await connect({ cwd, schemaDir })
-    expect(fromSchema.status).toMatchObject({ url: 'file:./schema.db', source: 'env' })
+    expect(fromSchema.status).toStrictEqual({
+      connected: true,
+      dialect: 'sqlite',
+      url: 'file:./schema.db',
+      source: 'env',
+      error: null,
+    })
     writeFileSync(path.join(cwd, '.env'), 'DATABASE_URL="file:./root.db"\n')
     const fromRoot = await connect({ cwd, schemaDir })
     expect(fromRoot.status.url).toBe('file:./root.db')
@@ -218,7 +243,13 @@ describe('connectDatabase', () => {
       schemaDir: dir,
       env: { DATABASE_URL: 'file:./other.db' },
     })
-    expect(db.status).toMatchObject({ url: 'file:./shop.db', source: 'prisma' })
+    expect(db.status).toStrictEqual({
+      connected: true,
+      dialect: 'sqlite',
+      url: 'file:./shop.db',
+      source: 'prisma',
+      error: null,
+    })
   })
 
   it('reads the datasource url of a Prisma 6 schema, and finds prisma.config.ts beside the schema', async () => {
@@ -231,13 +262,25 @@ describe('connectDatabase', () => {
       schemaText: 'datasource db {\n  provider = "sqlite"\n  url      = env("APP_DB")\n}\n',
       env: { APP_DB: 'file:./app.db' },
     })
-    expect(fromSchema.status).toMatchObject({ url: 'file:./app.db', source: 'prisma' })
+    expect(fromSchema.status).toStrictEqual({
+      connected: true,
+      dialect: 'sqlite',
+      url: 'file:./app.db',
+      source: 'prisma',
+      error: null,
+    })
     writeFileSync(
       path.join(schemaDir, 'prisma.config.ts'),
       "export default defineConfig({ datasource: { url: 'file:./beside.db' } })\n",
     )
     const beside = await connect({ cwd, schemaDir })
-    expect(beside.status).toMatchObject({ url: 'file:./beside.db', source: 'prisma' })
+    expect(beside.status).toStrictEqual({
+      connected: true,
+      dialect: 'sqlite',
+      url: 'file:./beside.db',
+      source: 'prisma',
+      error: null,
+    })
   })
 
   it('names the variable prisma.config.ts reads when that variable is unset', async () => {
@@ -248,20 +291,30 @@ describe('connectDatabase', () => {
     )
     const db = await connect({ cwd: dir, schemaDir: dir })
     expect(db.status.connected).toBe(false)
-    expect(db.status.error).toContain('env("SHOP_DATABASE_URL"), but SHOP_DATABASE_URL is not set')
+    expect(db.status.error).toBe(
+      'prisma.config.ts reads the database URL from env("SHOP_DATABASE_URL"), but SHOP_DATABASE_URL is not set.\n   Set it in .env or the environment, or pass --url <connection string>.',
+    )
   })
 
   // The URL is shown in the sidebar and echoed by /api/db, so the password must never leave the
   // process. `.invalid` is the reserved TLD that never resolves, which keeps this off the network.
-  it.each(['postgresql', 'mysql'])(
-    'reports an unreachable %s server without leaking the password',
-    async (scheme) => {
-      const db = await connect({ explicitUrl: `${scheme}://admin:hunter2@db.invalid:5432/shop` })
-      expect(db.status.connected).toBe(false)
-      expect(db.status.error).not.toContain('hunter2')
-      expect(db.status.url).toBeNull()
-    },
-  )
+  it.each([
+    ['postgresql', 'pg'],
+    ['mysql', 'mysql2/promise'],
+  ])('reports an unreachable %s server without leaking the password', async (scheme, driver) => {
+    const dir = tmp()
+    const db = await connect({
+      explicitUrl: `${scheme}://admin:hunter2@db.invalid:5432/shop`,
+      cwd: dir,
+    })
+    expect(db.status).toStrictEqual({
+      connected: false,
+      dialect: null,
+      url: null,
+      source: null,
+      error: `Cannot load "${driver}" from ${dir}: Cannot find module '${driver}'\nRequire stack:\n- ${path.join(dir, 'package.json')}\n   Install it in your project (npm install ${driver}) so Hekireki can connect to the database.`,
+    })
+  })
 
   it('falls back to the schema provider when the URL scheme says nothing', async () => {
     const dir = tmp()
@@ -289,6 +342,8 @@ describe('connectDatabase', () => {
 // What the driver hands back, and what it says when it cannot: the message of the database
 // itself, with what to do when the table is not there.
 describe('the sqlite driver', () => {
+  afterEach(cleanup)
+
   async function driverOf(dir: string) {
     const db = await connect({ explicitUrl: 'file:./dev.db', cwd: dir, schemaDir: dir })
     return Effect.runPromise(db.driver)
@@ -326,7 +381,11 @@ describe('the sqlite driver', () => {
 
   it('says why a file it cannot open is not connected, in the words of node:sqlite', async () => {
     const dir = tmp()
-    const db = await connect({ explicitUrl: 'file:./no/such/dir/dev.db', cwd: dir, schemaDir: dir })
+    const db = await connect({
+      explicitUrl: 'file:./no/such/dir/dev.db',
+      cwd: dir,
+      schemaDir: dir,
+    })
     expect(db.status.connected).toBe(false)
     expect(db.status.error).toBe('unable to open database file')
     const failure = await Effect.runPromise(Effect.flip(db.driver))
@@ -340,13 +399,20 @@ describe('the sqlite driver', () => {
 const PROJECT = path.resolve(import.meta.dirname, '..', '..', '..', '..')
 
 describe('the drivers of the project', () => {
+  afterEach(cleanup)
+
   it("says why a server cannot be reached, in the driver's words", async () => {
     const postgres = await connect({
       explicitUrl: 'postgresql://u:p@127.0.0.1:1/app',
       cwd: PROJECT,
     })
-    expect(postgres.status).toMatchObject({ connected: false, dialect: null })
-    expect(postgres.status.error).toBe('connect ECONNREFUSED 127.0.0.1:1')
+    expect(postgres.status).toStrictEqual({
+      connected: false,
+      dialect: null,
+      url: null,
+      source: null,
+      error: 'connect ECONNREFUSED 127.0.0.1:1',
+    })
     const mysql = await connect({ explicitUrl: 'mysql://u:p@127.0.0.1:1/app', cwd: PROJECT })
     expect(mysql.status.error).toBe('connect ECONNREFUSED 127.0.0.1:1')
     const failure = await Effect.runPromise(Effect.flip(mysql.driver))
@@ -359,9 +425,13 @@ describe('the drivers of the project', () => {
       schemaProvider: 'sqlite',
       cwd: PROJECT,
     })
-    expect(libsql.status).toMatchObject({ connected: false, dialect: null })
-    expect(libsql.status.error).not.toBeNull()
-    expect(JSON.stringify(libsql.status)).not.toContain('secret')
+    expect(libsql.status).toStrictEqual({
+      connected: false,
+      dialect: null,
+      url: null,
+      source: null,
+      error: 'fetch failed',
+    })
   })
 })
 
@@ -371,9 +441,12 @@ const LIBSQL_URL = process.env['HEKIREKI_LIBSQL_URL']
 const LIBSQL_TARGET = LIBSQL_URL === undefined ? {} : { explicitUrl: LIBSQL_URL }
 
 describe.skipIf(LIBSQL_URL === undefined)('the libSQL driver', () => {
+  afterEach(cleanup)
+
   it('reads, writes and runs a script on the server, and refuses the copies a file allows', async () => {
     const db = await connect({ ...LIBSQL_TARGET, schemaProvider: 'sqlite', cwd: PROJECT })
-    expect(db.status).toMatchObject({ connected: true, dialect: 'sqlite' })
+    expect(db.status.connected).toBe(true)
+    expect(db.status.dialect).toBe('sqlite')
     const driver = await Effect.runPromise(db.driver)
     expect(driver.remote).toBe(true)
     const table = `hekireki_probe_${Date.now()}`

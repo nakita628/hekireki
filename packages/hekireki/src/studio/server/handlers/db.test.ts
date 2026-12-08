@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { NodeFileSystem } from '@effect/platform-node'
 import { ConfigProvider, Effect, Layer } from 'effect'
-import { afterEach, describe, expect, it } from 'vite-plus/test'
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 
 import { createStudioApp } from '../app.js'
 import { connectDatabase, createStudioState } from '../services/index.js'
@@ -13,13 +13,6 @@ import { loadSnapshot } from '../usecases/index.js'
 
 const dirs: string[] = []
 const states: ReturnType<typeof disconnectedDatabase>[] = []
-
-afterEach(async () => {
-  await Effect.runPromise(Effect.all(states.splice(0).map((db) => db.close)))
-  for (const dir of dirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
 
 const SCHEMA = `datasource db {
   provider = "sqlite"
@@ -121,6 +114,14 @@ async function setup() {
 }
 
 describe('data routes over sqlite', () => {
+  afterEach(async () => {
+    vi.useRealTimers()
+    await Effect.runPromise(Effect.all(states.splice(0).map((db) => db.close)))
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('reports a connection whose URL came from hekireki.config.ts', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-studio-db-'))
     dirs.push(dir)
@@ -280,18 +281,21 @@ describe('data routes over sqlite', () => {
 
   it('generates the client-side defaults Prisma would, so an empty row inserts', async () => {
     const { call } = await setup()
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2024-01-15T10:30:00.000Z') })
     expect(await call('/api/db/rows/Session', 'POST', { values: {} })).toStrictEqual({
       status: 200,
       json: { affected: 1 },
     })
     const listed = await call('/api/db/rows/Session', 'GET')
     const row = (listed.json as { rows: Record<string, string>[] }).rows[0]
-    expect(row?.['id']).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
-    )
-    expect(row?.['token']).toMatch(/^c[0-9a-z]{24}$/u)
-    expect(row?.['startedAt']).toMatch(/^\d{4}-\d{2}-\d{2}T/u)
-    expect(row?.['updatedAt']).toBe(row?.['startedAt'])
+    // The time is the clock's; the rest of an id is drawn at random.
+    expect(row?.['id']).toHaveLength(36)
+    expect(row?.['id']?.slice(0, 15)).toBe('018d0cab-c440-7')
+    expect(row?.['token']).toHaveLength(25)
+    // cspell:ignore clresa
+    expect(row?.['token']?.slice(0, 9)).toBe('clresa6o0')
+    expect(row?.['startedAt']).toBe('2024-01-15T10:30:00.000Z')
+    expect(row?.['updatedAt']).toBe('2024-01-15T10:30:00.000Z')
   })
 
   it('explains a missing table and a missing value', async () => {
@@ -299,10 +303,14 @@ describe('data routes over sqlite', () => {
     await call('/api/db/sql', 'POST', { sql: 'DROP TABLE "Post"' })
     const missing = await call('/api/db/rows/Post', 'GET')
     expect(missing.status).toBe(503)
-    expect((missing.json as { detail: string }).detail).toContain('prisma db push')
+    expect((missing.json as { detail: string }).detail).toBe(
+      'no such table: Post — the database has not been migrated to this schema; run `prisma db push` (or `prisma migrate dev`) with the same DATABASE_URL, then reload.',
+    )
     const noValue = await call('/api/db/rows/User', 'POST', { values: { active: true } })
     expect(noValue.status).toBe(503)
-    expect((noValue.json as { detail: string }).detail).toContain('fill the field in')
+    expect((noValue.json as { detail: string }).detail).toBe(
+      'NOT NULL constraint failed: users.email_address — the column is required and has no default; fill the field in, or give it a @default in the schema.',
+    )
   })
 
   it('answers problem+json for unknown models, empty keys and malformed bodies', async () => {

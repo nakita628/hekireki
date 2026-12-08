@@ -1246,7 +1246,7 @@ const PLURAL_FORMS = new Set(['zero', 'one', 'two', 'few', 'many', 'other'])
 
 function stringLiteral(value: string) {
   const m = value.match(/^(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')$/u)
-  return m ? (m[1] ?? m[2] ?? '').replaceAll('\\"', '"') : null
+  return m === null ? null : (m[1] ?? m[2] ?? '').replaceAll('\\"', '"')
 }
 
 type Translation = { locale: string; form: string | null; text: string }
@@ -1256,8 +1256,8 @@ function pluralTranslations(locale: string, forms: string) {
   const found: Translation[] = []
   for (const formPair of splitArguments(forms)) {
     const f = formPair.match(/^([a-z]+):\s*([\s\S]+)$/u)
-    const formText = f ? stringLiteral(f[2] ?? '') : null
-    if (!f || formText === null || !PLURAL_FORMS.has(f[1] ?? '')) return null
+    const formText = f === null ? null : stringLiteral(f[2] ?? '')
+    if (f === null || formText === null || !PLURAL_FORMS.has(f[1] ?? '')) return null
     found.push({ locale, form: f[1] ?? '', text: formText })
   }
   return found
@@ -1269,7 +1269,7 @@ function translations(value: string) {
   const found: Translation[] = []
   for (const pair of splitArguments(inner)) {
     const m = pair.match(/^([a-z]{2,3}(?:[-_][A-Za-z0-9]+)?):\s*([\s\S]+)$/u)
-    if (!m) return null
+    if (m === null) return null
     const [, locale = '', rest = ''] = m
     const text = stringLiteral(rest)
     if (text !== null) {
@@ -1340,8 +1340,8 @@ function splitTranslated(args: string) {
   const translated: { name: string; found: Translation[] }[] = []
   for (const argument of splitArguments(args)) {
     const pair = argument.match(/^([a-z_][a-z0-9_]*):\s*([\s\S]+)$/u)
-    const found = pair ? translations(pair[2] ?? '') : null
-    if (pair && found) {
+    const found = pair === null ? null : translations(pair[2] ?? '')
+    if (pair !== null && found !== null) {
       translated.push({ name: pair[1] ?? '', found })
     } else {
       kept.push(argument)
@@ -1357,7 +1357,7 @@ function splitTranslated(args: string) {
 // validator's own).
 function validatorCall(call: string) {
   const match = call.match(/^([a-z_][a-z0-9_]*)\s*(?:\(([\s\S]*)\))?$/u)
-  if (!match) return { validator: null, option: call, messages: [] }
+  if (match === null) return { validator: null, option: call, messages: [] }
   const [, validator = '', args = ''] = match
   const messages: { key: string; locale: string; form: string | null; text: string }[] = []
   // `name(ja: "...", en: "...")` is nothing but translations.
@@ -1506,9 +1506,12 @@ function belongsToAssociation(
     name: field.name,
     targetModel: field.type,
     foreignKeyColumn: fieldColumn(model, fromFields[0] ?? ''),
-    primaryKeyColumn: targetModel ? fieldColumn(targetModel, referencedField) : referencedField,
+    primaryKeyColumn:
+      targetModel === undefined ? referencedField : fieldColumn(targetModel, referencedField),
     foreignKeyColumns: fromFields.map((c) => fieldColumn(model, c)),
-    primaryKeyColumns: referencedFields.map((c) => (targetModel ? fieldColumn(targetModel, c) : c)),
+    primaryKeyColumns: referencedFields.map((c) =>
+      targetModel === undefined ? c : fieldColumn(targetModel, c),
+    ),
     referencesPrimaryKey: isSameList(
       referencedFields,
       targetModel === undefined ? ['id'] : primaryKeyFields(targetModel),
@@ -1618,7 +1621,7 @@ function rubyDefault(type: string, value: DMMF.FieldDefault | DMMF.FieldDefaultS
 }
 
 function nativeLength(field: DMMF.Field) {
-  if (!field.nativeType) return null
+  if (field.nativeType === undefined || field.nativeType === null) return null
   const [name, args] = field.nativeType
   if (!['VarChar', 'Char', 'NVarChar', 'NChar'].includes(name)) return null
   const length = Number(args[0])
@@ -2129,7 +2132,9 @@ function digestColumnsOf(modelLines: readonly string[]) {
   return new Set(
     modelLines.flatMap((line) => {
       const m = line.match(/^has_secure_password(?:\s*\(?\s*:([a-z_][a-z0-9_]*))?/u)
-      return m && !/validations:\s*false/u.test(line) ? [`${m[1] ?? 'password'}_digest`] : []
+      return m !== null && !/validations:\s*false/u.test(line)
+        ? [`${m[1] ?? 'password'}_digest`]
+        : []
     }),
   )
 }

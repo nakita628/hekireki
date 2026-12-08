@@ -631,20 +631,102 @@ model Task {
 `,
       'postgresql',
     )
-    expect(code).toContain(
-      [
-        '	ID        string   `gorm:"column:id;primaryKey" json:"id"`',
-        '	Email     *string  `gorm:"column:email;uniqueIndex:User_email_key" json:"email"`',
-        '	Credits   *int     `gorm:"column:credits;size:32;default:3;not null" json:"credits"`',
-        '	Ratio     float64  `gorm:"column:ratio;type:double precision;not null" json:"ratio"`',
-        '	Amount    float64  `gorm:"column:amount;type:decimal(65,30);not null" json:"amount"`',
-        '	CreatedAt DateTime `gorm:"column:createdAt;type:timestamp(3);default:CURRENT_TIMESTAMP;autoCreateTime:false;not null" json:"createdAt"`',
-        '	Tasks     []Task   `gorm:"foreignKey:UserID;constraint:Task_userId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"`',
-      ].join('\n'),
-    )
-    expect(code).toContain(
-      '\tID     int    `gorm:"column:id;primaryKey;autoIncrement;size:32" json:"id"`',
-    )
+    expect(code).toBe(`package model
+
+import (
+	"database/sql/driver"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+type User struct {
+	ID        string   \`gorm:"column:id;primaryKey" json:"id"\`
+	Email     *string  \`gorm:"column:email;uniqueIndex:User_email_key" json:"email"\`
+	Credits   *int     \`gorm:"column:credits;size:32;default:3;not null" json:"credits"\`
+	Ratio     float64  \`gorm:"column:ratio;type:double precision;not null" json:"ratio"\`
+	Amount    float64  \`gorm:"column:amount;type:decimal(65,30);not null" json:"amount"\`
+	CreatedAt DateTime \`gorm:"column:createdAt;type:timestamp(3);default:CURRENT_TIMESTAMP;autoCreateTime:false;not null" json:"createdAt"\`
+	Tasks     []Task   \`gorm:"foreignKey:UserID;constraint:Task_userId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"\`
+}
+
+func (User) TableName() string {
+	return "User"
+}
+
+func (m *User) BeforeCreate(tx *gorm.DB) error {
+	now := tx.NowFunc().UTC().Truncate(time.Millisecond)
+	if m.ID == "" {
+		m.ID = uuid.NewString()
+	}
+	if m.CreatedAt.IsZero() {
+		m.CreatedAt = DateTime{Time: now}
+	}
+	return nil
+}
+
+type Task struct {
+	ID     int    \`gorm:"column:id;primaryKey;autoIncrement;size:32" json:"id"\`
+	UserID string \`gorm:"column:userId;not null" json:"userId"\`
+	User   *User  \`gorm:"belongsTo"\`
+}
+
+func (Task) TableName() string {
+	return "Task"
+}
+
+type DateTime struct{ time.Time }
+
+func (DateTime) GormDataType() string {
+	return "time"
+}
+
+func (dateTime DateTime) Value() (driver.Value, error) {
+	return dateTime.UTC().Truncate(time.Millisecond), nil
+}
+
+func (dateTime *DateTime) Scan(src any) error {
+	read, err := readPrismaTime(src)
+	dateTime.Time = read
+	return err
+}
+
+var prismaTimeLayouts = []string{
+	"2006-01-02T15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999Z07",
+	"2006-01-02T15:04:05.999999999",
+	"2006-01-02 15:04:05.999999999",
+	"2006-01-02",
+}
+
+func readPrismaTime(src any) (time.Time, error) {
+	switch value := src.(type) {
+	case nil:
+		return time.Time{}, nil
+	case time.Time:
+		return value.UTC().Truncate(time.Millisecond), nil
+	case int64:
+		return time.UnixMilli(value).UTC(), nil
+	case []byte:
+		return readPrismaTime(string(value))
+	case string:
+		if millis, err := strconv.ParseInt(value, 10, 64); err == nil {
+			return time.UnixMilli(millis).UTC(), nil
+		}
+		for _, layout := range prismaTimeLayouts {
+			if read, err := time.Parse(layout, value); err == nil {
+				return read.UTC().Truncate(time.Millisecond), nil
+			}
+		}
+		return time.Time{}, fmt.Errorf("a DateTime column held %q", value)
+	}
+	return time.Time{}, fmt.Errorf("a DateTime column held %T", src)
+}
+`)
   })
 
   it('leaves a now() default to the hook elsewhere, and a name GORM cannot read to GORM', () => {
@@ -664,12 +746,94 @@ model Post {
 `,
       'sqlite',
     )
-    expect(code).toContain(
-      '\tCreatedAt DateTime `gorm:"column:createdAt;autoCreateTime:false;not null" json:"createdAt"`',
-    )
-    expect(code).toContain(
-      '`gorm:"foreignKey:AuthorID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`',
-    )
+    expect(code).toBe(`package model
+
+import (
+	"database/sql/driver"
+	"fmt"
+	"strconv"
+	"time"
+
+	"gorm.io/gorm"
+)
+
+type User struct {
+	ID        int      \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	CreatedAt DateTime \`gorm:"column:createdAt;autoCreateTime:false;not null" json:"createdAt"\`
+	Posts     []Post   \`gorm:"foreignKey:AuthorID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"\`
+}
+
+func (User) TableName() string {
+	return "User"
+}
+
+func (m *User) BeforeCreate(tx *gorm.DB) error {
+	now := tx.NowFunc().UTC().Truncate(time.Millisecond)
+	if m.CreatedAt.IsZero() {
+		m.CreatedAt = DateTime{Time: now}
+	}
+	return nil
+}
+
+type Post struct {
+	ID       int   \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	AuthorID *int  \`gorm:"column:author id;size:32" json:"author id"\`
+	Author   *User \`gorm:"foreignKey:AuthorID;belongsTo"\`
+}
+
+func (Post) TableName() string {
+	return "Post"
+}
+
+type DateTime struct{ time.Time }
+
+func (DateTime) GormDataType() string {
+	return "time"
+}
+
+func (dateTime DateTime) Value() (driver.Value, error) {
+	return dateTime.UTC().Truncate(time.Millisecond).Format("2006-01-02T15:04:05.000-07:00"), nil
+}
+
+func (dateTime *DateTime) Scan(src any) error {
+	read, err := readPrismaTime(src)
+	dateTime.Time = read
+	return err
+}
+
+var prismaTimeLayouts = []string{
+	"2006-01-02T15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999Z07",
+	"2006-01-02T15:04:05.999999999",
+	"2006-01-02 15:04:05.999999999",
+	"2006-01-02",
+}
+
+func readPrismaTime(src any) (time.Time, error) {
+	switch value := src.(type) {
+	case nil:
+		return time.Time{}, nil
+	case time.Time:
+		return value.UTC().Truncate(time.Millisecond), nil
+	case int64:
+		return time.UnixMilli(value).UTC(), nil
+	case []byte:
+		return readPrismaTime(string(value))
+	case string:
+		if millis, err := strconv.ParseInt(value, 10, 64); err == nil {
+			return time.UnixMilli(millis).UTC(), nil
+		}
+		for _, layout := range prismaTimeLayouts {
+			if read, err := time.Parse(layout, value); err == nil {
+				return read.UTC().Truncate(time.Millisecond), nil
+			}
+		}
+		return time.Time{}, fmt.Errorf("a DateTime column held %q", value)
+	}
+	return time.Time{}, fmt.Errorf("a DateTime column held %T", src)
+}
+`)
   })
 
   it("keeps the names @relation(map:) and @@unique(map:) give, and CockroachDB's Int as it was", () => {
@@ -690,9 +854,29 @@ model Post {
 }
 `
     const code = gormFor(schema, 'cockroachdb')
-    expect(code).toContain('constraint:post_author,OnUpdate:CASCADE,OnDelete:RESTRICT')
-    expect(code).toContain('`gorm:"column:a;uniqueIndex:user_pair;not null" json:"a"`')
-    expect(code).not.toContain('size:32')
+    expect(code).toBe(`package model
+
+type User struct {
+	ID    int    \`gorm:"column:id;primaryKey" json:"id"\`
+	A     int    \`gorm:"column:a;uniqueIndex:user_pair;not null" json:"a"\`
+	B     int    \`gorm:"column:b;uniqueIndex:user_pair;not null" json:"b"\`
+	Posts []Post \`gorm:"foreignKey:AuthorID;constraint:post_author,OnUpdate:CASCADE,OnDelete:RESTRICT"\`
+}
+
+func (User) TableName() string {
+	return "User"
+}
+
+type Post struct {
+	ID       int   \`gorm:"column:id;primaryKey" json:"id"\`
+	AuthorID int   \`gorm:"column:authorId;not null" json:"authorId"\`
+	Author   *User \`gorm:"foreignKey:AuthorID;belongsTo"\`
+}
+
+func (Post) TableName() string {
+	return "Post"
+}
+`)
   })
 
   it("cuts names at 128 on SQL Server and leaves a name the tag cannot hold to Prisma's default", () => {
@@ -711,11 +895,20 @@ model customer_order_line_items {
 `,
       'sqlserver',
     )
-    expect(code).toContain(
-      'uniqueIndex:customer_order_line_items_warehouse_location_code_supplier_reference_number_key',
-    )
-    expect(code).toContain('uniqueIndex:customer_order_line_items_a_b_key')
-    expect(code).not.toContain('pair,v2')
+    expect(code).toBe(`package model
+
+type CustomerOrderLineItems struct {
+	ID                      int    \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	WarehouseLocationCode   string \`gorm:"column:warehouse_location_code;uniqueIndex:customer_order_line_items_warehouse_location_code_supplier_reference_number_key;not null" json:"warehouse_location_code"\`
+	SupplierReferenceNumber string \`gorm:"column:supplier_reference_number;uniqueIndex:customer_order_line_items_warehouse_location_code_supplier_reference_number_key;not null" json:"supplier_reference_number"\`
+	A                       int    \`gorm:"column:a;uniqueIndex:customer_order_line_items_a_b_key;size:32;not null" json:"a"\`
+	B                       int    \`gorm:"column:b;uniqueIndex:customer_order_line_items_a_b_key;size:32;not null" json:"b"\`
+}
+
+func (CustomerOrderLineItems) TableName() string {
+	return "customer_order_line_items"
+}
+`)
   })
 
   it('falls back to NO ACTION for a required relation on SQL Server, which has no RESTRICT', () => {
@@ -734,9 +927,27 @@ model Post {
 `,
       'sqlserver',
     )
-    expect(code).toContain(
-      '`gorm:"foreignKey:AuthorID;constraint:Post_authorId_fkey,OnUpdate:CASCADE,OnDelete:NO ACTION"`',
-    )
+    expect(code).toBe(`package model
+
+type User struct {
+	ID    int    \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	Posts []Post \`gorm:"foreignKey:AuthorID;constraint:Post_authorId_fkey,OnUpdate:CASCADE,OnDelete:NO ACTION"\`
+}
+
+func (User) TableName() string {
+	return "User"
+}
+
+type Post struct {
+	ID       int   \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	AuthorID int   \`gorm:"column:authorId;size:32;not null" json:"authorId"\`
+	Author   *User \`gorm:"foreignKey:AuthorID;belongsTo"\`
+}
+
+func (Post) TableName() string {
+	return "Post"
+}
+`)
   })
 })
 
@@ -779,23 +990,159 @@ model Team {
 
   it('holds each list in a ScalarList of its element, typed as the array column Prisma makes', () => {
     const code = gormFor(schema, 'postgresql')
-    expect(code).toContain(
-      [
-        '\tNames  ScalarList[string]  `gorm:"column:names;type:text[]" json:"names"`',
-        '\tCounts ScalarList[int]     `gorm:"column:counts;type:integer[]" json:"counts"`',
-        '\tBigs   ScalarList[int64]   `gorm:"column:bigs;type:bigint[]" json:"bigs"`',
-        '\tRatios ScalarList[float64] `gorm:"column:ratios;type:double precision[]" json:"ratios"`',
-        '\tPrices ScalarList[float64] `gorm:"column:prices;type:decimal(65,30)[]" json:"prices"`',
-        '\tFlags  ScalarList[bool]    `gorm:"column:flags;type:boolean[]" json:"flags"`',
-        '\tRoles  ScalarList[string]  `gorm:"column:roles;type:text[]" json:"roles"`',
-        '\tCodes  ScalarList[string]  `gorm:"column:codes;type:varchar(10)[]" json:"codes"`',
-      ].join('\n'),
-    )
-    // A Json[] has no ScalarList element and keeps the json serializer.
-    expect(code).toContain('`gorm:"column:blobs;serializer:json" json:"blobs"`')
-    expect(code).toContain('type ScalarList[T string | int | int64 | float64 | bool] []T')
-    expect(code).toContain('func arrayItems(text string) ([]string, error) {')
-    expect(code).toMatch(/^\t"strings"$/mu)
+    expect(code).toBe(`package model
+
+import (
+	"database/sql/driver"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"gorm.io/datatypes"
+)
+
+type Team struct {
+	ID     string              \`gorm:"column:id;primaryKey" json:"id"\`
+	Names  ScalarList[string]  \`gorm:"column:names;type:text[]" json:"names"\`
+	Counts ScalarList[int]     \`gorm:"column:counts;type:integer[]" json:"counts"\`
+	Bigs   ScalarList[int64]   \`gorm:"column:bigs;type:bigint[]" json:"bigs"\`
+	Ratios ScalarList[float64] \`gorm:"column:ratios;type:double precision[]" json:"ratios"\`
+	Prices ScalarList[float64] \`gorm:"column:prices;type:decimal(65,30)[]" json:"prices"\`
+	Flags  ScalarList[bool]    \`gorm:"column:flags;type:boolean[]" json:"flags"\`
+	Roles  ScalarList[string]  \`gorm:"column:roles;type:text[]" json:"roles"\`
+	Codes  ScalarList[string]  \`gorm:"column:codes;type:varchar(10)[]" json:"codes"\`
+	Blobs  []datatypes.JSON    \`gorm:"column:blobs;serializer:json" json:"blobs"\`
+}
+
+func (Team) TableName() string {
+	return "Team"
+}
+
+type ScalarList[T string | int | int64 | float64 | bool] []T
+
+func (list ScalarList[T]) Value() (driver.Value, error) {
+	items := make([]string, len(list))
+	for i, item := range list {
+		switch value := any(item).(type) {
+		case string:
+			items[i] = \`"\` + strings.NewReplacer(\`\\\`, \`\\\\\`, \`"\`, \`\\"\`).Replace(value) + \`"\`
+		case int:
+			items[i] = strconv.FormatInt(int64(value), 10)
+		case int64:
+			items[i] = strconv.FormatInt(value, 10)
+		case float64:
+			items[i] = strings.NewReplacer("+Inf", "Infinity", "-Inf", "-Infinity").Replace(strconv.FormatFloat(value, 'g', -1, 64))
+		case bool:
+			items[i] = strconv.FormatBool(value)
+		}
+	}
+	return "{" + strings.Join(items, ",") + "}", nil
+}
+
+func (list *ScalarList[T]) Scan(src any) error {
+	var text string
+	switch value := src.(type) {
+	case nil:
+		*list = ScalarList[T]{}
+		return nil
+	case []byte:
+		text = string(value)
+	case string:
+		text = value
+	default:
+		return fmt.Errorf("an array column held %T", src)
+	}
+	items, err := arrayItems(text)
+	if err != nil {
+		return err
+	}
+	read := make(ScalarList[T], len(items))
+	for i, item := range items {
+		var value any
+		var parseErr error
+		switch any(read[i]).(type) {
+		case string:
+			value = item
+		case int:
+			value, parseErr = strconv.Atoi(item)
+		case int64:
+			value, parseErr = strconv.ParseInt(item, 10, 64)
+		case float64:
+			value, parseErr = strconv.ParseFloat(item, 64)
+		case bool:
+			switch item {
+			case "t", "true":
+				value = true
+			case "f", "false":
+				value = false
+			default:
+				parseErr = fmt.Errorf("%q is not a boolean", item)
+			}
+		}
+		if parseErr != nil {
+			return fmt.Errorf("an array column held %q: %w", text, parseErr)
+		}
+		read[i] = value.(T)
+	}
+	*list = read
+	return nil
+}
+
+// arrayItems splits the text form of a one-dimensional PostgreSQL array into its elements,
+// unquoted. A NULL element (an unquoted NULL) is an error: a Prisma list holds none, and the
+// string "NULL" is written quoted.
+func arrayItems(text string) ([]string, error) {
+	// An array whose lower bound is not 1 is printed with its bounds first: [0:1]={x,a}.
+	if strings.HasPrefix(text, "[") {
+		if eq := strings.Index(text, "="); eq >= 0 {
+			text = text[eq+1:]
+		}
+	}
+	if len(text) < 2 || text[0] != '{' || text[len(text)-1] != '}' {
+		return nil, fmt.Errorf("an array column held %q", text)
+	}
+	body := text[1 : len(text)-1]
+	items := []string{}
+	if body == "" {
+		return items, nil
+	}
+	var item strings.Builder
+	quoted, escaped, wasQuoted := false, false, false
+	end := func() error {
+		if !wasQuoted && item.String() == "NULL" {
+			return fmt.Errorf("an array column held a NULL element: %q", text)
+		}
+		items = append(items, item.String())
+		item.Reset()
+		wasQuoted = false
+		return nil
+	}
+	// Every delimiter is ASCII, so the text is walked byte by byte and any other byte kept as it is.
+	for i := 0; i < len(body); i++ {
+		r := body[i]
+		switch {
+		case escaped:
+			item.WriteByte(r)
+			escaped = false
+		case r == '\\\\':
+			escaped = true
+		case r == '"':
+			quoted = !quoted
+			wasQuoted = true
+		case r == ',' && !quoted:
+			if err := end(); err != nil {
+				return nil, err
+			}
+		default:
+			item.WriteByte(r)
+		}
+	}
+	if err := end(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+`)
   })
 
   it('names a model whose Go name is the list type, where the schema has a list', () => {
@@ -818,31 +1165,326 @@ model Box {
 `,
       'postgresql',
     )
-    expect(native).toContain('`gorm:"column:ids;type:uuid[]" json:"ids"`')
-    expect(native).toContain('`gorm:"column:ratio;type:real[]" json:"ratio"`')
-    expect(native).toContain('`gorm:"column:tags;type:char(2)[]" json:"tags"`')
-    expect(native).toContain('`gorm:"column:wide;type:double precision[]" json:"wide"`')
+    expect(native).toBe(`package model
+
+import (
+	"database/sql/driver"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+type Box struct {
+	ID    int                 \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	Ids   ScalarList[string]  \`gorm:"column:ids;type:uuid[]" json:"ids"\`
+	Ratio ScalarList[float64] \`gorm:"column:ratio;type:real[]" json:"ratio"\`
+	Tags  ScalarList[string]  \`gorm:"column:tags;type:char(2)[]" json:"tags"\`
+	Wide  ScalarList[float64] \`gorm:"column:wide;type:double precision[]" json:"wide"\`
+}
+
+func (Box) TableName() string {
+	return "Box"
+}
+
+type ScalarList[T string | int | int64 | float64 | bool] []T
+
+func (list ScalarList[T]) Value() (driver.Value, error) {
+	items := make([]string, len(list))
+	for i, item := range list {
+		switch value := any(item).(type) {
+		case string:
+			items[i] = \`"\` + strings.NewReplacer(\`\\\`, \`\\\\\`, \`"\`, \`\\"\`).Replace(value) + \`"\`
+		case int:
+			items[i] = strconv.FormatInt(int64(value), 10)
+		case int64:
+			items[i] = strconv.FormatInt(value, 10)
+		case float64:
+			items[i] = strings.NewReplacer("+Inf", "Infinity", "-Inf", "-Infinity").Replace(strconv.FormatFloat(value, 'g', -1, 64))
+		case bool:
+			items[i] = strconv.FormatBool(value)
+		}
+	}
+	return "{" + strings.Join(items, ",") + "}", nil
+}
+
+func (list *ScalarList[T]) Scan(src any) error {
+	var text string
+	switch value := src.(type) {
+	case nil:
+		*list = ScalarList[T]{}
+		return nil
+	case []byte:
+		text = string(value)
+	case string:
+		text = value
+	default:
+		return fmt.Errorf("an array column held %T", src)
+	}
+	items, err := arrayItems(text)
+	if err != nil {
+		return err
+	}
+	read := make(ScalarList[T], len(items))
+	for i, item := range items {
+		var value any
+		var parseErr error
+		switch any(read[i]).(type) {
+		case string:
+			value = item
+		case int:
+			value, parseErr = strconv.Atoi(item)
+		case int64:
+			value, parseErr = strconv.ParseInt(item, 10, 64)
+		case float64:
+			value, parseErr = strconv.ParseFloat(item, 64)
+		case bool:
+			switch item {
+			case "t", "true":
+				value = true
+			case "f", "false":
+				value = false
+			default:
+				parseErr = fmt.Errorf("%q is not a boolean", item)
+			}
+		}
+		if parseErr != nil {
+			return fmt.Errorf("an array column held %q: %w", text, parseErr)
+		}
+		read[i] = value.(T)
+	}
+	*list = read
+	return nil
+}
+
+// arrayItems splits the text form of a one-dimensional PostgreSQL array into its elements,
+// unquoted. A NULL element (an unquoted NULL) is an error: a Prisma list holds none, and the
+// string "NULL" is written quoted.
+func arrayItems(text string) ([]string, error) {
+	// An array whose lower bound is not 1 is printed with its bounds first: [0:1]={x,a}.
+	if strings.HasPrefix(text, "[") {
+		if eq := strings.Index(text, "="); eq >= 0 {
+			text = text[eq+1:]
+		}
+	}
+	if len(text) < 2 || text[0] != '{' || text[len(text)-1] != '}' {
+		return nil, fmt.Errorf("an array column held %q", text)
+	}
+	body := text[1 : len(text)-1]
+	items := []string{}
+	if body == "" {
+		return items, nil
+	}
+	var item strings.Builder
+	quoted, escaped, wasQuoted := false, false, false
+	end := func() error {
+		if !wasQuoted && item.String() == "NULL" {
+			return fmt.Errorf("an array column held a NULL element: %q", text)
+		}
+		items = append(items, item.String())
+		item.Reset()
+		wasQuoted = false
+		return nil
+	}
+	// Every delimiter is ASCII, so the text is walked byte by byte and any other byte kept as it is.
+	for i := 0; i < len(body); i++ {
+		r := body[i]
+		switch {
+		case escaped:
+			item.WriteByte(r)
+			escaped = false
+		case r == '\\\\':
+			escaped = true
+		case r == '"':
+			quoted = !quoted
+			wasQuoted = true
+		case r == ',' && !quoted:
+			if err := end(); err != nil {
+				return nil, err
+			}
+		default:
+			item.WriteByte(r)
+		}
+	}
+	if err := end(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+`)
     const cockroach = gormFor(
       'model A {\n  id Int @id\n  n  Int[]\n  c  String[] @db.CatalogSingleChar\n}\n',
       'cockroachdb',
     )
-    expect(cockroach).toContain('`gorm:"column:n;type:int4[]" json:"n"`')
-    expect(cockroach).toContain('`gorm:"column:c;type:\\"char\\"[]" json:"c"`')
-    // PostgreSQL prints money with a currency symbol, which a float list cannot read.
-    expect(
-      gormFor('model M {\n  id Int @id\n  m  Decimal[] @db.Money\n}\n', 'postgresql'),
-    ).toContain('`gorm:"column:m;type:decimal;serializer:json" json:"m"`')
-  })
+    expect(cockroach).toBe(`package model
 
-  it('refuses a NULL element and a token that is not a boolean, as no Prisma list holds one', () => {
-    const code = gormFor(schema, 'postgresql')
-    expect(code).toContain('return fmt.Errorf("an array column held a NULL element: %q", text)')
-    expect(code).toContain('parseErr = fmt.Errorf("%q is not a boolean", item)')
-    expect(code).toContain('\tif strings.HasPrefix(text, "[") {')
+import (
+	"database/sql/driver"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+type A struct {
+	ID int                \`gorm:"column:id;primaryKey" json:"id"\`
+	N  ScalarList[int]    \`gorm:"column:n;type:int4[]" json:"n"\`
+	C  ScalarList[string] \`gorm:"column:c;type:\\"char\\"[]" json:"c"\`
+}
+
+func (A) TableName() string {
+	return "A"
+}
+
+type ScalarList[T string | int | int64 | float64 | bool] []T
+
+func (list ScalarList[T]) Value() (driver.Value, error) {
+	items := make([]string, len(list))
+	for i, item := range list {
+		switch value := any(item).(type) {
+		case string:
+			items[i] = \`"\` + strings.NewReplacer(\`\\\`, \`\\\\\`, \`"\`, \`\\"\`).Replace(value) + \`"\`
+		case int:
+			items[i] = strconv.FormatInt(int64(value), 10)
+		case int64:
+			items[i] = strconv.FormatInt(value, 10)
+		case float64:
+			items[i] = strings.NewReplacer("+Inf", "Infinity", "-Inf", "-Infinity").Replace(strconv.FormatFloat(value, 'g', -1, 64))
+		case bool:
+			items[i] = strconv.FormatBool(value)
+		}
+	}
+	return "{" + strings.Join(items, ",") + "}", nil
+}
+
+func (list *ScalarList[T]) Scan(src any) error {
+	var text string
+	switch value := src.(type) {
+	case nil:
+		*list = ScalarList[T]{}
+		return nil
+	case []byte:
+		text = string(value)
+	case string:
+		text = value
+	default:
+		return fmt.Errorf("an array column held %T", src)
+	}
+	items, err := arrayItems(text)
+	if err != nil {
+		return err
+	}
+	read := make(ScalarList[T], len(items))
+	for i, item := range items {
+		var value any
+		var parseErr error
+		switch any(read[i]).(type) {
+		case string:
+			value = item
+		case int:
+			value, parseErr = strconv.Atoi(item)
+		case int64:
+			value, parseErr = strconv.ParseInt(item, 10, 64)
+		case float64:
+			value, parseErr = strconv.ParseFloat(item, 64)
+		case bool:
+			switch item {
+			case "t", "true":
+				value = true
+			case "f", "false":
+				value = false
+			default:
+				parseErr = fmt.Errorf("%q is not a boolean", item)
+			}
+		}
+		if parseErr != nil {
+			return fmt.Errorf("an array column held %q: %w", text, parseErr)
+		}
+		read[i] = value.(T)
+	}
+	*list = read
+	return nil
+}
+
+// arrayItems splits the text form of a one-dimensional PostgreSQL array into its elements,
+// unquoted. A NULL element (an unquoted NULL) is an error: a Prisma list holds none, and the
+// string "NULL" is written quoted.
+func arrayItems(text string) ([]string, error) {
+	// An array whose lower bound is not 1 is printed with its bounds first: [0:1]={x,a}.
+	if strings.HasPrefix(text, "[") {
+		if eq := strings.Index(text, "="); eq >= 0 {
+			text = text[eq+1:]
+		}
+	}
+	if len(text) < 2 || text[0] != '{' || text[len(text)-1] != '}' {
+		return nil, fmt.Errorf("an array column held %q", text)
+	}
+	body := text[1 : len(text)-1]
+	items := []string{}
+	if body == "" {
+		return items, nil
+	}
+	var item strings.Builder
+	quoted, escaped, wasQuoted := false, false, false
+	end := func() error {
+		if !wasQuoted && item.String() == "NULL" {
+			return fmt.Errorf("an array column held a NULL element: %q", text)
+		}
+		items = append(items, item.String())
+		item.Reset()
+		wasQuoted = false
+		return nil
+	}
+	// Every delimiter is ASCII, so the text is walked byte by byte and any other byte kept as it is.
+	for i := 0; i < len(body); i++ {
+		r := body[i]
+		switch {
+		case escaped:
+			item.WriteByte(r)
+			escaped = false
+		case r == '\\\\':
+			escaped = true
+		case r == '"':
+			quoted = !quoted
+			wasQuoted = true
+		case r == ',' && !quoted:
+			if err := end(); err != nil {
+				return nil, err
+			}
+		default:
+			item.WriteByte(r)
+		}
+	}
+	if err := end(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+`)
+    // PostgreSQL prints money with a currency symbol, which a float list cannot read.
+    expect(gormFor('model M {\n  id Int @id\n  m  Decimal[] @db.Money\n}\n', 'postgresql'))
+      .toBe(`package model
+
+type M struct {
+	ID int       \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	M  []float64 \`gorm:"column:m;type:decimal;serializer:json" json:"m"\`
+}
+
+func (M) TableName() string {
+	return "M"
+}
+`)
   })
 
   it('writes no ScalarList for a schema without lists', () => {
-    expect(gormFor('model A {\n  id Int @id\n}\n', 'postgresql')).not.toContain('ScalarList')
+    expect(gormFor('model A {\n  id Int @id\n}\n', 'postgresql')).toBe(`package model
+
+type A struct {
+	ID int \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+}
+
+func (A) TableName() string {
+	return "A"
+}
+`)
   })
 })
 
@@ -880,11 +1522,50 @@ model BackgroundJobTask {
 `,
       'postgresql',
     )
-    expect(code).toContain('\tUser       *User   `gorm:"foreignKey:UserID;belongsTo"`')
-    expect(code).toContain('\tCreateUser *User   `gorm:"foreignKey:CreatedBy;belongsTo"`')
-    expect(code).toContain('\tBackgroundJob *BackgroundJob `gorm:"foreignKey:JobID;belongsTo"`')
-    // A has-many is a slice, which GORM never takes for a belongs-to.
-    expect(code).not.toMatch(/\[\][A-Za-z]+ +`gorm:"[^"]*belongsTo/u)
+    expect(code).toBe(`package model
+
+type User struct {
+	ID        string    \`gorm:"column:user_id;primaryKey" json:"user_id"\`
+	Websites  []Website \`gorm:"foreignKey:UserID;constraint:Website_user_id_fkey,OnUpdate:CASCADE,OnDelete:SET NULL"\`
+	CreatedBy []Website \`gorm:"foreignKey:CreatedBy;constraint:Website_created_by_fkey,OnUpdate:CASCADE,OnDelete:SET NULL"\`
+}
+
+func (User) TableName() string {
+	return "User"
+}
+
+type Website struct {
+	ID         string  \`gorm:"column:website_id;primaryKey" json:"website_id"\`
+	UserID     *string \`gorm:"column:user_id" json:"user_id"\`
+	CreatedBy  *string \`gorm:"column:created_by" json:"created_by"\`
+	User       *User   \`gorm:"foreignKey:UserID;belongsTo"\`
+	CreateUser *User   \`gorm:"foreignKey:CreatedBy;belongsTo"\`
+}
+
+func (Website) TableName() string {
+	return "Website"
+}
+
+type BackgroundJob struct {
+	ID    string              \`gorm:"column:id;primaryKey" json:"id"\`
+	JobID string              \`gorm:"column:jobId;not null" json:"jobId"\`
+	Tasks []BackgroundJobTask \`gorm:"foreignKey:JobID;constraint:BackgroundJobTask_jobId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"\`
+}
+
+func (BackgroundJob) TableName() string {
+	return "BackgroundJob"
+}
+
+type BackgroundJobTask struct {
+	ID            string         \`gorm:"column:id;primaryKey" json:"id"\`
+	JobID         string         \`gorm:"column:jobId;not null" json:"jobId"\`
+	BackgroundJob *BackgroundJob \`gorm:"foreignKey:JobID;belongsTo"\`
+}
+
+func (BackgroundJobTask) TableName() string {
+	return "BackgroundJobTask"
+}
+`)
   })
 })
 
@@ -1217,32 +1898,206 @@ model Stamp {
 `,
       'postgresql',
     )
-    expect(code).toContain(
-      [
-        '\tList   DateTimeList  `gorm:"column:list;type:timestamp(3)[]" json:"list"`',
-        '\tDays   DateList      `gorm:"column:days;type:date[]" json:"days"`',
-        '\tClocks TimeOfDayList `gorm:"column:clocks;type:timetz[]" json:"clocks"`',
-      ].join('\n'),
-    )
-    expect(code).not.toContain('serializer:json')
-    expect(code).toContain(
-      [
-        'type DateTimeList []DateTime',
-        '',
-        'func (list DateTimeList) Value() (driver.Value, error) {',
-        '\treturn arrayText(list)',
-        '}',
-        '',
-        'func (list *DateTimeList) Scan(src any) error {',
-        '\treturn scanArray(src, (*[]DateTime)(list))',
-        '}',
-      ].join('\n'),
-    )
-    expect(code).toContain('type DateList []Date')
-    expect(code).toContain('type TimeOfDayList []TimeOfDay')
-    expect(code).toContain('func arrayText[T driver.Valuer](list []T) (driver.Value, error) {')
-    expect(code).toContain('\t"database/sql"\n\t"database/sql/driver"\n')
-    expect(code).toContain('\t"strings"\n')
+    expect(code).toBe(`package model
+
+import (
+	"database/sql"
+	"database/sql/driver"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Stamp struct {
+	ID     int           \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	List   DateTimeList  \`gorm:"column:list;type:timestamp(3)[]" json:"list"\`
+	Days   DateList      \`gorm:"column:days;type:date[]" json:"days"\`
+	Clocks TimeOfDayList \`gorm:"column:clocks;type:timetz[]" json:"clocks"\`
+}
+
+func (Stamp) TableName() string {
+	return "Stamp"
+}
+
+type DateTime struct{ time.Time }
+
+func (DateTime) GormDataType() string {
+	return "time"
+}
+
+func (dateTime DateTime) Value() (driver.Value, error) {
+	return dateTime.UTC().Truncate(time.Millisecond), nil
+}
+
+func (dateTime *DateTime) Scan(src any) error {
+	read, err := readPrismaTime(src)
+	dateTime.Time = read
+	return err
+}
+
+type Date struct{ time.Time }
+
+func (Date) GormDataType() string {
+	return "time"
+}
+
+func (date Date) Value() (driver.Value, error) {
+	return date.UTC().Format("2006-01-02"), nil
+}
+
+func (date *Date) Scan(src any) error {
+	read, err := readPrismaTime(src)
+	if err != nil || read.IsZero() {
+		date.Time = time.Time{}
+		return err
+	}
+	date.Time = time.Date(read.Year(), read.Month(), read.Day(), 0, 0, 0, 0, time.UTC)
+	return nil
+}
+
+type TimeOfDay struct{ time.Time }
+
+func (TimeOfDay) GormDataType() string {
+	return "time"
+}
+
+func (clock TimeOfDay) Value() (driver.Value, error) {
+	return clock.UTC().Truncate(time.Millisecond).Format("15:04:05.000"), nil
+}
+
+func (clock *TimeOfDay) Scan(src any) error {
+	switch value := src.(type) {
+	case nil:
+		clock.Time = time.Time{}
+		return nil
+	case []byte:
+		return clock.Scan(string(value))
+	case string:
+		if end := strings.IndexAny(value, "+-Z"); end > 0 {
+			value = value[:end]
+		}
+		read, err := time.Parse("15:04:05.999999999", value)
+		if err != nil {
+			return fmt.Errorf("a time column held %q", value)
+		}
+		clock.Time = time.Date(1970, 1, 1, read.Hour(), read.Minute(), read.Second(), read.Nanosecond(), time.UTC).Truncate(time.Millisecond)
+		return nil
+	}
+	read, err := readPrismaTime(src)
+	clock.Time = time.Date(1970, 1, 1, read.Hour(), read.Minute(), read.Second(), read.Nanosecond(), time.UTC)
+	return err
+}
+
+type DateTimeList []DateTime
+
+func (list DateTimeList) Value() (driver.Value, error) {
+	return arrayText(list)
+}
+
+func (list *DateTimeList) Scan(src any) error {
+	return scanArray(src, (*[]DateTime)(list))
+}
+
+type DateList []Date
+
+func (list DateList) Value() (driver.Value, error) {
+	return arrayText(list)
+}
+
+func (list *DateList) Scan(src any) error {
+	return scanArray(src, (*[]Date)(list))
+}
+
+type TimeOfDayList []TimeOfDay
+
+func (list TimeOfDayList) Value() (driver.Value, error) {
+	return arrayText(list)
+}
+
+func (list *TimeOfDayList) Scan(src any) error {
+	return scanArray(src, (*[]TimeOfDay)(list))
+}
+
+func arrayText[T driver.Valuer](list []T) (driver.Value, error) {
+	items := make([]string, len(list))
+	for i, item := range list {
+		value, err := item.Value()
+		if err != nil {
+			return nil, err
+		}
+		if at, ok := value.(time.Time); ok {
+			value = at.Format("2006-01-02 15:04:05.000")
+		}
+		items[i] = fmt.Sprintf("%q", value)
+	}
+	return "{" + strings.Join(items, ",") + "}", nil
+}
+
+func scanArray[T any, P interface {
+	*T
+	sql.Scanner
+}](src any, list *[]T) error {
+	var text string
+	switch value := src.(type) {
+	case nil:
+		*list = nil
+		return nil
+	case []byte:
+		text = string(value)
+	case string:
+		text = value
+	default:
+		return fmt.Errorf("a DateTime[] column held %T", src)
+	}
+	text = strings.TrimSuffix(strings.TrimPrefix(text, "{"), "}")
+	*list = []T{}
+	if text == "" {
+		return nil
+	}
+	for _, part := range strings.Split(text, ",") {
+		var item T
+		if err := P(&item).Scan(strings.Trim(part, \`"\`)); err != nil {
+			return err
+		}
+		*list = append(*list, item)
+	}
+	return nil
+}
+
+var prismaTimeLayouts = []string{
+	"2006-01-02T15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999Z07",
+	"2006-01-02T15:04:05.999999999",
+	"2006-01-02 15:04:05.999999999",
+	"2006-01-02",
+}
+
+func readPrismaTime(src any) (time.Time, error) {
+	switch value := src.(type) {
+	case nil:
+		return time.Time{}, nil
+	case time.Time:
+		return value.UTC().Truncate(time.Millisecond), nil
+	case int64:
+		return time.UnixMilli(value).UTC(), nil
+	case []byte:
+		return readPrismaTime(string(value))
+	case string:
+		if millis, err := strconv.ParseInt(value, 10, 64); err == nil {
+			return time.UnixMilli(millis).UTC(), nil
+		}
+		for _, layout := range prismaTimeLayouts {
+			if read, err := time.Parse(layout, value); err == nil {
+				return read.UTC().Truncate(time.Millisecond), nil
+			}
+		}
+		return time.Time{}, fmt.Errorf("a DateTime column held %q", value)
+	}
+	return time.Time{}, fmt.Errorf("a DateTime column held %T", src)
+}
+`)
   })
 
   it('writes an instant as the UTC wall clock text on MySQL and reads a DATETIME in UTC', () => {
@@ -1257,20 +2112,104 @@ model Stamp {
 `,
       'mysql',
     )
-    expect(code).toContain(
-      [
-        '\tAt  DateTime  `gorm:"column:at;type:datetime(3);not null" json:"at"`',
-        '\tTs  *DateTime `gorm:"column:ts;type:timestamp(0)" json:"ts"`',
-        '\tDay Date      `gorm:"column:day;type:date;default:\'2030-01-02\';not null" json:"day"`',
-      ].join('\n'),
-    )
-    expect(code).toContain(
-      '\treturn dateTime.UTC().Truncate(time.Millisecond).Format("2006-01-02 15:04:05.000"), nil',
-    )
-    expect(code).toContain(
-      '\t\treturn time.Date(value.Year(), value.Month(), value.Day(), value.Hour(), value.Minute(), value.Second(), value.Nanosecond(), time.UTC).Truncate(time.Millisecond), nil',
-    )
-    expect(code).not.toContain('DateTimeList')
+    expect(code).toBe(`package model
+
+import (
+	"database/sql/driver"
+	"fmt"
+	"strconv"
+	"time"
+
+	"gorm.io/gorm"
+)
+
+type Stamp struct {
+	ID  int       \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	At  DateTime  \`gorm:"column:at;type:datetime(3);not null" json:"at"\`
+	Ts  *DateTime \`gorm:"column:ts;type:timestamp(0)" json:"ts"\`
+	Day Date      \`gorm:"column:day;type:date;default:'2030-01-02';not null" json:"day"\`
+}
+
+func (Stamp) TableName() string {
+	return "Stamp"
+}
+
+func (m *Stamp) BeforeCreate(_ *gorm.DB) error {
+	if m.Day.IsZero() {
+		m.Day = Date{Time: time.Date(2030, 1, 2, 0, 0, 0, 0, time.UTC)}
+	}
+	return nil
+}
+
+type DateTime struct{ time.Time }
+
+func (DateTime) GormDataType() string {
+	return "time"
+}
+
+func (dateTime DateTime) Value() (driver.Value, error) {
+	return dateTime.UTC().Truncate(time.Millisecond).Format("2006-01-02 15:04:05.000"), nil
+}
+
+func (dateTime *DateTime) Scan(src any) error {
+	read, err := readPrismaTime(src)
+	dateTime.Time = read
+	return err
+}
+
+type Date struct{ time.Time }
+
+func (Date) GormDataType() string {
+	return "time"
+}
+
+func (date Date) Value() (driver.Value, error) {
+	return date.UTC().Format("2006-01-02"), nil
+}
+
+func (date *Date) Scan(src any) error {
+	read, err := readPrismaTime(src)
+	if err != nil || read.IsZero() {
+		date.Time = time.Time{}
+		return err
+	}
+	date.Time = time.Date(read.Year(), read.Month(), read.Day(), 0, 0, 0, 0, time.UTC)
+	return nil
+}
+
+var prismaTimeLayouts = []string{
+	"2006-01-02T15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999Z07",
+	"2006-01-02T15:04:05.999999999",
+	"2006-01-02 15:04:05.999999999",
+	"2006-01-02",
+}
+
+func readPrismaTime(src any) (time.Time, error) {
+	switch value := src.(type) {
+	case nil:
+		return time.Time{}, nil
+	case time.Time:
+		return time.Date(value.Year(), value.Month(), value.Day(), value.Hour(), value.Minute(), value.Second(), value.Nanosecond(), time.UTC).Truncate(time.Millisecond), nil
+	case int64:
+		return time.UnixMilli(value).UTC(), nil
+	case []byte:
+		return readPrismaTime(string(value))
+	case string:
+		if millis, err := strconv.ParseInt(value, 10, 64); err == nil {
+			return time.UnixMilli(millis).UTC(), nil
+		}
+		for _, layout := range prismaTimeLayouts {
+			if read, err := time.Parse(layout, value); err == nil {
+				return read.UTC().Truncate(time.Millisecond), nil
+			}
+		}
+		return time.Time{}, fmt.Errorf("a DateTime column held %q", value)
+	}
+	return time.Time{}, fmt.Errorf("a DateTime column held %T", src)
+}
+`)
   })
 
   it('keeps a timestamptz and its precision on PostgreSQL, and fills a literal default in UTC', () => {
@@ -1286,20 +2225,151 @@ model Stamp {
 `,
       'postgresql',
     )
-    expect(code).toContain(
-      [
-        '\tAt        DateTime  `gorm:"column:at;type:timestamptz(3);default:\'2030-01-02 03:04:05.678\';not null" json:"at"`',
-        '\tDay       *Date     `gorm:"column:day;type:date" json:"day"`',
-        '\tClock     TimeOfDay `gorm:"column:clock;type:time(3);not null" json:"clock"`',
-        '\tUpdatedAt DateTime  `gorm:"column:updatedAt;type:timestamp(3);autoUpdateTime:false;not null" json:"updatedAt"`',
-      ].join('\n'),
-    )
-    expect(code).toContain(
-      '\t\tm.At = DateTime{Time: time.Date(2030, 1, 2, 3, 4, 5, 678000000, time.UTC)}',
-    )
-    expect(code).toContain('\t\ttx.Statement.SetColumn("UpdatedAt", DateTime{Time: now})')
-    expect(code).toContain('\treturn dateTime.UTC().Truncate(time.Millisecond), nil')
-    expect(code).not.toContain('arrayText')
+    expect(code).toBe(`package model
+
+import (
+	"database/sql/driver"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+)
+
+type Stamp struct {
+	ID        int       \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	At        DateTime  \`gorm:"column:at;type:timestamptz(3);default:'2030-01-02 03:04:05.678';not null" json:"at"\`
+	Day       *Date     \`gorm:"column:day;type:date" json:"day"\`
+	Clock     TimeOfDay \`gorm:"column:clock;type:time(3);not null" json:"clock"\`
+	UpdatedAt DateTime  \`gorm:"column:updatedAt;type:timestamp(3);autoUpdateTime:false;not null" json:"updatedAt"\`
+}
+
+func (Stamp) TableName() string {
+	return "Stamp"
+}
+
+func (m *Stamp) BeforeCreate(tx *gorm.DB) error {
+	now := tx.NowFunc().UTC().Truncate(time.Millisecond)
+	if m.At.IsZero() {
+		m.At = DateTime{Time: time.Date(2030, 1, 2, 3, 4, 5, 678000000, time.UTC)}
+	}
+	if m.UpdatedAt.IsZero() {
+		m.UpdatedAt = DateTime{Time: now}
+	}
+	return nil
+}
+
+func (*Stamp) BeforeUpdate(tx *gorm.DB) error {
+	now := tx.NowFunc().UTC().Truncate(time.Millisecond)
+	if !tx.Statement.Changed("UpdatedAt") {
+		tx.Statement.SetColumn("UpdatedAt", DateTime{Time: now})
+	}
+	return nil
+}
+
+type DateTime struct{ time.Time }
+
+func (DateTime) GormDataType() string {
+	return "time"
+}
+
+func (dateTime DateTime) Value() (driver.Value, error) {
+	return dateTime.UTC().Truncate(time.Millisecond), nil
+}
+
+func (dateTime *DateTime) Scan(src any) error {
+	read, err := readPrismaTime(src)
+	dateTime.Time = read
+	return err
+}
+
+type Date struct{ time.Time }
+
+func (Date) GormDataType() string {
+	return "time"
+}
+
+func (date Date) Value() (driver.Value, error) {
+	return date.UTC().Format("2006-01-02"), nil
+}
+
+func (date *Date) Scan(src any) error {
+	read, err := readPrismaTime(src)
+	if err != nil || read.IsZero() {
+		date.Time = time.Time{}
+		return err
+	}
+	date.Time = time.Date(read.Year(), read.Month(), read.Day(), 0, 0, 0, 0, time.UTC)
+	return nil
+}
+
+type TimeOfDay struct{ time.Time }
+
+func (TimeOfDay) GormDataType() string {
+	return "time"
+}
+
+func (clock TimeOfDay) Value() (driver.Value, error) {
+	return clock.UTC().Truncate(time.Millisecond).Format("15:04:05.000"), nil
+}
+
+func (clock *TimeOfDay) Scan(src any) error {
+	switch value := src.(type) {
+	case nil:
+		clock.Time = time.Time{}
+		return nil
+	case []byte:
+		return clock.Scan(string(value))
+	case string:
+		if end := strings.IndexAny(value, "+-Z"); end > 0 {
+			value = value[:end]
+		}
+		read, err := time.Parse("15:04:05.999999999", value)
+		if err != nil {
+			return fmt.Errorf("a time column held %q", value)
+		}
+		clock.Time = time.Date(1970, 1, 1, read.Hour(), read.Minute(), read.Second(), read.Nanosecond(), time.UTC).Truncate(time.Millisecond)
+		return nil
+	}
+	read, err := readPrismaTime(src)
+	clock.Time = time.Date(1970, 1, 1, read.Hour(), read.Minute(), read.Second(), read.Nanosecond(), time.UTC)
+	return err
+}
+
+var prismaTimeLayouts = []string{
+	"2006-01-02T15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999Z07",
+	"2006-01-02T15:04:05.999999999",
+	"2006-01-02 15:04:05.999999999",
+	"2006-01-02",
+}
+
+func readPrismaTime(src any) (time.Time, error) {
+	switch value := src.(type) {
+	case nil:
+		return time.Time{}, nil
+	case time.Time:
+		return value.UTC().Truncate(time.Millisecond), nil
+	case int64:
+		return time.UnixMilli(value).UTC(), nil
+	case []byte:
+		return readPrismaTime(string(value))
+	case string:
+		if millis, err := strconv.ParseInt(value, 10, 64); err == nil {
+			return time.UnixMilli(millis).UTC(), nil
+		}
+		for _, layout := range prismaTimeLayouts {
+			if read, err := time.Parse(layout, value); err == nil {
+				return read.UTC().Truncate(time.Millisecond), nil
+			}
+		}
+		return time.Time{}, fmt.Errorf("a DateTime column held %q", value)
+	}
+	return time.Time{}, fmt.Errorf("a DateTime column held %T", src)
+}
+`)
   })
 })
 
@@ -1446,15 +2516,84 @@ model Account {
   created_at Int?
 }
 `)
-    expect(code).toContain(
-      [
-        'type Account struct {',
-        '\tID         string   `gorm:"column:id;primaryKey" json:"id"`',
-        '\tCreatedAt  DateTime `gorm:"column:createdAt;autoCreateTime:false;not null" json:"createdAt"`',
-        '\tCreatedAt1 *int     `gorm:"column:created_at;size:32" json:"created_at"`',
-        '}',
-      ].join('\n'),
-    )
+    expect(code).toBe(`package model
+
+import (
+	"database/sql/driver"
+	"fmt"
+	"strconv"
+	"time"
+
+	"gorm.io/gorm"
+)
+
+type Account struct {
+	ID         string   \`gorm:"column:id;primaryKey" json:"id"\`
+	CreatedAt  DateTime \`gorm:"column:createdAt;autoCreateTime:false;not null" json:"createdAt"\`
+	CreatedAt1 *int     \`gorm:"column:created_at;size:32" json:"created_at"\`
+}
+
+func (Account) TableName() string {
+	return "Account"
+}
+
+func (m *Account) BeforeCreate(tx *gorm.DB) error {
+	now := tx.NowFunc().UTC().Truncate(time.Millisecond)
+	if m.CreatedAt.IsZero() {
+		m.CreatedAt = DateTime{Time: now}
+	}
+	return nil
+}
+
+type DateTime struct{ time.Time }
+
+func (DateTime) GormDataType() string {
+	return "time"
+}
+
+func (dateTime DateTime) Value() (driver.Value, error) {
+	return dateTime.UTC().Truncate(time.Millisecond).Format("2006-01-02T15:04:05.000-07:00"), nil
+}
+
+func (dateTime *DateTime) Scan(src any) error {
+	read, err := readPrismaTime(src)
+	dateTime.Time = read
+	return err
+}
+
+var prismaTimeLayouts = []string{
+	"2006-01-02T15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999Z07",
+	"2006-01-02T15:04:05.999999999",
+	"2006-01-02 15:04:05.999999999",
+	"2006-01-02",
+}
+
+func readPrismaTime(src any) (time.Time, error) {
+	switch value := src.(type) {
+	case nil:
+		return time.Time{}, nil
+	case time.Time:
+		return value.UTC().Truncate(time.Millisecond), nil
+	case int64:
+		return time.UnixMilli(value).UTC(), nil
+	case []byte:
+		return readPrismaTime(string(value))
+	case string:
+		if millis, err := strconv.ParseInt(value, 10, 64); err == nil {
+			return time.UnixMilli(millis).UTC(), nil
+		}
+		for _, layout := range prismaTimeLayouts {
+			if read, err := time.Parse(layout, value); err == nil {
+				return read.UTC().Truncate(time.Millisecond), nil
+			}
+		}
+		return time.Time{}, fmt.Errorf("a DateTime column held %q", value)
+	}
+	return time.Time{}, fmt.Errorf("a DateTime column held %T", src)
+}
+`)
   })
 
   // GORM fills a number named CreatedAt with the Unix seconds; the column is the caller's.
@@ -1466,12 +2605,74 @@ model Account {
   createdAt  DateTime?
 }
 `)
-    expect(code).toContain(
-      [
-        '\tCreatedAt  *int      `gorm:"column:created_at;size:32;autoCreateTime:false" json:"created_at"`',
-        '\tCreatedAt1 *DateTime `gorm:"column:createdAt" json:"createdAt"`',
-      ].join('\n'),
-    )
+    expect(code).toBe(`package model
+
+import (
+	"database/sql/driver"
+	"fmt"
+	"strconv"
+	"time"
+)
+
+type Account struct {
+	ID         string    \`gorm:"column:id;primaryKey" json:"id"\`
+	CreatedAt  *int      \`gorm:"column:created_at;size:32;autoCreateTime:false" json:"created_at"\`
+	CreatedAt1 *DateTime \`gorm:"column:createdAt" json:"createdAt"\`
+}
+
+func (Account) TableName() string {
+	return "Account"
+}
+
+type DateTime struct{ time.Time }
+
+func (DateTime) GormDataType() string {
+	return "time"
+}
+
+func (dateTime DateTime) Value() (driver.Value, error) {
+	return dateTime.UTC().Truncate(time.Millisecond).Format("2006-01-02T15:04:05.000-07:00"), nil
+}
+
+func (dateTime *DateTime) Scan(src any) error {
+	read, err := readPrismaTime(src)
+	dateTime.Time = read
+	return err
+}
+
+var prismaTimeLayouts = []string{
+	"2006-01-02T15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999Z07:00",
+	"2006-01-02 15:04:05.999999999Z07",
+	"2006-01-02T15:04:05.999999999",
+	"2006-01-02 15:04:05.999999999",
+	"2006-01-02",
+}
+
+func readPrismaTime(src any) (time.Time, error) {
+	switch value := src.(type) {
+	case nil:
+		return time.Time{}, nil
+	case time.Time:
+		return value.UTC().Truncate(time.Millisecond), nil
+	case int64:
+		return time.UnixMilli(value).UTC(), nil
+	case []byte:
+		return readPrismaTime(string(value))
+	case string:
+		if millis, err := strconv.ParseInt(value, 10, 64); err == nil {
+			return time.UnixMilli(millis).UTC(), nil
+		}
+		for _, layout := range prismaTimeLayouts {
+			if read, err := time.Parse(layout, value); err == nil {
+				return read.UTC().Truncate(time.Millisecond), nil
+			}
+		}
+		return time.Time{}, fmt.Errorf("a DateTime column held %q", value)
+	}
+	return time.Time{}, fmt.Errorf("a DateTime column held %T", src)
+}
+`)
   })
 
   it('names a renamed key as the struct that holds it does', () => {
@@ -1490,12 +2691,30 @@ model Post {
   user    User   @relation(fields: [userId], references: [userId])
 }
 `)
-    expect(code).toContain(
-      '\tPosts   []Post `gorm:"foreignKey:UserID1;references:UserID;constraint:Post_userId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"`',
-    )
-    expect(code).toContain(
-      '\tUser    *User  `gorm:"foreignKey:UserID1;references:UserID;belongsTo"`',
-    )
+    expect(code).toBe(`package model
+
+type User struct {
+	ID      string \`gorm:"column:id;primaryKey" json:"id"\`
+	UserID  string \`gorm:"column:userId;uniqueIndex:User_userId_key;not null" json:"userId"\`
+	UserID1 string \`gorm:"column:user_id;not null" json:"user_id"\`
+	Posts   []Post \`gorm:"foreignKey:UserID1;references:UserID;constraint:Post_userId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"\`
+}
+
+func (User) TableName() string {
+	return "User"
+}
+
+type Post struct {
+	ID      string \`gorm:"column:id;primaryKey" json:"id"\`
+	UserID  string \`gorm:"column:user_id;not null" json:"user_id"\`
+	UserID1 string \`gorm:"column:userId;not null" json:"userId"\`
+	User    *User  \`gorm:"foreignKey:UserID1;references:UserID;belongsTo"\`
+}
+
+func (Post) TableName() string {
+	return "Post"
+}
+`)
   })
 })
 

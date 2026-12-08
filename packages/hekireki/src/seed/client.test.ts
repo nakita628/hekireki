@@ -151,7 +151,7 @@ describe('seedWithClient', () => {
     await Effect.runPromise(
       seedWithClient({ client, entries: ENTRIES, reset: false, dialect: 'sqlite' }),
     )
-    expect(log.map(opOf)).toStrictEqual([
+    expect(log.map((entry) => opOf(entry))).toStrictEqual([
       'createMany',
       'createMany',
       'createMany',
@@ -165,13 +165,15 @@ describe('seedWithClient', () => {
     const missing = await Effect.runPromiseExit(
       seedWithClient({ client, entries: ENTRIES, reset: false, dialect: null }),
     )
-    expect(String(missing)).toContain(
-      'The Prisma Client has no model delegate `tag` with createMany, deleteMany and update.',
-    )
+    expect(String(missing))
+      .toBe(`Failure(Cause([Fail(SeedDatabaseError: The Prisma Client has no model delegate \`tag\` with createMany, deleteMany and update.
+   Run \`prisma generate\` so the client knows Tag.)]))`)
     const notOne = await Effect.runPromiseExit(
       seedWithClient({ client: {}, entries: ENTRIES, reset: false, dialect: null }),
     )
-    expect(String(notOne)).toContain('`client` must return a Prisma Client')
+    expect(String(notOne))
+      .toBe(`Failure(Cause([Fail(SeedDatabaseError: \`client\` must return a Prisma Client: an object with $transaction, $executeRawUnsafe and $disconnect.
+   Write \`client: () => new PrismaClient({ adapter })\` in hekireki.config.ts.)]))`)
   })
 
   it('reports what the transaction threw and still disconnects', async () => {
@@ -184,7 +186,9 @@ describe('seedWithClient', () => {
     const exit = await Effect.runPromiseExit(
       seedWithClient({ client: failing, entries: ENTRIES, reset: false, dialect: null }),
     )
-    expect(String(exit)).toContain('Unique constraint failed on the fields: (`email`)')
+    expect(String(exit)).toBe(
+      'Failure(Cause([Fail(SeedDatabaseError: Unique constraint failed on the fields: (`email`))]))',
+    )
     expect(log.at(-1)).toBe('disconnect')
   })
 })

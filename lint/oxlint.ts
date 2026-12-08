@@ -94,8 +94,16 @@ export const BASE_RULES: Rules = {
   'max-nested-callbacks': ['error', { max: 3 }],
   'no-nested-ternary': 'error',
   // A condition is a boolean: `x !== undefined`, `s !== ''`, `n > 0`, never a string, a number or
-  // an object that JavaScript coerces.
-  'typescript/strict-boolean-expressions': 'error',
+  // an object that JavaScript coerces. `allowNullableObject: false` holds an object to the same:
+  // `if (!model)` does not say whether the absent case is null or undefined, `model === undefined`
+  // does.
+  'typescript/strict-boolean-expressions': ['error', { allowNullableObject: false }],
+  // A `?.`, a `??` or an `if` the types say can only go one way is either a wrong type or a
+  // defence left behind after the type was fixed; both are deleted rather than kept.
+  'typescript/no-unnecessary-condition': 'error',
+  // `xs.map(f)` hands `f` the index and the array as well: `['1', '2'].map(parseInt)` is
+  // `[1, NaN]`, and a second parameter added to `f` later changes every such call silently.
+  'unicorn/no-array-callback-reference': 'error',
   // Old or risky APIs, and spellings that read as mistakes.
   'no-alert': 'error',
   'no-constructor-return': 'error',
@@ -119,12 +127,45 @@ export const BASE_RULES: Rules = {
   // and `Stream.map` as an array method given a `thisArg`.
 }
 
+const WHOLE_VALUE = 'Assert the whole value with toBe / toStrictEqual.'
+
+// jest/no-restricted-matchers reads a chain literally, so `not.toContain` is named beside
+// `toContain`.
+const PARTIAL_MATCHERS = [
+  'toContain',
+  'toContainEqual',
+  'toMatch',
+  'toMatchObject',
+  'toHaveProperty',
+  'toSatisfy',
+] as const
+
+export const RESTRICTED_MATCHERS: Record<string, string> = {
+  toMatchSnapshot: 'Write the expected value out with toBe / toStrictEqual.',
+  toMatchInlineSnapshot: 'Write the expected value out with toBe / toStrictEqual.',
+  toThrowErrorMatchingSnapshot: 'Name the error the call throws.',
+  toThrowErrorMatchingInlineSnapshot: 'Name the error the call throws.',
+  toEqual: 'Use toStrictEqual: toEqual passes on undefined properties and other classes.',
+  'not.toEqual': 'Use toStrictEqual: toEqual passes on undefined properties and other classes.',
+  ...Object.fromEntries(
+    PARTIAL_MATCHERS.flatMap((matcher) => [
+      [matcher, `${matcher} looks at a part of the value. ${WHOLE_VALUE}`],
+      [`not.${matcher}`, `not.${matcher} says what the value is not. ${WHOLE_VALUE}`],
+    ]),
+  ),
+  // These pass on almost any value: `toBeDefined` on null, `toBeTruthy` on any object.
+  toBeTruthy: 'Use toBe(true), or assert the value itself with toBe / toStrictEqual.',
+  toBeFalsy: 'Use toBe(false), or assert the value itself with toBe / toStrictEqual.',
+  toBeDefined: `toBeDefined passes on any value but undefined. ${WHOLE_VALUE}`,
+  toBeTypeOf: `toBeTypeOf checks the type and no value. ${WHOLE_VALUE}`,
+}
+
 // The tests, through the jest plugin (its rules read `describe` / `it` / `expect` by name, which
 // is how the tests call them through `vite-plus/test`).
 export const JEST_RULES: Rules = {
   // The tests (jest plugin). Codegen tests own a byte-for-byte contract: equality is strict,
-  // a primitive is compared with toBe, and nothing is a snapshot — the expected text is in the
-  // test, where a reviewer reads it. A test runs, is named once, and asserts unconditionally.
+  // a primitive is compared with toBe, nothing is a snapshot and nothing is a partial match — the
+  // whole expected text is in the test, where a reviewer reads it. A test runs, is named once, and asserts unconditionally.
   'jest/valid-expect': ['error', { maxArgs: 2 }],
   'jest/no-identical-title': 'error',
   'jest/no-disabled-tests': 'error',
@@ -145,18 +186,42 @@ export const JEST_RULES: Rules = {
   'jest/prefer-equality-matcher': 'error',
   'jest/prefer-comparison-matcher': 'error',
   'jest/prefer-todo': 'error',
-  'jest/no-restricted-matchers': [
+  // An assertion states the whole value: `toBe` for a primitive (a generated file is one string),
+  // `toStrictEqual` for an object or an array. A matcher that looks at a part of the value passes
+  // whatever the rest of it says, which is how a regression in the lines nobody matched ships.
+  // What stays beside the two: `toBeNull` / `toBeUndefined` / `toBeNaN` (the spelling
+  // jest/prefer-to-be asks for), `toHaveLength`, the comparison matchers for a value that is a
+  // range by nature (a duration, a drawn number), `toBeInstanceOf`, `toThrow` with its message,
+  // and the mock-call matchers.
+  'jest/no-restricted-matchers': ['error', RESTRICTED_MATCHERS],
+  // The asymmetric matchers are the same partial match from inside `toStrictEqual`. `expect.any`
+  // stays for the one field a run cannot fix (a duration in milliseconds).
+  // `page.waitForTimeout` is a fixed sleep: slow, and still flaky; Playwright waits on a condition.
+  'no-restricted-properties': [
     'error',
+    ...[
+      'objectContaining',
+      'arrayContaining',
+      'stringContaining',
+      'stringMatching',
+      'anything',
+    ].map((property) => ({
+      object: 'expect',
+      property,
+      message: `expect.${property}() matches a part of the value. Write the whole expected value in toStrictEqual.`,
+    })),
     {
-      toMatchSnapshot: 'Write the expected value out with toBe / toStrictEqual.',
-      toMatchInlineSnapshot: 'Write the expected value out with toBe / toStrictEqual.',
-      toThrowErrorMatchingSnapshot: 'Name the error the call throws.',
-      toThrowErrorMatchingInlineSnapshot: 'Name the error the call throws.',
-      toEqual: 'Use toStrictEqual: toEqual passes on undefined properties and other classes.',
+      object: 'page',
+      property: 'waitForTimeout',
+      message: 'A fixed sleep is slow and still flaky. Wait for a condition with expect(...).',
     },
   ],
-  'jest/prefer-to-contain': 'error',
   'jest/max-nested-describe': 'error',
+  // A test sits in a describe named for what it tests (the function, the route), so a failure
+  // reads as `readModel > returns null for an enum`, and hooks are scoped to that block.
+  'jest/require-top-level-describe': 'error',
+  // One spelling: `it`, at the top level of a file as inside a describe.
+  'jest/consistent-test-it': ['error', { fn: 'it', withinDescribe: 'it' }],
   // A test asserts unconditionally: a case that branches is two cases (it.each, or two its).
   'jest/no-conditional-in-test': 'error',
 }

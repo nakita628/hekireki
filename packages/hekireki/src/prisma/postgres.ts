@@ -106,7 +106,7 @@ export function parseDateTimeDefault(value: string) {
     /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:(Z)|([+-])(\d{2}):?(\d{2}))$/iu.exec(
       value,
     )
-  if (!match) return null
+  if (match === null) return null
   const [, year, month, day, hour, minute, second, fraction, zulu, sign, offsetHour, offsetMinute] =
     match
   const parsed = {
@@ -197,7 +197,7 @@ function pad(value: number, width = 2) {
 // with a `T` is not a valid `time`.
 export function sqlTimestamp(value: string | number | boolean) {
   const parsed = typeof value === 'string' ? parseDateTimeDefault(value) : null
-  if (!parsed) return String(value)
+  if (parsed === null) return String(value)
   const clock = shift(parsed, 0)
   const fraction = secondFraction(clock.microsecond)
   const offset = Math.abs(parsed.offsetMinutes)

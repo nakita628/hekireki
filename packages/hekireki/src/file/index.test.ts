@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -21,11 +21,11 @@ import {
 
 const dirs: string[] = []
 
-afterEach(() => {
+function removeDirs() {
   for (const dir of dirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true })
   }
-})
+}
 
 function tmp() {
   const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-file-'))
@@ -42,6 +42,8 @@ function fail(effect: Effect.Effect<unknown, PlatformError.PlatformError, FileSy
 }
 
 describe('readFile', () => {
+  afterEach(removeDirs)
+
   it('reads UTF-8 text, including multibyte characters and empty files', async () => {
     const dir = tmp()
     writeFileSync(path.join(dir, 'a.txt'), 'こんにちは 🌏')
@@ -51,13 +53,15 @@ describe('readFile', () => {
   })
 
   it('fails with a NotFound platform error for a missing file', async () => {
-    const error = await fail(readFile(path.join(tmp(), 'missing.txt')))
-    expect(error.message).toContain('NotFound')
-    expect(error.message).toContain('missing.txt')
+    const file = path.join(tmp(), 'missing.txt')
+    const error = await fail(readFile(file))
+    expect(error.message).toBe(`NotFound: FileSystem.readFile (${file})`)
   })
 })
 
 describe('writeFile and makeDirectory', () => {
+  afterEach(removeDirs)
+
   it('writes text and bytes into a directory created with its parents', async () => {
     const dir = tmp()
     const nested = path.join(dir, 'a', 'b')
@@ -71,12 +75,15 @@ describe('writeFile and makeDirectory', () => {
   })
 
   it('fails when the parent directory does not exist', async () => {
-    const error = await fail(writeFile(path.join(tmp(), 'nope', 'x.txt'), 'x'))
-    expect(error.message).toContain('NotFound')
+    const file = path.join(tmp(), 'nope', 'x.txt')
+    const error = await fail(writeFile(file, 'x'))
+    expect(error.message).toBe(`NotFound: FileSystem.writeFile (${file})`)
   })
 })
 
 describe('readDirectory, exists and isDirectory', () => {
+  afterEach(removeDirs)
+
   it('lists entries and tells files from directories', async () => {
     const dir = tmp()
     writeFileSync(path.join(dir, 'schema.prisma'), '')
@@ -90,12 +97,15 @@ describe('readDirectory, exists and isDirectory', () => {
   })
 
   it('isDirectory fails for a missing path', async () => {
-    const error = await fail(isDirectory(path.join(tmp(), 'missing')))
-    expect(error.message).toContain('NotFound')
+    const missing = path.join(tmp(), 'missing')
+    const error = await fail(isDirectory(missing))
+    expect(error.message).toBe(`NotFound: FileSystem.stat (${missing})`)
   })
 })
 
 describe('watch', () => {
+  afterEach(removeDirs)
+
   it('emits an event with the file name when a file in the directory changes', async () => {
     const dir = tmp()
     const file = path.join(dir, 'schema.prisma')
@@ -108,31 +118,44 @@ describe('watch', () => {
         return yield* Fiber.join(fiber).pipe(Effect.timeout('3 seconds'))
       }).pipe(Effect.provide(NodeFileSystem.layer)),
     )
-    expect([...events].map((e) => e.path)).toStrictEqual(['schema.prisma'])
+    expect([...events]).toStrictEqual([{ _tag: 'Update', path: 'schema.prisma' }])
   })
 
   it('fails for a missing directory', async () => {
-    const error = await fail(Stream.runDrain(watch(path.join(tmp(), 'missing'))))
-    expect(error.message).toContain('NotFound')
+    const missing = path.join(tmp(), 'missing')
+    const error = await fail(Stream.runDrain(watch(missing)))
+    expect(error.message).toBe(`NotFound: FileSystem.stat (${missing})`)
   })
 })
 
 describe('importFromProject', () => {
+  afterEach(removeDirs)
+
   const project = path.resolve(import.meta.dirname, '..', '..')
 
   it('loads a package as the project resolves it', async () => {
-    const zod: unknown = await Effect.runPromise(importFromProject('zod', project))
-    expect(zod).toBeTypeOf('object')
-    expect(zod).toHaveProperty('object')
+    const dir = tmp()
+    const installed = path.join(dir, 'node_modules', 'installed')
+    mkdirSync(installed, { recursive: true })
+    writeFileSync(
+      path.join(installed, 'package.json'),
+      '{ "name": "installed", "type": "module", "main": "index.js" }',
+    )
+    writeFileSync(path.join(installed, 'index.js'), 'export const answer = 42\n')
+    const loaded: unknown = await Effect.runPromise(importFromProject('installed', dir))
+    expect({ ...(loaded as object) }).toStrictEqual({ answer: 42 })
   })
 
   it('says which package the project could not load, and from where', async () => {
     const failure = await Effect.runPromise(
       Effect.flip(importFromProject('hekireki-no-such-package', project)),
     )
-    expect(failure).toBeInstanceOf(ProjectImportError)
-    expect(failure.specifier).toBe('hekireki-no-such-package')
-    expect(failure.cwd).toBe(project)
-    expect(failure.message).toContain('hekireki-no-such-package')
+    expect(failure).toStrictEqual(
+      new ProjectImportError({
+        specifier: 'hekireki-no-such-package',
+        cwd: project,
+        message: `Cannot find module 'hekireki-no-such-package'\nRequire stack:\n- ${path.join(project, 'package.json')}`,
+      }),
+    )
   })
 })

@@ -25,7 +25,7 @@ import {
 } from '@codemirror/language'
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search'
 import { Compartment, EditorState, StateEffect, StateField } from '@codemirror/state'
-import type { Range as CmRange } from '@codemirror/state'
+import type { ChangeDesc, Range as CmRange } from '@codemirror/state'
 import {
   crosshairCursor,
   Decoration,
@@ -80,12 +80,13 @@ function clamp(range: { readonly start: number; readonly end: number }, length: 
   return { start, end }
 }
 
-// The clause of the picked node, drawn over the text; replaced whole on every change.
+// The clause of the picked node, drawn over the text; replaced whole on every change. A set's
+// `map` takes the changes to carry its marks through, not a callback.
 const highlightField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, transaction) {
     const effect = transaction.effects.find((candidate) => candidate.is(setHighlight))
-    if (effect === undefined) return value.map(transaction.changes)
+    if (effect === undefined) return value.map(transaction.changes satisfies ChangeDesc)
     const range = effect.value
     if (range === null) return Decoration.none
     const { start, end } = clamp(range, transaction.newDoc.length)
@@ -98,7 +99,7 @@ const diagnosticsField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, transaction) {
     const effect = transaction.effects.find((candidate) => candidate.is(setDiagnostics))
-    if (effect === undefined) return value.map(transaction.changes)
+    if (effect === undefined) return value.map(transaction.changes satisfies ChangeDesc)
     const marks = effect.value
       .flatMap((diagnostic): CmRange<Decoration>[] => {
         if (diagnostic.range === null) return []

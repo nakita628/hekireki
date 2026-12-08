@@ -77,7 +77,7 @@ const TARGETS: readonly Target[] = [
         query: async (sql) => {
           const [rows] = await connection.query(sql)
           const flat: readonly unknown[] = Array.isArray(rows) ? rows.flat() : []
-          return flat.filter(isRow)
+          return flat.filter((row) => isRow(row))
         },
         close: () => connection.end(),
       }

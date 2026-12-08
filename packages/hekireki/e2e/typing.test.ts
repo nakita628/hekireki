@@ -66,6 +66,7 @@ test('waiting with the completion list open puts nothing in', async ({ page, req
   await editor.type('nickname Str')
   // The list is what offers `String`; leaving it open must not write it, or anything else.
   await expect(page.locator('.suggest-widget.visible')).toBeVisible()
+  // oxlint-disable-next-line no-restricted-properties -- the wait is what the test is about
   await page.waitForTimeout(1200)
   await editor.type('ing')
   await expect.poll(() => fileOnDisk(request, 'base.prisma')).toContain('  nickname String')

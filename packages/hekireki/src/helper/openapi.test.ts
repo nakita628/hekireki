@@ -95,15 +95,19 @@ describe('makeOpenApiColumn', () => {
   })
 
   it.each([
-    ['String', 'pending', 'pending'],
-    ['Int', 0, 0],
-    ['Boolean', false, false],
-    ['Decimal', 0, 0],
-    ['BigInt', String(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER],
+    ['String', 'pending', { type: 'string', default: 'pending' }],
+    ['Int', 0, { type: 'integer', default: 0 }],
+    ['Boolean', false, { type: 'boolean', default: false }],
+    ['Decimal', 0, { type: 'string', default: 0 }],
+    [
+      'BigInt',
+      String(Number.MAX_SAFE_INTEGER),
+      { type: 'integer', default: Number.MAX_SAFE_INTEGER },
+    ],
   ])('shows a literal %s default %j as %j', (type, dflt, expected) => {
     expect(
       makeOpenApiColumn(makeField({ name: 'v', type, hasDefaultValue: true, default: dflt }), []),
-    ).toHaveProperty('default', expected)
+    ).toStrictEqual(expected)
   })
 
   it('shows an enum default by the value the database stores', () => {
@@ -118,28 +122,36 @@ describe('makeOpenApiColumn', () => {
         }),
         [ROLE],
       ),
-    ).toHaveProperty('default', 'link_only')
+    ).toStrictEqual({ type: 'string', enum: ['ADMIN', 'link_only'], default: 'link_only' })
   })
 
   it.each([
-    ['autoincrement()', 'Int', { name: 'autoincrement', args: [] }],
-    ['now()', 'DateTime', { name: 'now', args: [] }],
-    ['uuid()', 'String', { name: 'uuid', args: [7] }],
-    ['dbgenerated()', 'String', { name: 'dbgenerated', args: ['gen_random_uuid()'] }],
-    ['a list', 'String', ['a', 'b']],
-    ['a Json literal', 'Json', '{}'],
-    ['Bytes', 'Bytes', 'AA=='],
-    ['a BigInt JSON would round', 'BigInt', '9007199254740993'],
-  ])('shows no default for %s, which the schema has no value for', (_what, type, dflt) => {
-    const field = makeField({
-      name: 'v',
-      type,
-      hasDefaultValue: true,
-      default: dflt,
-      isList: Array.isArray(dflt),
-    })
-    expect(makeOpenApiColumn(field, [])).not.toHaveProperty('default')
-  })
+    ['autoincrement()', 'Int', { name: 'autoincrement', args: [] }, { type: 'integer' }],
+    ['now()', 'DateTime', { name: 'now', args: [] }, { type: 'string', format: 'date-time' }],
+    ['uuid()', 'String', { name: 'uuid', args: [7] }, { type: 'string' }],
+    [
+      'dbgenerated()',
+      'String',
+      { name: 'dbgenerated', args: ['gen_random_uuid()'] },
+      { type: 'string' },
+    ],
+    ['a list', 'String', ['a', 'b'], { type: ['array', 'null'], items: { type: 'string' } }],
+    ['a Json literal', 'Json', '{}', { type: 'string' }],
+    ['Bytes', 'Bytes', 'AA==', { type: 'string' }],
+    ['a BigInt JSON would round', 'BigInt', '9007199254740993', { type: 'integer' }],
+  ])(
+    'shows no default for %s, which the schema has no value for',
+    (_what, type, dflt, expected) => {
+      const field = makeField({
+        name: 'v',
+        type,
+        hasDefaultValue: true,
+        default: dflt,
+        isList: Array.isArray(dflt),
+      })
+      expect(makeOpenApiColumn(field, [])).toStrictEqual(expected)
+    },
+  )
 
   it('puts the type first, then the default, then the description', () => {
     expect(
@@ -232,10 +244,17 @@ describe('makeOpenApiTable', () => {
   })
 
   it('describes each foreign key on a line of its own after the prose', () => {
-    expect(makeOpenApiTable(post, [user, post], [])).toHaveProperty(
-      'description',
-      'FK posts_author_id_fkey: (author_id) -> users\nFK posts_parent_id_fkey: (parent_id) -> posts\n',
-    )
+    expect(makeOpenApiTable(post, [user, post], [])).toStrictEqual({
+      type: 'object',
+      properties: {
+        id: { type: 'integer' },
+        author_id: { type: 'integer' },
+        parent_id: { type: ['integer', 'null'] },
+      },
+      required: ['id', 'author_id'],
+      description:
+        'FK posts_author_id_fkey: (author_id) -> users\nFK posts_parent_id_fkey: (parent_id) -> posts\n',
+    })
   })
 
   it('names a composite foreign key by every column', () => {
@@ -254,10 +273,12 @@ describe('makeOpenApiTable', () => {
       ],
     })
     const pair = makeModel({ name: 'Pair' })
-    expect(makeOpenApiTable(item, [item, pair], [])).toHaveProperty(
-      'description',
-      'FK Item_a_b_fkey: (a, b) -> Pair\n',
-    )
+    expect(makeOpenApiTable(item, [item, pair], [])).toStrictEqual({
+      type: 'object',
+      properties: { a: { type: 'integer' }, b: { type: 'integer' } },
+      required: ['a', 'b'],
+      description: 'FK Item_a_b_fkey: (a, b) -> Pair\n',
+    })
   })
 
   it('writes neither required nor description when there is nothing for them', () => {
@@ -360,9 +381,18 @@ describe('makeOpenApiInput', () => {
   })
 
   it('requires nothing of an update', () => {
-    const input = makeOpenApiInput(post, [], 'update')
-    expect(input).not.toHaveProperty('required')
-    expect(input['properties']).toStrictEqual(makeOpenApiInput(post, [], 'create')['properties'])
+    expect(makeOpenApiInput(post, [], 'update')).toStrictEqual({
+      type: 'object',
+      properties: {
+        id: { type: 'integer' },
+        title: { type: 'string', description: 'Article title' },
+        content: { type: ['string', 'null'] },
+        published: { type: 'boolean', default: false },
+        tags: { type: ['array', 'null'], items: { type: 'string' } },
+        author_id: { type: 'integer' },
+        updated_at: { type: 'string', format: 'date-time' },
+      },
+    })
   })
 })
 
@@ -386,11 +416,20 @@ describe('makeOpenApiPaths', () => {
     expect(row['parameters']).toStrictEqual([
       { name: 'id', in: 'path', required: true, schema: { type: 'integer' } },
     ])
-    expect(collection['get']).toMatchObject({
+    expect(collection['get']).toStrictEqual({
       tags: ['OrderItem'],
       summary: 'List order items',
       operationId: 'listOrderItems',
-      responses: { '200': { description: 'The order items.' } },
+      responses: {
+        '200': {
+          description: 'The order items.',
+          content: {
+            'application/json': {
+              schema: { type: 'array', items: { $ref: '#/components/schemas/order_items' } },
+            },
+          },
+        },
+      },
     })
     expect(collection['post']).toStrictEqual({
       tags: ['OrderItem'],
@@ -411,16 +450,38 @@ describe('makeOpenApiPaths', () => {
         },
       },
     })
-    expect(row['get']).toMatchObject({ summary: 'Get an order item', operationId: 'getOrderItem' })
-    expect(row['patch']).toMatchObject({
+    expect(row['get']).toStrictEqual({
+      tags: ['OrderItem'],
+      summary: 'Get an order item',
+      operationId: 'getOrderItem',
+      responses: {
+        '200': {
+          description: 'The order item.',
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/order_items' } } },
+        },
+        '404': { description: 'No order item has this key.' },
+      },
+    })
+    expect(row['patch']).toStrictEqual({
+      tags: ['OrderItem'],
       summary: 'Update an order item',
       operationId: 'updateOrderItem',
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': { schema: { $ref: '#/components/schemas/order_items_update' } },
+        },
+      },
+      responses: {
+        '200': {
+          description: 'The order item changed.',
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/order_items' } } },
+        },
+        '404': { description: 'No order item has this key.' },
+      },
     })
-    expect(row['patch']).toHaveProperty(
-      ['requestBody', 'content', 'application/json', 'schema', '$ref'],
-      '#/components/schemas/order_items_update',
-    )
-    expect(row['delete']).toMatchObject({
+    expect(row['delete']).toStrictEqual({
+      tags: ['OrderItem'],
       summary: 'Delete an order item',
       operationId: 'deleteOrderItem',
       responses: {
@@ -436,7 +497,21 @@ describe('makeOpenApiPaths', () => {
       fields: [makeField({ name: 'id', type: 'Int', isId: true })],
     })
     const collection = pathItem(makeOpenApiPaths(tag, [], 'tags'), 0)
-    expect(collection['post']).toMatchObject({ summary: 'Create a tag', operationId: 'createTag' })
+    expect(collection['post']).toStrictEqual({
+      tags: ['Tag'],
+      summary: 'Create a tag',
+      operationId: 'createTag',
+      requestBody: {
+        required: true,
+        content: { 'application/json': { schema: { $ref: '#/components/schemas/Tag_create' } } },
+      },
+      responses: {
+        '201': {
+          description: 'The tag made.',
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/Tag' } } },
+        },
+      },
+    })
   })
 
   it('addresses a row of a composite primary key by one parameter per field, in its order', () => {

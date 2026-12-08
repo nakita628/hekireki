@@ -14,12 +14,6 @@ import { checkBanner, checkJson, summarize } from './report.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 // The database as the old schema left it, with rows that break the new one. Foreign keys are off
 // while the rows go in, as on any connection that does not turn them on, so an orphan is there.
 const OLD_DATABASE = `
@@ -133,6 +127,12 @@ async function report(dir: string) {
 }
 
 describe('runMigrateCheck', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('counts the rows that stand in the way of the new schema, and the data it drops', async () => {
     const dir = project(NEW_SCHEMA, OLD_DATABASE)
     const result = await report(dir)
@@ -189,7 +189,15 @@ UPDATE "Post" SET "authorId" = NULL WHERE "authorId" = 99;
     }
     const before = dump()
     const result = await report(dir)
-    expect(summarize(result)).toMatchObject({ blocking: 0, warning: 3, failed: 0, ok: true })
+    expect(summarize(result)).toStrictEqual({
+      blocking: 0,
+      warning: 3,
+      failed: 0,
+      passed: 4,
+      guaranteed: 7,
+      fixes: 0,
+      ok: true,
+    })
     expect(result.results.filter((r) => r.status === 'passed').map((r) => r.subject)).toStrictEqual(
       ['User.name', 'User.role', 'User.email', 'Post.author → User'],
     )
@@ -231,68 +239,214 @@ model Legacy {
     const dir = project(NEW_SCHEMA.replace('provider = "sqlite"', 'provider = "postgresql"'), '')
     const exit = await check(dir)
     expect(Exit.isFailure(exit)).toBe(true)
-    expect(String(exit)).toContain(
-      'The schema is written for postgresql, but the database URL points at sqlite.',
-    )
+    expect(String(exit))
+      .toBe(`Failure(Cause([Fail(MigrateDatabaseError: The schema is written for postgresql, but the database URL points at sqlite.
+   Pass --url with the database the schema migrates.)]))`)
   })
 
   it('says where to put a URL when there is none', async () => {
     const dir = project(NEW_SCHEMA, '')
     const exit = await check(dir, null)
     expect(Exit.isFailure(exit)).toBe(true)
-    expect(String(exit)).toContain('No database URL found.')
+    expect(String(exit)).toBe(`Failure(Cause([Fail(MigrateDatabaseError: No database URL found.
+   Set \`url\` in hekireki.config.ts, name the variable in prisma.config.ts (\`datasource: { url: env("DATABASE_URL") }\`) and set it in .env or the environment, or pass --url <connection string>.)]))`)
   })
 })
 
 describe('checkBanner', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('lists what blocks, then the warnings, each with what to do about it', async () => {
     const dir = project(NEW_SCHEMA, OLD_DATABASE)
     const banner = checkBanner(await report(dir))
-    expect(banner.split('\n').slice(0, 4)).toStrictEqual([
-      '⚡️ Migration check: 5 blocking problems, 3 warnings',
-      `   Schema: ${path.join(dir, 'schema.prisma')}`,
-      '   Database: sqlite file:./dev.db',
-      "   Checks: 0 passed, 7 already guaranteed by the database's constraints",
-    ])
-    expect(banner).toContain(
-      '   ✗ User.email          unique                                            2 duplicate groups\n     Merge or remove the duplicates before the constraint is created, or say which to keep on the Migrate page of hekireki studio.',
-    )
-    expect(banner).toContain(
-      '   ✗ Post.author → User  foreign key                                       1 orphan row\n',
-    )
-    expect(banner).toContain(
-      '   ! Post.views          type changes from TEXT to Int                     2 values\n     SQLite copies the values as they are: make sure each one reads back as Int, or say how each converts on the Migrate page of hekireki studio.',
-    )
-    expect(banner).toContain(
-      '   ! Legacy              table dropped                                     1 row\n',
-    )
-    expect(banner).toContain('   New tables, nothing to check until they exist: Tag')
+    expect(banner).toBe(`⚡️ Migration check: 5 blocking problems, 3 warnings
+   Schema: ${dir}/schema.prisma
+   Database: sqlite file:./dev.db
+   Checks: 0 passed, 7 already guaranteed by the database's constraints
+
+   Blocking: the migration fails on these rows, or leaves them inconsistent
+   ✗ User.name           column becomes NOT NULL                           2 NULL rows
+     Fill the NULLs before the column becomes NOT NULL, or say what fills them on the Migrate page of hekireki studio; a @default does not fill rows already there.
+   ✗ User.role           values outside enum Role                          2 rows
+     Move the rows to a member that stays before the enum changes, or say what each stored value becomes on the Migrate page of hekireki studio.
+   ✗ User.bio            required column added without a database default  5 rows
+     The database has no value for the rows already there: give the field a @default the database fills (not uuid(), cuid(), nanoid(), ulid() or @updatedAt), or add it optional, fill it, then make it required; filling them on the Migrate page of hekireki studio does it in the migration.
+   ✗ User.email          unique                                            2 duplicate groups
+     Merge or remove the duplicates before the constraint is created, or say which to keep on the Migrate page of hekireki studio.
+   ✗ Post.author → User  foreign key                                       1 orphan row
+     Delete the orphans, set them to NULL, or point them at a User that exists; the Migrate page of hekireki studio does the first two.
+
+   Warnings: the rows and values these drop or change
+   ! User.nickname       column dropped                                    1 value
+     A renamed field reads as a drop and an add, and so does one moved to a related model: keep the column with @map, or name the field it became on the Migrate page of hekireki studio.
+   ! Post.views          type changes from TEXT to Int                     2 values
+     SQLite copies the values as they are: make sure each one reads back as Int, or say how each converts on the Migrate page of hekireki studio.
+   ! Legacy              table dropped                                     1 row
+     A renamed model reads as a drop and an add: keep the table with @@map, or copy the rows over first.
+
+   New tables, nothing to check until they exist: Tag`)
   })
 })
 
 describe('checkJson', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('gives CI every check with its status, count and SQL', async () => {
-    const dir = project(NEW_SCHEMA, OLD_DATABASE)
-    const parsed: unknown = JSON.parse(checkJson(await report(dir)))
-    expect(parsed).toMatchObject({
-      ok: false,
-      summary: { blocking: 5, warning: 3 },
-      added: ['Tag'],
-    })
-    expect(parsed).toHaveProperty(
-      'checks.4',
-      expect.objectContaining({
-        kind: 'enum',
-        status: 'blocking',
-        count: 2,
-        sql: 'SELECT COUNT(*) AS "count" FROM "User" WHERE "role" IS NOT NULL AND "role" NOT IN (?, ?)',
-        params: ['ADMIN', 'VIEWER'],
-      }),
+    const dir = project(
+      `datasource db {
+  provider = "sqlite"
+}
+
+enum Role {
+  ADMIN
+  VIEWER
+}
+
+model User {
+  id   Int  @id
+  role Role
+}
+
+model Tag {
+  id Int @id
+}
+`,
+      `CREATE TABLE "User" ("id" INTEGER NOT NULL PRIMARY KEY, "role" TEXT NOT NULL);
+INSERT INTO "User" VALUES (1, 'ADMIN'), (2, 'EDITOR'), (3, 'EDITOR');`,
     )
+    const parsed: unknown = JSON.parse(checkJson(await report(dir)))
+    expect(parsed).toStrictEqual({
+      ok: false,
+      summary: {
+        blocking: 1,
+        warning: 0,
+        failed: 0,
+        passed: 0,
+        guaranteed: 3,
+        fixes: 0,
+        ok: false,
+      },
+      schema: path.join(dir, 'schema.prisma'),
+      decisions: path.join(dir, DECISIONS_FILE),
+      database: { dialect: 'sqlite', url: 'file:./dev.db', mariadb: false, cockroach: false },
+      added: ['Tag'],
+      fixes: [],
+      renames: [],
+      previews: [],
+      plan: '-- hekireki migrate plan\n',
+      checks: [
+        {
+          kind: 'not-null',
+          severity: 'blocking',
+          model: 'User',
+          subject: 'User.id',
+          what: 'NOT NULL',
+          unit: 'NULL row',
+          hint: 'Fill the NULLs before the column becomes NOT NULL, or say what fills them on the Migrate page of hekireki studio; a @default does not fill rows already there.',
+          guaranteed: true,
+          status: 'guaranteed',
+          count: 0,
+          error: null,
+          facts: { model: 'User', field: 'id', subject: 'User.id', what: 'NOT NULL', type: 'Int' },
+          suggestion: { choice: 'value', value: '0', reason: 'zero' },
+          candidates: [],
+          destinations: [],
+          sql: 'SELECT COUNT(*) AS "count" FROM "User" WHERE "id" IS NULL',
+          params: [],
+        },
+        {
+          kind: 'not-null',
+          severity: 'blocking',
+          model: 'User',
+          subject: 'User.role',
+          what: 'NOT NULL',
+          unit: 'NULL row',
+          hint: 'Fill the NULLs before the column becomes NOT NULL, or say what fills them on the Migrate page of hekireki studio; a @default does not fill rows already there.',
+          guaranteed: true,
+          status: 'guaranteed',
+          count: 0,
+          error: null,
+          facts: {
+            model: 'User',
+            field: 'role',
+            subject: 'User.role',
+            what: 'NOT NULL',
+            type: 'Role',
+            member: 'ADMIN',
+          },
+          suggestion: { choice: 'value', value: 'ADMIN', reason: 'enum-first' },
+          candidates: [],
+          destinations: [],
+          sql: 'SELECT COUNT(*) AS "count" FROM "User" WHERE "role" IS NULL',
+          params: [],
+        },
+        {
+          kind: 'enum',
+          severity: 'blocking',
+          model: 'User',
+          subject: 'User.role',
+          what: 'values outside enum Role',
+          unit: 'row',
+          hint: 'Move the rows to a member that stays before the enum changes, or say what each stored value becomes on the Migrate page of hekireki studio.',
+          guaranteed: false,
+          status: 'blocking',
+          count: 2,
+          error: null,
+          facts: {
+            model: 'User',
+            field: 'role',
+            subject: 'User.role',
+            what: 'values outside enum Role',
+            enum: 'Role',
+            removed: 'EDITOR',
+            members: 'ADMIN, VIEWER',
+            member: 'VIEWER',
+          },
+          suggestion: { choice: 'map', value: 'EDITOR=VIEWER', reason: 'enum-replaced' },
+          candidates: [],
+          destinations: [],
+          sql: 'SELECT COUNT(*) AS "count" FROM "User" WHERE "role" IS NOT NULL AND "role" NOT IN (?, ?)',
+          params: ['ADMIN', 'VIEWER'],
+        },
+        {
+          kind: 'unique',
+          severity: 'blocking',
+          model: 'User',
+          subject: 'User.id',
+          what: 'unique',
+          unit: 'duplicate group',
+          hint: 'Merge or remove the duplicates before the constraint is created, or say which to keep on the Migrate page of hekireki studio.',
+          guaranteed: true,
+          status: 'guaranteed',
+          count: 0,
+          error: null,
+          facts: { model: 'User', field: 'id', subject: 'User.id', what: 'unique', fields: 'id' },
+          suggestion: { choice: 'keep-first-delete', value: null, reason: 'first-by-key' },
+          candidates: [],
+          destinations: [],
+          sql: 'SELECT COUNT(*) AS "count" FROM (SELECT 1 AS "one" FROM "User" WHERE "id" IS NOT NULL GROUP BY "id" HAVING COUNT(*) > 1) AS "duplicates"',
+          params: [],
+        },
+      ],
+    })
   })
 })
 
 describe('fixes from the decisions of the Migrate page', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   const FIXABLE = NEW_SCHEMA.replace('  bio   String\n', '  bio   String @default("")\n')
   // Role is mapped before name is filled, so the SQL that fills name reads the mapped role.
   const DECISIONS = [
@@ -331,10 +485,38 @@ describe('fixes from the decisions of the Migrate page', () => {
       // but Post.authorId is ON DELETE SET NULL: the database clears it, and it is no orphan.
       ['Post.author → User', 'orphans deleted', 1],
     ])
-    expect(summarize(result)).toMatchObject({ blocking: 0, failed: 0, fixes: 4, ok: true })
-    expect(checkBanner(result)).toContain(
-      '   ✓ User.email          duplicates: the last by id kept, the others deleted  2 rows',
-    )
+    expect(summarize(result)).toStrictEqual({
+      blocking: 0,
+      warning: 4,
+      failed: 0,
+      passed: 11,
+      guaranteed: 0,
+      fixes: 4,
+      ok: true,
+    })
+    expect(checkBanner(result)).toBe(`⚡️ Migration check: nothing blocks, 4 warnings
+   Schema: ${dir}/schema.prisma
+   Database: sqlite file:./dev.db
+   Checks: 11 passed, 0 already guaranteed by the database's constraints
+
+   Fixes from ${path.relative(process.cwd(), path.join(dir, '.hekireki/migrate.json'))}, counted in: the checks read the rows as they leave them
+   ✓ User.role           values mapped: EDITOR → VIEWER                       2 rows
+   ✓ User.name           NULLs set to SQL 'user-' || "role" || '-' || "id"    2 rows
+   ✓ User.email          duplicates: the last by id kept, the others deleted  2 rows
+   ✓ Post.author → User  orphans deleted                                      1 row
+   \`hekireki migrate plan\` writes them as SQL to run before the migration.
+
+   Warnings: the rows and values these drop or change
+   ! User.nickname               column dropped                       1 value
+     A renamed field reads as a drop and an add, and so does one moved to a related model: keep the column with @map, or name the field it became on the Migrate page of hekireki studio.
+   ! Post.views                  type changes from TEXT to Int        2 values
+     SQLite copies the values as they are: make sure each one reads back as Int, or say how each converts on the Migrate page of hekireki studio.
+   ! Post.authorId → User.email  ON DELETE SET NULL clears their key  1 row
+     The database changes these rows as well; the checks read them as it leaves them.
+   ! Legacy                      table dropped                        1 row
+     A renamed model reads as a drop and an add: keep the table with @@map, or copy the rows over first.
+
+   New tables, nothing to check until they exist: Tag`)
   })
 
   it('writes a plan that leaves each table as the check previewed it', async () => {
@@ -440,7 +622,15 @@ END $hekireki$;
         NodeFileSystem.layer,
       ),
     )
-    expect(summarize(again)).toMatchObject({ blocking: 0, failed: 0, ok: true })
+    expect(summarize(again)).toStrictEqual({
+      blocking: 0,
+      warning: 2,
+      failed: 0,
+      passed: 5,
+      guaranteed: 7,
+      fixes: 0,
+      ok: true,
+    })
     // The check's own connection is read only: none of this reached the database it read.
     expect(rows(database, 'SELECT COUNT(*) AS n FROM "User"')).toStrictEqual([{ n: 5 }])
   })
@@ -493,11 +683,20 @@ END $hekireki$;
     ])
     const exit = await check(dir)
     expect(Exit.isFailure(exit)).toBe(true)
-    expect(String(exit)).toContain('User.nmae: User has no field nmae.')
+    expect(String(exit))
+      .toBe(`Failure(Cause([Fail(MigrateConfigError: The decisions in ${dir}/.hekireki/migrate.json do not fit the schema and the database:
+   User.nmae: User has no field nmae.
+   Decide them again on the Migrate page of hekireki studio.)]))`)
   })
 })
 
 describe('planSql with the migration Prisma wrote', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   // What `prisma migrate diff --script` writes on SQLite for nickname becoming displayName and a
   // required token being added: a copy of the table that carries neither over.
   const MIGRATION = `-- RedefineTables
@@ -548,7 +747,15 @@ INSERT INTO "User" VALUES (1, 'ann'), (2, NULL);
       },
     ])
     const result = await report(dir)
-    expect(summarize(result)).toMatchObject({ blocking: 0, ok: true })
+    expect(summarize(result)).toStrictEqual({
+      blocking: 0,
+      warning: 0,
+      failed: 0,
+      passed: 3,
+      guaranteed: 0,
+      fixes: 1,
+      ok: true,
+    })
     // Without the migration, the plan cannot make the rename or the fill.
     expect(planSql(result).errors).toHaveLength(1)
     const plan = planSql(result, { path: 'migration.sql', sql: MIGRATION })
@@ -599,6 +806,12 @@ PRAGMA defer_foreign_keys=OFF;
 })
 
 describe('values moved to a related model', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   // What `prisma migrate diff --script` writes on SQLite for bio and website moving from User to
   // a new Profile, and authorName moving from Post up to User: the one table created, the other
   // two copied without the columns that move.
@@ -703,7 +916,15 @@ INSERT INTO "Post" VALUES (1, 'Hello', 'Ada L.', 1), (2, 'Again', 'Ada Lovelace'
     const dir = project(SCHEMA, DATABASE)
     decide(dir, MOVES)
     const result = await report(dir)
-    expect(summarize(result)).toMatchObject({ blocking: 0, ok: true })
+    expect(summarize(result)).toStrictEqual({
+      blocking: 0,
+      warning: 1,
+      failed: 0,
+      passed: 5,
+      guaranteed: 4,
+      fixes: 3,
+      ok: true,
+    })
     // What would have been lost is not: the columns move, and no check says they are dropped.
     expect(result.results.filter((one) => one.kind === 'column-dropped')).toStrictEqual([])
     expect(result.fixes.map((fix) => [fix.subject, fix.kind, fix.rows])).toStrictEqual([
@@ -789,9 +1010,10 @@ CREATE TABLE "hk_move_Post_authorName" ("hk_key" INTEGER, "hk_value" TEXT);
     )
     decide(dir, MOVES)
     const exit = await check(dir)
-    expect(failureOf(exit)).toContain(
-      'User.authorName: the database has a table hk_move_Post_authorName, left by a plan that did not finish.',
-    )
+    expect(failureOf(exit))
+      .toBe(`Cause([Fail(MigrateConfigError: The decisions in ${dir}/.hekireki/migrate.json do not fit the schema and the database:
+   User.authorName: the database has a table hk_move_Post_authorName, left by a plan that did not finish. It holds the values of Post.authorName as they were then: check that Post.authorName still has them, then drop hk_move_Post_authorName and run the check again.
+   Decide them again on the Migrate page of hekireki studio.)])`)
   })
 
   it('refuses a move between models that nothing relates', async () => {
@@ -823,13 +1045,20 @@ CREATE TABLE "Note" ("id" INTEGER NOT NULL PRIMARY KEY);
       },
     ])
     const exit = await check(dir)
-    expect(failureOf(exit)).toContain(
-      'Note.bio: Note and User are not related by a foreign key over one column',
-    )
+    expect(failureOf(exit))
+      .toBe(`Cause([Fail(MigrateConfigError: The decisions in ${dir}/.hekireki/migrate.json do not fit the schema and the database:
+   Note.bio: Note and User are not related by a foreign key over one column, so no row of Note can be told which value of User.bio is its own.
+   Decide them again on the Migrate page of hekireki studio.)])`)
   })
 })
 
 describe("the database's own ON DELETE and ON UPDATE rules", () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   // A tree of categories: deleting the duplicate 2 takes its child 3 and grandchild 4 with it
   // (Category.parentId is ON DELETE CASCADE), their products go too (Product.categoryId is ON
   // DELETE CASCADE), and the reviews of those products lose their product (ON DELETE SET NULL).
@@ -905,7 +1134,15 @@ model Review {
         2,
       ],
     ])
-    expect(summarize(result)).toMatchObject({ blocking: 0, ok: true })
+    expect(summarize(result)).toStrictEqual({
+      blocking: 0,
+      warning: 3,
+      failed: 0,
+      passed: 12,
+      guaranteed: 0,
+      fixes: 1,
+      ok: true,
+    })
     const database = path.join(dir, 'dev.db')
     const predicted = result.previews.map((preview) => [preview.model, rows(database, preview.sql)])
     const copy = path.join(dir, 'fixed.db')
@@ -1025,7 +1262,15 @@ INSERT INTO "Note" VALUES (1, 'BRONZE'), (2, 'GOLD'), (3, NULL);
       ['warning', 'Sub.tier → Plan.tier', 'ON UPDATE CASCADE gives them the new key', 1],
       ['warning', 'Note.subTier → Sub.tier → Plan.tier', 'ON UPDATE SET NULL clears their key', 1],
     ])
-    expect(summarize(result)).toMatchObject({ blocking: 0, ok: true })
+    expect(summarize(result)).toStrictEqual({
+      blocking: 0,
+      warning: 2,
+      failed: 0,
+      passed: 15,
+      guaranteed: 0,
+      fixes: 1,
+      ok: true,
+    })
     const database = path.join(dir, 'dev.db')
     const predicted = result.previews.map((preview) => [preview.model, rows(database, preview.sql)])
     const copy = path.join(dir, 'fixed.db')
@@ -1110,6 +1355,12 @@ INSERT INTO "Product" VALUES (1, 'a');
 })
 
 describe('what the schema does not describe: CHECK constraints and triggers', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   const SCHEMA = `datasource db {
   provider = "sqlite"
 }
@@ -1167,7 +1418,15 @@ INSERT INTO "User" VALUES (1, 'Ann'), (2, NULL), (3, NULL);
       ['check-constraint', 'User CHECK 1', 'passed', 0],
       ['trigger-unfollowed', 'User', 'warning', 1],
     ])
-    expect(summarize(result)).toMatchObject({ ok: true, blocking: 0 })
+    expect(summarize(result)).toStrictEqual({
+      blocking: 0,
+      warning: 1,
+      failed: 0,
+      passed: 5,
+      guaranteed: 0,
+      fixes: 1,
+      ok: true,
+    })
   })
 
   it('says what a table rebuilt by the migration loses, which SQLite drops without a word', async () => {

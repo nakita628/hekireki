@@ -11,10 +11,6 @@ import { withTypeScriptImports } from './resolve.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
-})
-
 function tmp() {
   const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-seed-discover-'))
   dirs.push(dir)
@@ -95,6 +91,10 @@ function discover(
 }
 
 describe('discoverClient', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
   it('says so when the schema has no prisma-client generator', async () => {
     const dir = tmp()
     expect(await discover(dir, SCHEMA, 'sqlite', 'file:./dev.db')).toStrictEqual({
@@ -138,8 +138,8 @@ describe('discoverClient', () => {
     const found = await discover(dir, `${SCHEMA}${CLIENT_GENERATOR}`, 'sqlite', 'file:./dev.db')
     expect(found.client).toBeNull()
     expect(found.source).toBe('generated/client')
-    expect(found.reason).toMatch(
-      /^the Prisma Client at generated\/client could not be loaded \(Cannot find module .*generated\/client\/client\.ts'.*\); run `prisma generate`$/su,
+    expect(found.reason).toBe(
+      `the Prisma Client at generated/client could not be loaded (Cannot find module 'file://${dir}/generated/client/client.ts' imported from ${path.join(import.meta.dirname, 'discover.ts')}); run \`prisma generate\``,
     )
   })
 
@@ -208,8 +208,8 @@ describe('discoverClient', () => {
     writeAdapter(other, '@prisma/adapter-better-sqlite3', 'PrismaBetterSqlite3')
     const found = await discover(other, `${SCHEMA}${CLIENT_GENERATOR}`, 'sqlite', 'file:./dev.db')
     expect(found.client).toBeNull()
-    expect(found.reason).toMatch(
-      /^the Prisma Client at generated\/client could not be loaded \(engine missing\); run `prisma generate`$/u,
+    expect(found.reason).toBe(
+      'the Prisma Client at generated/client could not be loaded (engine missing); run `prisma generate`',
     )
     const third = tmp()
     writeClient(third, "throwing = (() => { throw new Error('no adapter given') })()")
@@ -340,12 +340,8 @@ describe('discoverClient', () => {
       'file:./dev.db',
     )
     expect(missing.source).toBe('@prisma/client')
-    // What Node cannot find depends on what else is installed on the machine; the frame is fixed.
-    expect(missing.reason).toMatch(
-      new RegExp(
-        `^the Prisma Client at @prisma/client could not be loaded \\(Cannot load "@prisma/client" from ${bare.replaceAll('/', '\\/')}: Cannot find module .*\\); run \`prisma generate\`$`,
-        'su',
-      ),
+    expect(missing.reason).toBe(
+      `the Prisma Client at @prisma/client could not be loaded (Cannot load "@prisma/client" from ${bare}: Cannot find module '@prisma/client'\nRequire stack:\n- ${bare}/package.json); run \`prisma generate\``,
     )
   })
 })

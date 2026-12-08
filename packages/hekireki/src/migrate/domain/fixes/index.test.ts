@@ -173,8 +173,14 @@ describe('fixes in the check', () => {
     )
     const orphans = planned.checks.find((check) => check.kind === 'foreign-key')
     expect(orphans?.guaranteed).toBe(false)
-    expect(orphans?.statement.sql).toContain(
-      'SELECT COUNT(*) AS "count" FROM "hk_fix_3" AS "child" WHERE "child"."authorId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "hk_fix_2" AS "parent" WHERE "parent"."id" = "child"."authorId")',
+    expect(orphans?.statement.sql).toBe(
+      [
+        `WITH "hk_fix_0" AS (SELECT "id", "email", COALESCE("name", 'unknown') AS "name", "role" FROM "public"."User"),`,
+        `"hk_fix_1" AS (SELECT "id", "email", "name", CASE "role" WHEN 'EDITOR' THEN 'VIEWER' ELSE "role" END AS "role" FROM "hk_fix_0"),`,
+        '"hk_fix_2" AS (SELECT "id", "email", "name", "role" FROM (SELECT "id", "email", "name", "role", ROW_NUMBER() OVER (PARTITION BY "email" ORDER BY "id" ASC) AS "hk_rank" FROM "hk_fix_1") AS "hk_ranked" WHERE ("hk_rank" > 1 AND "email" IS NOT NULL) IS NOT TRUE),',
+        '"hk_fix_3" AS (SELECT "hk_child"."id", CASE WHEN "hk_child"."authorId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "hk_fix_2" AS "hk_parent" WHERE "hk_parent"."id" = "hk_child"."authorId") THEN NULL ELSE "hk_child"."authorId" END AS "authorId" FROM "public"."Post" AS "hk_child")',
+        'SELECT COUNT(*) AS "count" FROM "hk_fix_3" AS "child" WHERE "child"."authorId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "hk_fix_2" AS "parent" WHERE "parent"."id" = "child"."authorId")',
+      ].join(' '),
     )
   })
 
@@ -366,7 +372,9 @@ model User {
       schema.replace('  email String', '  email String @unique'),
     )
     expect(planned.errors).toStrictEqual([])
-    expect(planned.fixes[0]?.statements[0]).toContain('DELETE FROM "User" WHERE "email" IN')
+    expect(planned.fixes[0]?.statements[0]).toBe(
+      'DELETE FROM "User" WHERE "email" IN (SELECT "email" FROM (SELECT "email", "id", ROW_NUMBER() OVER (PARTITION BY "id" ORDER BY "id" ASC) AS "hk_rank" FROM "User") AS "hk_ranked" WHERE "hk_rank" > 1 AND "id" IS NOT NULL)',
+    )
   })
 
   it('refuses truncate where nothing is too long, and invalid next to convert', () => {
@@ -410,8 +418,8 @@ model User {
       ['values', true, []],
     ])
     // The check reads the role as text, mapped, as the migration's cast will leave it.
-    expect(planned.previews[0]?.sql).toContain(
-      `CASE CAST("role" AS TEXT) WHEN 'EDITOR' THEN 'VIEWER' ELSE CAST("role" AS TEXT) END AS "role"`,
+    expect(planned.previews[0]?.sql).toBe(
+      `WITH "hk_fix_0" AS (SELECT "id", "email", "name", CASE CAST("role" AS TEXT) WHEN 'EDITOR' THEN 'VIEWER' ELSE CAST("role" AS TEXT) END AS "role" FROM "public"."User") SELECT * FROM "hk_fix_0" ORDER BY "id"`,
     )
     expect(planned.rewrite.tables[0]?.enumMaps).toStrictEqual([
       {
@@ -444,7 +452,7 @@ describe('renamedFrom', () => {
       [
         'not-null',
         'User.fullName',
-        expect.stringContaining('WHERE "name" IS NULL') as unknown as string,
+        `WITH "hk_fix_0" AS (SELECT "id", "email", COALESCE("name", 'unknown') AS "name", "role" FROM "public"."User") SELECT COUNT(*) AS "count" FROM "hk_fix_0" WHERE "name" IS NULL`,
       ],
     ])
     expect(planned.fixes.map((fix) => [fix.subject, fix.kind, fix.statements])).toStrictEqual([
@@ -488,10 +496,10 @@ describe('the rules the checks count but do not follow', () => {
     onDelete,
     onUpdate,
   })
-  const withFk = (fk: ReturnType<typeof postFk>) =>
-    [ACTUAL[0], { ...ACTUAL[1], schema: 'public', table: 'Post', foreignKeys: [fk] }].flatMap(
-      (table) => (table === undefined ? [] : [table]),
-    )
+  const withFk = (fk: ReturnType<typeof postFk>) => [
+    ACTUAL[0],
+    { ...ACTUAL[1], schema: 'public', table: 'Post', foreignKeys: [fk] },
+  ]
   const DELETE_DUPLICATES: Parameters<typeof checks>[0] = {
     User: { fields: { email: { duplicates: { keep: 'first', others: 'delete' } } } },
   }

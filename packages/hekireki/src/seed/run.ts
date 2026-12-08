@@ -191,7 +191,7 @@ function findClient(input: {
         message: `Prisma Client not found: ${found.reason ?? 'unknown'}.\n   Add a \`prisma-client\` generator to the schema and run \`prisma generate\`, install ${adapter.pkg}, set \`client\` in hekireki.config.ts, or pass --sql <file> to write the rows as a script instead.`,
       })
     }
-    return { client: found.client, source: found.source ?? 'generated' }
+    return { client: found.client, source: found.source }
   })
 }
 

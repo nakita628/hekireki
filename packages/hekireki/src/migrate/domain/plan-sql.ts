@@ -176,7 +176,7 @@ function planNotes(plan: {
   const heavy = before.filter((fix) => (fix.rows ?? 0) >= HEAVY_ROWS)
   const migrationStatements = rewritten === null ? null : splitStatements(rewritten.sql)
   const lossy =
-    before.some(isLossyFix) ||
+    before.some((step) => isLossyFix(step)) ||
     (migrationStatements !== null && isDestructiveStep(migrationStatements))
   return [
     placementNote(migration, before),

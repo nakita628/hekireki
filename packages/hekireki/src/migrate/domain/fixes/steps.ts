@@ -376,16 +376,20 @@ export function duplicateStep(
   // and the migration may be adding or dropping the key the schema will have.
   const identity = identityColumns(actual, table.primaryKey, duplicate.key) ?? table.primaryKey
   // `"id"`, or `("a", "b")` for a composite key, as IN compares them.
-  const keys = identity.length === 1 ? q(identity[0] ?? '') : `(${identity.map(q).join(', ')})`
+  const keys =
+    identity.length === 1 ? q(identity[0] ?? '') : `(${identity.map((c) => q(c)).join(', ')})`
   const identifying = new Set(identity)
   const inPlace = ranked(
     q,
     base,
-    [...identity.map(q), ...duplicate.key.filter((c) => !identifying.has(c)).map(q)],
+    [
+      ...identity.map((c) => q(c)),
+      ...duplicate.key.filter((c) => !identifying.has(c)).map((c) => q(c)),
+    ],
     duplicate,
     table,
   )
-  const target = `${keys} IN (SELECT ${identity.map(q).join(', ')} FROM (${inPlace.sql}) AS ${q('hk_ranked')} WHERE ${inPlace.chosen})`
+  const target = `${keys} IN (SELECT ${identity.map((c) => q(c)).join(', ')} FROM (${inPlace.sql}) AS ${q('hk_ranked')} WHERE ${inPlace.chosen})`
   const subject = `${table.model}.${duplicate.fields.join(', ')}`
   const head = clear
     ? `UPDATE ${base} SET ${duplicate.key.map((c) => `${q(c)} = NULL`).join(', ')}`

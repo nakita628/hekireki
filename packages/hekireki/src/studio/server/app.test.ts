@@ -13,12 +13,6 @@ import { loadSnapshot } from './usecases/index.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 const SCHEMA = `model User {
   id   Int    @id @default(autoincrement())
   name String
@@ -80,6 +74,12 @@ const json = (body: unknown) => ({
 })
 
 describe('createStudioApp', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('serves the current snapshot at /api/schema', async () => {
     const { app, state } = await setup()
     const response = await app.request('/api/schema')
@@ -189,16 +189,124 @@ describe('createStudioApp', () => {
     expect(response.status).toBe(200)
     const body: unknown = await response.json()
     const statement = listOf(body, 'statements')[0]
-    expect(statement).toMatchObject({
+    expect(statement).toStrictEqual({
       kind: 'select',
+      text: 'SELECT id, nmae FROM User WHERE id = ?',
+      range: {
+        start: 0,
+        end: 38,
+      },
+      nodes: [
+        {
+          id: 'n1',
+          kind: 'table',
+          label: 'User',
+          details: [],
+          range: {
+            start: 21,
+            end: 25,
+          },
+          scope: 'main',
+          columns: [
+            {
+              name: 'id',
+              dataType: 'INTEGER',
+              used: true,
+            },
+            {
+              name: 'name',
+              dataType: 'TEXT',
+              used: false,
+            },
+          ],
+        },
+        {
+          id: 'n2',
+          kind: 'filter',
+          label: 'WHERE',
+          details: ['id = ?'],
+          range: {
+            start: 32,
+            end: 38,
+          },
+          scope: 'main',
+          columns: [],
+        },
+        {
+          id: 'n3',
+          kind: 'project',
+          label: 'SELECT',
+          details: ['id', 'nmae'],
+          range: {
+            start: 7,
+            end: 15,
+          },
+          scope: 'main',
+          columns: [
+            {
+              name: 'id',
+              dataType: 'INTEGER',
+              used: true,
+            },
+            {
+              name: 'nmae',
+              dataType: null,
+              used: true,
+            },
+          ],
+        },
+      ],
+      edges: [
+        {
+          id: 'n1->n2:0',
+          source: 'n1',
+          target: 'n2',
+          label: null,
+          kind: 'flow',
+        },
+        {
+          id: 'n2->n3:1',
+          source: 'n2',
+          target: 'n3',
+          label: null,
+          kind: 'flow',
+        },
+      ],
       tables: [
         {
+          nodeId: 'n1',
           name: 'User',
           alias: null,
           scope: 'main',
           known: true,
           columnsUsed: ['id'],
-          range: { start: 21, end: 25 },
+          range: {
+            start: 21,
+            end: 25,
+          },
+        },
+      ],
+      columns: [
+        {
+          name: 'id',
+          expression: 'id',
+          dataType: 'INTEGER',
+          tsType: 'number',
+          nullable: false,
+          sources: [
+            {
+              table: 'User',
+              column: 'id',
+            },
+          ],
+        },
+        {
+          name: 'nmae',
+          expression: 'nmae',
+          dataType: null,
+          tsType: 'unknown',
+          nullable: null,
+          sources: [],
         },
       ],
       parameters: [
@@ -215,9 +323,13 @@ describe('createStudioApp', () => {
         {
           severity: 'warning',
           message: 'Unknown column "nmae"',
-          range: { start: 11, end: 15 },
+          range: {
+            start: 11,
+            end: 15,
+          },
         },
       ],
+      rowType: '{ id: number; nmae: unknown }',
       paramsType: '[number]',
     })
   })

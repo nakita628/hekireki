@@ -12,12 +12,6 @@ import { watchMigrations, watchSchema } from './watch.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 function setup() {
   const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-studio-'))
   dirs.push(dir)
@@ -36,6 +30,12 @@ function until(predicate: () => boolean, attempts = 100): Effect.Effect<boolean>
 }
 
 describe('watchSchema', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('reloads after a burst of .prisma writes and stops with the scope', async () => {
     const { dir, schemaPath, state } = setup()
     const reload = () => loadSnapshot({ state })
@@ -95,6 +95,12 @@ describe('watchSchema', () => {
 })
 
 describe('watchMigrations', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('notes a migration added, one edited and the directory made, and nothing while nothing changes', async () => {
     const { dir, state } = setup()
     // Not there yet: the first migration makes it.
