@@ -509,7 +509,9 @@ export function resolveExportNames(
     const preferred = usable(base) ? base : `${base}${suffix}`
     const free = usable(preferred)
       ? preferred
-      : Array.from({ length: taken.size + 2 }, (_, i) => `${preferred}${i + 2}`).find((name) => usable(name))
+      : Array.from({ length: taken.size + 2 }, (_, i) => `${preferred}${i + 2}`).find((name) =>
+          usable(name),
+        )
     const name = free ?? preferred
     taken.add(name)
     return name
@@ -965,7 +967,10 @@ function makeTableConstraints(
   const columns = keyColumns?.map((f) => `table.${f}`).join(', ')
   // MySQL's primary key is always named PRIMARY, and drizzle's `primaryKey` there takes no name; a
   // single SQLite key goes unnamed, so drizzle-kit writes it inline as Prisma does.
-  const pkName = provider === 'mysql' || sqliteKey !== undefined ? '' : `name: ${tsString(`${tableName}_pkey`)}, `
+  const pkName =
+    provider === 'mysql' || sqliteKey !== undefined
+      ? ''
+      : `name: ${tsString(`${tableName}_pkey`)}, `
   const pkLine = columns === undefined ? null : `primaryKey({ ${pkName}columns: [${columns}] })`
 
   // DMMF leaves an `@ignore` field out of the model, but not out of an index that lists it: the

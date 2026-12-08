@@ -1208,12 +1208,10 @@ schema "shop" {}
         'entity.Property(e => e.Name).HasColumnName("name");',
         'entity.Property(e => e.Title).HasColumnName("title");',
       ],
-    ])(
-      'writes EF Core models for %s that do not name Npgsql',
-      async (provider, name, title) => {
-        const dir = tmp()
-        expect(Exit.isSuccess(await run(efcore, dir, {}, provider))).toBe(true)
-        expect(readFileSync(path.join(dir, 'AppDbContext.cs'), 'utf8')).toBe(`#nullable enable
+    ])('writes EF Core models for %s that do not name Npgsql', async (provider, name, title) => {
+      const dir = tmp()
+      expect(Exit.isSuccess(await run(efcore, dir, {}, provider))).toBe(true)
+      expect(readFileSync(path.join(dir, 'AppDbContext.cs'), 'utf8')).toBe(`#nullable enable
 
 using System;
 using Microsoft.EntityFrameworkCore;
@@ -1290,8 +1288,7 @@ file sealed class RoleConverter : ValueConverter<Role, string>
     }
 }
 `)
-      },
-    )
+    })
 
     it.each(['mysql', 'sqlite', 'sqlserver', 'cockroachdb', 'mongodb'])(
       'refuses %s for Exposed, which it maps onto PostgreSQL only',
