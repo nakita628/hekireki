@@ -5,7 +5,12 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 #[sea_orm(table_name = "_PostToTag")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false, column_name = "A")]
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        column_name = "A",
+        column_type = "Text"
+    )]
     pub post_id: String,
     #[sea_orm(primary_key, auto_increment = false, column_name = "B")]
     pub tag_id: i32,
@@ -16,13 +21,15 @@ pub enum Relation {
     #[sea_orm(
         belongs_to = "super::post::Entity",
         from = "Column::PostId",
-        to = "super::post::Column::Id"
+        to = "super::post::Column::Id",
+        fk_name = "_PostToTag_A_fkey"
     )]
     Post,
     #[sea_orm(
         belongs_to = "super::tag::Entity",
         from = "Column::TagId",
-        to = "super::tag::Column::Id"
+        to = "super::tag::Column::Id",
+        fk_name = "_PostToTag_B_fkey"
     )]
     Tag,
 }

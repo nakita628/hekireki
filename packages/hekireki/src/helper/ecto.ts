@@ -13,8 +13,10 @@ import {
 import { prismaConstraintName } from '../prisma/postgres.js'
 
 /**
- * The Ecto type of a scalar Prisma type. A DateTime is not one of Ecto's own: it is kept in one of
- * the types `ectoDateTypes` writes beside the schemas, which `dateTimeModule` names.
+ * The Ecto type of a scalar Prisma type. A DateTime and a Json are not of Ecto's own: a DateTime is
+ * kept in one of the types `ectoDateTypes` writes beside the schemas, which `dateTimeModule` names,
+ * and a Json in the `PrismaJson` that `ectoJsonType` writes (as a `String @db.Inet` is kept in the
+ * `PrismaInet` of `ectoInetType`).
  */
 export function prismaTypeToEctoType(
   type: string,
@@ -30,11 +32,13 @@ export function prismaTypeToEctoType(
   return 'string'
 }
 
-// What each of the DateTime types holds, as a typespec.
-const DATE_TIME_TYPESPECS: ReadonlyMap<string, string> = new Map([
+// What each of the types written beside the schemas holds, as a typespec.
+const WRITTEN_TYPESPECS: ReadonlyMap<string, string> = new Map([
   ['PrismaDateTime', 'DateTime.t()'],
   ['PrismaDate', 'Date.t()'],
   ['PrismaTime', 'Time.t()'],
+  ['PrismaJson', 'map() | list() | String.t() | number() | boolean()'],
+  ['PrismaInet', 'String.t()'],
 ])
 
 /**
@@ -48,44 +52,73 @@ export function dateTimeModule(field: DMMF.Field) {
   return 'PrismaDateTime'
 }
 
+/** Whether a model has a Json column, which is kept in the type `ectoJsonType` writes. */
+export function hasJsonField(model: DMMF.Model) {
+  return model.fields.some((f) => f.kind === 'scalar' && f.type === 'Json')
+}
+
+// A String PostgreSQL holds in an inet column, which Postgrex sends only from a %Postgrex.INET{}.
+function isInetColumn(field: DMMF.Field) {
+  return field.type === 'String' && field.nativeType?.[0] === 'Inet'
+}
+
+/** Whether a model has a `@db.Inet` column, which is kept in the type `ectoInetType` writes. */
+export function hasInetField(model: DMMF.Model) {
+  return model.fields.some((f) => f.kind === 'scalar' && isInetColumn(f))
+}
+
 /** The DateTime columns of a model, which are kept in the types `ectoDateTypes` writes. */
 export function dateTimeFields(model: DMMF.Model) {
   return model.fields.filter((f) => f.kind === 'scalar' && f.type === 'DateTime')
 }
 
+// The typespec of each Ecto type the schemas use; any other is term().
+const TYPESPECS = new Map([
+  ['string', 'String.t()'],
+  ['integer', 'integer()'],
+  ['float', 'float()'],
+  ['boolean', 'boolean()'],
+  ['binary_id', 'Ecto.UUID.t()'],
+  ['Ecto.UUID', 'Ecto.UUID.t()'],
+  ['Tds.Ecto.UUID', 'Ecto.UUID.t()'],
+  ['naive_datetime', 'NaiveDateTime.t()'],
+  ['utc_datetime', 'DateTime.t()'],
+  ['decimal', 'Decimal.t()'],
+  ['map', 'map()'],
+  ['binary', 'binary()'],
+])
+
 export function ectoTypeToTypespec(type: string) {
-  // A DateTime type is named with the app's module in front of it.
-  const dateTime = DATE_TIME_TYPESPECS.get(type.split('.').at(-1) ?? '')
-  if (dateTime !== undefined) return dateTime
-  switch (type) {
-    case 'string':
-      return 'String.t()'
-    case 'integer':
-      return 'integer()'
-    case 'float':
-      return 'float()'
-    case 'boolean':
-      return 'boolean()'
-    case 'binary_id':
-      return 'Ecto.UUID.t()'
-    case 'Ecto.ULID':
-      return 'Ecto.ULID.t()'
-    case 'naive_datetime':
-      return 'NaiveDateTime.t()'
-    case 'utc_datetime':
-      return 'DateTime.t()'
-    case 'decimal':
-      return 'Decimal.t()'
-    case 'map':
-      return 'map()'
-    case 'binary':
-      return 'binary()'
-    default:
-      return 'term()'
-  }
+  // A type written beside the schemas is named with the app's module in front of it.
+  return WRITTEN_TYPESPECS.get(type.split('.').at(-1) ?? '') ?? TYPESPECS.get(type) ?? 'term()'
 }
 
-// Ecto type references are atoms (:binary_id) or modules (Ecto.ULID).
+// A String that PostgreSQL holds in a uuid column, which Postgrex takes as 16 bytes and not as
+// the 36 characters: Ecto.UUID casts the text and dumps the bytes.
+function isUuidColumn(field: DMMF.Field) {
+  return field.type === 'String' && field.nativeType?.[0] === 'Uuid'
+}
+
+// A String SQL Server holds in a uniqueidentifier column (the native type is SQL Server's only),
+// which Tds returns as its 16 bytes in SQL Server's mixed-endian order. The Tds adapter loads and
+// dumps :binary_id through Tds.Ecto.UUID, which swaps that order; Ecto.UUID would write the bytes
+// in text order, another GUID, and :string would hold the raw bytes.
+function isUniqueIdentifierColumn(field: DMMF.Field) {
+  return field.type === 'String' && field.nativeType?.[0] === 'UniqueIdentifier'
+}
+
+// The Ecto type of a uniqueidentifier: Tds.Ecto.UUID, the type the adapter maps :binary_id to,
+// whose cast refuses what is not a GUID, where :binary_id takes any binary and the insert then
+// raises. A key, a foreign key or a field a foreign key references stays :binary_id, as the keys
+// that match it are, unless Ecto fills it (a uuid() default), which :binary_id cannot take
+// outside @primary_key.
+function uniqueIdentifierType(field: DMMF.Field, isKey: boolean) {
+  const def = field.default
+  const isFilled = typeof def === 'object' && def !== null && 'name' in def && def.name === 'uuid'
+  return isKey && !isFilled ? 'binary_id' : 'Tds.Ecto.UUID'
+}
+
+// Ecto type references are atoms (:binary_id) or modules (Ecto.UUID).
 function formatEctoType(type: string) {
   return /^[A-Z]/u.test(type) ? type : `:${type}`
 }
@@ -114,23 +147,41 @@ function getPrimaryKeyConfig(field: DMMF.Field) {
 
   if (key === 'uuid' || key === 'uuid7') {
     const isV7 = key === 'uuid7'
+    // @db.Uuid and SQL Server's @db.UniqueIdentifier are uuid columns, which Ecto's adapters write
+    // as 16 bytes. Every other uuid() key is a text column holding the 36 characters Prisma Client
+    // writes, so the key is a string.
+    const native = field.nativeType?.[0]
+    if (native !== 'Uuid' && native !== 'UniqueIdentifier') {
+      return {
+        line: `@primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, [${isV7 ? '[version: 7]' : ''}]}${sourceOpt}}`,
+        typeSpec: 'String.t()',
+        omitIdFieldInSchema: true,
+        foreignKeyType: 'string',
+      }
+    }
+    // A uuid(7) key is not the adapter's to make: Ecto makes it with its type's autogenerate, and on
+    // SQL Server that type has to dump the bytes as :binary_id does, as its foreign keys are.
+    const v7Line =
+      native === 'UniqueIdentifier'
+        ? `@primary_key {:id, Tds.Ecto.UUID, autogenerate: {Ecto.UUID, :generate, [[version: 7]]}${sourceOpt}}`
+        : `@primary_key {:id, Ecto.UUID, autogenerate: [version: 7]${sourceOpt}}`
     return {
       // UUIDv7 autogeneration requires Ecto 3.14+.
-      line: isV7
-        ? `@primary_key {:id, Ecto.UUID, autogenerate: [version: 7]${sourceOpt}}`
-        : `@primary_key {:id, :binary_id, autogenerate: true${sourceOpt}}`,
+      line: isV7 ? v7Line : `@primary_key {:id, :binary_id, autogenerate: true${sourceOpt}}`,
       typeSpec: 'Ecto.UUID.t()',
       omitIdFieldInSchema: true,
       foreignKeyType: 'binary_id',
     }
   }
 
+  // Prisma keeps a ulid() key in a text column as the 26 characters, but Ecto.ULID dumps 16 bytes:
+  // the key is a string that Ecto.ULID only generates.
   if (key === 'ulid') {
     return {
-      line: `@primary_key {:id, Ecto.ULID, autogenerate: true${sourceOpt}}`,
-      typeSpec: 'Ecto.ULID.t()',
+      line: `@primary_key {:id, :string, autogenerate: {Ecto.ULID, :generate, []}${sourceOpt}}`,
+      typeSpec: 'String.t()',
       omitIdFieldInSchema: true,
-      foreignKeyType: 'Ecto.ULID',
+      foreignKeyType: 'string',
     }
   }
 
@@ -287,7 +338,9 @@ function getBelongsToFkType(
   // Autoincrement integer PK → no explicit FK type needed (Ecto default :id)
   if (pkConfig?.line.includes(':id, autogenerate') === true) return null
 
-  if (referenced.type === 'String') return 'string'
+  if (isUniqueIdentifierColumn(referenced)) return 'binary_id'
+  if (isInetColumn(referenced)) return `${appName}.PrismaInet`
+  if (referenced.type === 'String') return isUuidColumn(referenced) ? 'Ecto.UUID' : 'string'
   if (referenced.type === 'DateTime') return `${appName}.${dateTimeModule(referenced)}`
 
   const ectoType = prismaTypeToEctoType(referenced.type)
@@ -397,7 +450,7 @@ function functionDefaultOption(def: DMMF.FieldDefault) {
   // so the database fills it, and reads it back to have it on the struct.
   if (def.name === 'dbgenerated') return 'read_after_writes: true'
   // uuid() outside a primary key is made by Prisma's client, not the database: Ecto makes it
-  // on insert. A string, as the column is, on every adapter.
+  // on insert, as the 36 characters a text column holds and a @db.Uuid field's Ecto.UUID dumps.
   if (def.name === 'uuid') {
     return def.args[0] === 7
       ? 'autogenerate: {Ecto.UUID, :generate, [[version: 7]]}'
@@ -409,9 +462,8 @@ function functionDefaultOption(def: DMMF.FieldDefault) {
 }
 
 // DMMF carries BigInt defaults as digit strings, DateTime literals
-// as ISO strings, and Json defaults as JSON text. Ecto validates
-// :default against the field type at compile time: :map takes an
-// Elixir map literal. A DateTime is the instant in UTC with
+// as ISO strings, and Json defaults as JSON text, which becomes the
+// Elixir term PrismaJson holds. A DateTime is the instant in UTC with
 // milliseconds, as Prisma's client holds it, whatever offset the
 // literal was written with; a date or a time of day is its UTC part.
 function stringDefaultOption(f: DMMF.Field, def: string) {
@@ -424,12 +476,18 @@ function stringDefaultOption(f: DMMF.Field, def: string) {
     return `default: ~U[${iso.slice(0, 10)} ${iso.slice(11, 23)}Z]`
   }
   if (f.type === 'Json') {
-    // Ecto's :map only accepts a map default; an array or scalar
-    // Json default would fail schema compilation, so it stays a
-    // database-level concern and is not emitted here.
     const parsed: unknown = JSON.parse(def)
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? `default: ${jsonToElixirLiteral(parsed)}`
+    return parsed === null ? null : `default: ${jsonToElixirLiteral(parsed)}`
+  }
+  if (isUuidColumn(f) || isUniqueIdentifierColumn(f)) {
+    // Ecto dumps a :default when the schema compiles, and Ecto.UUID (Tds.Ecto.UUID on SQL Server)
+    // takes the 36 characters only.
+    // PostgreSQL also reads a uuid without its hyphens or in braces, and returns it in lower case:
+    // the default is written as the database returns it, and left to the database when it is not
+    // a uuid at all.
+    const hex = def.replaceAll(/[{}-]/gu, '').toLowerCase()
+    return /^[0-9a-f]{32}$/u.test(hex)
+      ? `default: "${[hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')}"`
       : null
   }
   return `default: ${toElixirString(def)}`
@@ -464,11 +522,19 @@ function toElixirString(value: string) {
   return `"${escaped}"`
 }
 
+// A JSON number as an Elixir literal: JavaScript writes a large or a small one with an exponent
+// (`1e+21`, `1e-7`), which Elixir reads only as a float with a fraction (`1.0e21`, `1.0e-7`).
+function elixirNumber(value: number) {
+  const [mantissa = '', exponent] = String(value).split('e')
+  if (exponent === undefined) return mantissa
+  return `${mantissa.includes('.') ? mantissa : `${mantissa}.0`}e${exponent.replace('+', '')}`
+}
+
 function jsonToElixirLiteral(value: unknown): string {
   if (value === null) return 'nil'
   if (value === true) return 'true'
   if (value === false) return 'false'
-  if (typeof value === 'number') return String(value)
+  if (typeof value === 'number') return elixirNumber(value)
   if (typeof value === 'string') return toElixirString(value)
   if (Array.isArray(value)) return `[${value.map((item) => jsonToElixirLiteral(item)).join(', ')}]`
   if (typeof value === 'object') {
@@ -572,9 +638,10 @@ function foreignKeyOf(model: DMMF.Model, field: DMMF.Field, allModels: readonly 
  * not cast, a function that does not take the field first, a `unique_constraint` on a field that
  * is not `@unique`, a `foreign_key_constraint` on a field that is not a foreign key, and on a
  * relation field anything but the `assoc_constraint` of the side with the key or the
- * `no_assoc_constraint` of the other, and a model named after a type a DateTime is kept in
- * (`PrismaDateTime`, `PrismaDate`, `PrismaTime`) where the schema has one. Each names the model or
- * field it is on.
+ * `no_assoc_constraint` of the other, and a model named after a type a DateTime, a Json or an inet
+ * address is kept in (`PrismaDateTime`, `PrismaDate`, `PrismaTime`, `PrismaJson` or its file
+ * `prisma_json.ex`, `PrismaInet` or its file `prisma_inet.ex`) where the schema has one. Each names
+ * the model or field it is on.
  */
 // What is wrong with an @ecto. call on a relation field, given the side of the key it is on.
 function relationCallProblems(name: string, side: 'owner' | 'inverse' | undefined) {
@@ -633,10 +700,28 @@ export function ectoProblems(models: readonly DMMF.Model[]) {
   const dateTypes = new Set<string>(
     models.flatMap((model) => dateTimeFields(model).map((field) => dateTimeModule(field))),
   )
+  const jsonType = models.some(hasJsonField)
+  const inetType = models.some(hasInetField)
   return models.flatMap((model) => {
+    if (
+      inetType &&
+      (makePascalCase(model.name) === 'PrismaInet' || makeSnakeCase(model.name) === 'prisma_inet')
+    ) {
+      return [
+        `model ${model.name}: its module is the one the generator writes to keep an inet address in; rename the model, or @@map it to its table under another name`,
+      ]
+    }
     if (dateTypes.has(makePascalCase(model.name))) {
       return [
         `model ${model.name}: its module is the one the generator writes to keep a DateTime in; rename the model, or @@map it to its table under another name`,
+      ]
+    }
+    if (
+      jsonType &&
+      (makePascalCase(model.name) === 'PrismaJson' || makeSnakeCase(model.name) === 'prisma_json')
+    ) {
+      return [
+        `model ${model.name}: its module is the one the generator writes to keep a Json in; rename the model, or @@map it to its table under another name`,
       ]
     }
     const cast = new Set(castFields(model).map((f) => f.name))
@@ -966,14 +1051,23 @@ const NO_PRIMARY_KEY: EctoPrimaryKey = {
   foreignKeyType: null,
 }
 
+// The Ecto type of a scalar field, by its Prisma type and the column Prisma makes of it. `isKey`
+// is whether the field is a key, a foreign key or referenced by one.
+function scalarEctoType(f: DMMF.Field, modulePrefix: string, isKey: boolean) {
+  if (f.type === 'DateTime') return `${modulePrefix}${dateTimeModule(f)}`
+  if (f.type === 'Json') return `${modulePrefix}PrismaJson`
+  if (isInetColumn(f)) return `${modulePrefix}PrismaInet`
+  if (isUniqueIdentifierColumn(f)) return uniqueIdentifierType(f, isKey)
+  return isUuidColumn(f) ? 'Ecto.UUID' : prismaTypeToEctoType(f.type)
+}
+
 function typeSpecField(f: DMMF.Field) {
   const nullSuffix = f.isRequired ? '' : ' | nil'
   if (f.kind === 'enum') {
     return `${makeSnakeCase(f.name)}: atom()${nullSuffix}`
   }
-  const baseTypeSpec = ectoTypeToTypespec(
-    f.type === 'DateTime' ? dateTimeModule(f) : prismaTypeToEctoType(f.type),
-  )
+  // Every Ecto type a field can have of one column has one typespec, whether it is a key or not.
+  const baseTypeSpec = ectoTypeToTypespec(scalarEctoType(f, '', false))
   const typeSpec = f.isList ? `[${baseTypeSpec}]` : baseTypeSpec
   return `${makeSnakeCase(f.name)}: ${typeSpec}${nullSuffix}`
 }
@@ -1044,6 +1138,7 @@ function enumSchemaFieldLines(
 function schemaFieldLines(
   f: DMMF.Field,
   keyFieldNames: ReadonlySet<string>,
+  relationKeyNames: ReadonlySet<string>,
   enumMap: EnumValues,
   appName: string,
 ) {
@@ -1054,8 +1149,8 @@ function schemaFieldLines(
     return enumSchemaFieldLines(f, snakeName, sourceOpt, enumMap.get(f.type) ?? [])
   }
   const primary = keyFieldNames.has(f.name) ? ', primary_key: true' : ''
-  const type =
-    f.type === 'DateTime' ? `${appName}.${dateTimeModule(f)}` : `:${prismaTypeToEctoType(f.type)}`
+  const isKey = keyFieldNames.has(f.name) || relationKeyNames.has(f.name)
+  const type = formatEctoType(scalarEctoType(f, `${appName}.`, isKey))
   const ectoType = f.isList ? `{:array, ${type}}` : type
   const defaultOpt = ectoDefaultOption(f)
   const defaultClause = defaultOpt === null ? '' : `, ${defaultOpt}`
@@ -1182,6 +1277,17 @@ function ectoSchema(model: DMMF.Model, ctx: EctoContext) {
   const associations = getAssociations(model, ctx.contextModels, appName)
 
   const belongsToFkFields = new Set(associations.belongsTo.map((a) => a.foreignKey))
+  // The fields of a foreign key, and those a foreign key of this or another model references.
+  const relationKeyNames = new Set([
+    ...model.fields.flatMap((f) => f.relationFromFields ?? []),
+    ...ctx.contextModels.flatMap((m) =>
+      m.fields.flatMap((f) =>
+        f.type === model.name && (f.relationFromFields?.length ?? 0) > 0
+          ? (f.relationToFields ?? [])
+          : [],
+      ),
+    ),
+  ])
 
   const schemaFieldsRaw = fields.filter(
     (f) =>
@@ -1218,7 +1324,9 @@ function ectoSchema(model: DMMF.Model, ctx: EctoContext) {
     ...typeSpecLines(appName, pk, keyFieldNames, schemaFieldsRaw, timestamps.types, associations),
     '',
     `  schema "${model.dbName ?? model.name}" do`,
-    ...schemaFieldsRaw.flatMap((f) => schemaFieldLines(f, keyFieldNames, ctx.enumMap, appName)),
+    ...schemaFieldsRaw.flatMap((f) =>
+      schemaFieldLines(f, keyFieldNames, relationKeyNames, ctx.enumMap, appName),
+    ),
     ...keys.flatMap(({ a, key }) => keyFieldLines(a, key)),
     ...keys.flatMap(({ a, key }) => belongsToLines(a, key, pk, appName, relationComments(a.name))),
     ...associations.hasOne.flatMap((a) =>
@@ -1445,4 +1553,241 @@ export function ectoDateTypes(
     ...(modules.has('PrismaDate') ? [date.join('\n')] : []),
     ...(modules.has('PrismaTime') ? [time.join('\n')] : []),
   ].join('\n\n')
+}
+
+// The application whose `:json_library` a provider's adapter encodes JSON with, where the type has
+// to send JSON text.
+const JSON_LIBRARY_APPS: ReadonlyMap<string, string> = new Map([
+  ['sqlite', ':ecto_sqlite3'],
+  ['mysql', ':myxql'],
+])
+
+/**
+ * The type a schema keeps a Json in, written beside the schemas. A Json column holds any JSON
+ * value, and Ecto's `:map` loads an object only: a row holding an array, a string, a number or a
+ * boolean, as Prisma Client writes them, could not be read. A string is cast as a JSON string, as
+ * Prisma Client takes it.
+ *
+ * On PostgreSQL and CockroachDB its `type/0` is `:map`: Postgrex decodes the column into any JSON
+ * value and encodes the value sent. On SQLite and MySQL it is `:any`, which keeps the adapters'
+ * `:map` loader out and a JSON path (`p.attributes["color"]`) in a query, and the type reads and
+ * writes the JSON text with the adapter's own JSON library:
+ * Prisma's `JSONB` column on SQLite has NUMERIC affinity, so SQLite keeps the text of a number as
+ * an INTEGER or a REAL (a `1.0` comes back as `1`), which `ecto_sqlite3`'s `:map` loader refuses;
+ * MySQL's JSON column is decoded by MyXQL already, and the `:map` loader decoded a string a second
+ * time, while MariaDB's is text. The value alone cannot tell the two servers apart: `mysqlFlavor`
+ * says which one it is, and a binary is then always the string MyXQL decoded (`mysql`) or always the
+ * text MariaDB keeps (`mariadb`). Without it, a binary that is JSON text is decoded, so on MySQL a
+ * JSON string whose contents are JSON text (`"42"`) loads as what it holds.
+ *
+ * @param app - The module the schemas are under.
+ * @param provider - The datasource's provider: SQLite and MySQL are sent JSON text, every other one
+ * the value.
+ * @param mysqlFlavor - On MySQL, the server: `mysql` or `mariadb`, or undefined for either.
+ * @returns The Elixir source of the type.
+ * @example
+ * ```elixir
+ * defmodule App.PrismaJson do
+ *   use Ecto.Type
+ *
+ *   defguardp is_json(value)
+ *             when is_map(value) or is_list(value) or is_binary(value) or is_number(value) or
+ *                    is_boolean(value)
+ *
+ *   @impl true
+ *   def type, do: :map
+ * end
+ * ```
+ */
+export function ectoJsonType(
+  app: string,
+  provider: string | undefined,
+  mysqlFlavor?: 'mysql' | 'mariadb',
+) {
+  const library = JSON_LIBRARY_APPS.get(provider ?? '')
+  if (library === undefined) {
+    return [
+      ...jsonTypeHead(app, ':map'),
+      '  @impl true',
+      '  def load(value) when is_json(value), do: {:ok, value}',
+      '  def load(_), do: :error',
+      '',
+      '  @impl true',
+      '  def dump(value) when is_json(value), do: {:ok, value}',
+      '  def dump(_), do: :error',
+      'end',
+    ].join('\n')
+  }
+  const json = `Application.get_env(${library}, :json_library, Jason)`
+  return [
+    ...jsonTypeHead(app, ':any'),
+    '  @impl true',
+    ...(provider === 'sqlite'
+      ? [
+          '  def load(value) when is_number(value), do: {:ok, value}',
+          '',
+          '  def load(value) when is_binary(value) do',
+          `    case ${json}.decode(value) do`,
+          '      {:ok, json} -> {:ok, json}',
+          '      _ -> :error',
+          '    end',
+          '  end',
+          '',
+          '  def load(_), do: :error',
+        ]
+      : mysqlJsonLoad(json, provider === 'mysql' ? mysqlFlavor : undefined)),
+    '',
+    '  @impl true',
+    '  def dump(value) when is_json(value) do',
+    `    case ${json}.encode(value) do`,
+    '      {:ok, text} -> {:ok, text}',
+    '      _ -> :error',
+    '    end',
+    '  end',
+    '',
+    '  def dump(_), do: :error',
+    'end',
+  ].join('\n')
+}
+
+// PrismaJson's load/1 on MySQL: on MySQL itself a binary is a JSON string MyXQL decoded, kept as
+// it is; on MariaDB it is the column's text, decoded; on a server not named, decoded when it is
+// JSON text.
+function mysqlJsonLoad(json: string, flavor: 'mysql' | 'mariadb' | undefined) {
+  if (flavor === 'mysql') {
+    return ['  def load(value) when is_json(value), do: {:ok, value}', '  def load(_), do: :error']
+  }
+  return [
+    '  def load(value) when is_binary(value) do',
+    `    case ${json}.decode(value) do`,
+    '      {:ok, json} -> {:ok, json}',
+    flavor === 'mariadb' ? '      _ -> :error' : '      _ -> {:ok, value}',
+    '    end',
+    '  end',
+    '',
+    '  def load(value) when is_json(value), do: {:ok, value}',
+    '  def load(_), do: :error',
+  ]
+}
+
+/**
+ * The type a `String @db.Inet` field is kept in: the address as the text Prisma Client reads and
+ * writes (`10.0.0.1`, `10.0.0.0/8`), sent to Postgrex as the `%Postgrex.INET{}` it takes for an inet
+ * column, and read back as that text, with no netmask for a single host as PostgreSQL prints it. A
+ * cast holds the text as it will read back, and refuses what PostgreSQL's inet refuses (a netmask
+ * past the address's bits, or an IPv6 zone) and also the abbreviated or zero-padded IPv4 forms inet
+ * takes (`10/8`, `010.0.0.1`): only the canonical form is taken. The struct is written as a map, so
+ * the module compiles without Postgrex.
+ *
+ * @param app - The module the schemas are under.
+ * @returns The Elixir source of the type.
+ * @example
+ * ```elixir
+ * defmodule App.PrismaInet do
+ *   use Ecto.Type
+ *
+ *   @impl true
+ *   def type, do: :inet
+ * end
+ * ```
+ */
+export function ectoInetType(app: string) {
+  return [
+    `defmodule ${app}.PrismaInet do`,
+    '  use Ecto.Type',
+    '',
+    '  @impl true',
+    '  def type, do: :inet',
+    '',
+    '  @impl true',
+    '  def cast(value) when is_binary(value) do',
+    '    with {:ok, inet} <- parse(value), do: load(inet)',
+    '  end',
+    '',
+    '  def cast(%{__struct__: Postgrex.INET} = inet) do',
+    '    with {:ok, text} <- load(inet), do: cast(text)',
+    '  end',
+    '',
+    '  def cast(_), do: :error',
+    '',
+    '  @impl true',
+    '  def load(%{__struct__: Postgrex.INET, address: address, netmask: netmask}) do',
+    '    case ntoa(address) do',
+    '      :error -> :error',
+    '      chars -> {:ok, text(chars, address, netmask)}',
+    '    end',
+    '  end',
+    '',
+    '  def load(_), do: :error',
+    '',
+    '  @impl true',
+    '  def dump(value) when is_binary(value), do: parse(value)',
+    '',
+    '  def dump(%{__struct__: Postgrex.INET} = inet) do',
+    '    with {:ok, text} <- load(inet), do: parse(text)',
+    '  end',
+    '',
+    '  def dump(_), do: :error',
+    '',
+    '  defp parse(value) do',
+    '    case String.split(value, "/", parts: 2) do',
+    '      [address] ->',
+    '        address(address, nil)',
+    '',
+    '      [address, netmask] ->',
+    '        if netmask =~ ~r/\\A(0|[1-9][0-9]*)\\z/,',
+    '          do: address(address, String.to_integer(netmask)),',
+    '          else: :error',
+    '    end',
+    '  end',
+    '',
+    '  defp address(text, netmask) do',
+    '    with true <- String.valid?(text),',
+    '         false <- String.contains?(text, "%"),',
+    '         {:ok, address} <- :inet.parse_strict_address(String.to_charlist(text)),',
+    '         true <- netmask == nil or netmask in 0..host_bits(address) do',
+    '      {:ok, %{__struct__: Postgrex.INET, address: address, netmask: netmask}}',
+    '    else',
+    '      _ -> :error',
+    '    end',
+    '  end',
+    '',
+    '  defp ntoa({0, 0, 0, 0, 0, 0, 0, word}) when word in 2..0xFFFF,',
+    '    do: "::" <> String.downcase(Integer.to_string(word, 16))',
+    '',
+    '  defp ntoa(address) do',
+    '    case :inet.ntoa(address) do',
+    '      {:error, _} -> :error',
+    '      chars -> to_string(chars)',
+    '    end',
+    '  end',
+    '',
+    '  defp text(text, address, netmask) do',
+    '    if netmask in [nil, host_bits(address)], do: text, else: "#{text}/#{netmask}"',
+    '  end',
+    '',
+    '  defp host_bits(address) when tuple_size(address) == 4, do: 32',
+    '  defp host_bits(_), do: 128',
+    'end',
+  ].join('\n')
+}
+
+// What every PrismaJson starts with: the module, its primitive type and a cast of any JSON value.
+function jsonTypeHead(app: string, type: string) {
+  return [
+    `defmodule ${app}.PrismaJson do`,
+    '  use Ecto.Type',
+    '',
+    '  defguardp is_json(value)',
+    '            when is_map(value) or is_list(value) or is_binary(value) or is_number(value) or',
+    '                   is_boolean(value)',
+    '',
+    '  @impl true',
+    `  def type, do: ${type}`,
+    '',
+    '  @impl true',
+    '  def cast(value) when is_json(value), do: {:ok, value}',
+    '  def cast(_), do: :error',
+    '',
+  ]
 }

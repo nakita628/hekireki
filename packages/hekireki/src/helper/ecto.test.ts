@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vite-plus/test'
 import { prismaBlocks, relationMaps } from '../prisma/schema-text.js'
 import {
   ectoDateTypes,
+  ectoInetType,
+  ectoJsonType,
   ectoProblems,
   ectoSchemas,
   ectoTypeToTypespec,
@@ -79,12 +81,12 @@ describe('ectoSchemas', () => {
       expect(result).toBe(`defmodule App.Agent do
   use Ecto.Schema
 
-  @primary_key {:id, :binary_id, autogenerate: true}
-  @foreign_key_type :binary_id
+  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}
+  @foreign_key_type :string
   @timestamps_opts [type: App.PrismaDateTime, autogenerate: {App.PrismaDateTime, :autogenerate, []}]
 
   @type t :: %__MODULE__{
-          id: Ecto.UUID.t(),
+          id: String.t(),
           name: String.t(),
           inserted_at: DateTime.t(),
           updated_at: DateTime.t()
@@ -124,12 +126,12 @@ end`)
       expect(result).toBe(`defmodule App.Post do
   use Ecto.Schema
 
-  @primary_key {:id, :binary_id, autogenerate: true}
-  @foreign_key_type :binary_id
+  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}
+  @foreign_key_type :string
   @timestamps_opts [type: App.PrismaDateTime, autogenerate: {App.PrismaDateTime, :autogenerate, []}]
 
   @type t :: %__MODULE__{
-          id: Ecto.UUID.t(),
+          id: String.t(),
           title: String.t(),
           inserted_at: DateTime.t(),
           updated_at: DateTime.t()
@@ -162,11 +164,11 @@ end`)
       expect(result).toBe(`defmodule App.Tag do
   use Ecto.Schema
 
-  @primary_key {:id, :binary_id, autogenerate: true}
-  @foreign_key_type :binary_id
+  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}
+  @foreign_key_type :string
 
   @type t :: %__MODULE__{
-          id: Ecto.UUID.t(),
+          id: String.t(),
           label: String.t()
         }
 
@@ -201,7 +203,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.User do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          active: boolean()\n        }\n\n  schema "User" do\n    field(:active, :boolean, default: true)\n  end\nend',
+        'defmodule App.User do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          active: boolean()\n        }\n\n  schema "User" do\n    field(:active, :boolean, default: true)\n  end\nend',
       )
     })
 
@@ -228,7 +230,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.Mission do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          priority: integer()\n        }\n\n  schema "Mission" do\n    field(:priority, :integer, default: 1)\n  end\nend',
+        'defmodule App.Mission do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          priority: integer()\n        }\n\n  schema "Mission" do\n    field(:priority, :integer, default: 1)\n  end\nend',
       )
     })
 
@@ -261,7 +263,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.Profile do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          score: float(),\n          ratio: float()\n        }\n\n  schema "Profile" do\n    field(:score, :float, default: 0.0)\n    field(:ratio, :float, default: 0.5)\n  end\nend',
+        'defmodule App.Profile do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          score: float(),\n          ratio: float()\n        }\n\n  schema "Profile" do\n    field(:score, :float, default: 0.0)\n    field(:ratio, :float, default: 0.5)\n  end\nend',
       )
     })
 
@@ -288,7 +290,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.Config do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          locale: String.t()\n        }\n\n  schema "Config" do\n    field(:locale, :string, default: "en")\n  end\nend',
+        'defmodule App.Config do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          locale: String.t()\n        }\n\n  schema "Config" do\n    field(:locale, :string, default: "en")\n  end\nend',
       )
     })
 
@@ -315,7 +317,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.Event do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          occurred_at: DateTime.t()\n        }\n\n  schema "Event" do\n    field(:occurred_at, App.PrismaDateTime, autogenerate: true, source: :occurredAt)\n  end\nend',
+        'defmodule App.Event do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          occurred_at: DateTime.t()\n        }\n\n  schema "Event" do\n    field(:occurred_at, App.PrismaDateTime, autogenerate: true, source: :occurredAt)\n  end\nend',
       )
     })
   })
@@ -339,7 +341,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.MissionAssignment do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          role: String.t()\n        }\n\n  schema "MissionAssignment" do\n    field(:role, :string)\n  end\nend',
+        'defmodule App.MissionAssignment do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          role: String.t()\n        }\n\n  schema "MissionAssignment" do\n    field(:role, :string)\n  end\nend',
       )
     })
 
@@ -360,13 +362,13 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.Agent do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t()\n        }\n\n  schema "Agent" do\n  end\nend',
+        'defmodule App.Agent do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t()\n        }\n\n  schema "Agent" do\n  end\nend',
       )
     })
   })
 
   describe('primary key', () => {
-    it('generates binary_id PK with @foreign_key_type for uuid default', () => {
+    it('generates a string PK with @foreign_key_type for uuid default', () => {
       const model = makeModel({
         name: 'User',
         documentation: 'A person.',
@@ -384,7 +386,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.User do\n  @moduledoc """\n  A person.\n  """\n\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t()\n        }\n\n  schema "User" do\n  end\nend',
+        'defmodule App.User do\n  @moduledoc """\n  A person.\n  """\n\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t()\n        }\n\n  schema "User" do\n  end\nend',
       )
     })
 
@@ -430,7 +432,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.TypeTest do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          text: String.t(),\n          count: integer(),\n          flag: boolean(),\n          at: DateTime.t()\n        }\n\n  schema "TypeTest" do\n    field(:text, :string)\n    field(:count, :integer)\n    field(:flag, :boolean)\n    field(:at, App.PrismaDateTime)\n  end\nend',
+        'defmodule App.TypeTest do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          text: String.t(),\n          count: integer(),\n          flag: boolean(),\n          at: DateTime.t()\n        }\n\n  schema "TypeTest" do\n    field(:text, :string)\n    field(:count, :integer)\n    field(:flag, :boolean)\n    field(:at, App.PrismaDateTime)\n  end\nend',
       )
     })
 
@@ -455,7 +457,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.TypeTest do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          text: String.t(),\n          count: integer(),\n          flag: boolean(),\n          at: DateTime.t()\n        }\n\n  schema "TypeTest" do\n    field(:text, :string)\n    field(:count, :integer)\n    field(:flag, :boolean)\n    field(:at, App.PrismaDateTime)\n  end\nend',
+        'defmodule App.TypeTest do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          text: String.t(),\n          count: integer(),\n          flag: boolean(),\n          at: DateTime.t()\n        }\n\n  schema "TypeTest" do\n    field(:text, :string)\n    field(:count, :integer)\n    field(:flag, :boolean)\n    field(:at, App.PrismaDateTime)\n  end\nend',
       )
     })
   })
@@ -480,7 +482,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.Agent do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          code_name: String.t(),\n          is_active: boolean()\n        }\n\n  schema "Agent" do\n    field(:code_name, :string, source: :codeName)\n    field(:is_active, :boolean, source: :isActive)\n  end\nend',
+        'defmodule App.Agent do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          code_name: String.t(),\n          is_active: boolean()\n        }\n\n  schema "Agent" do\n    field(:code_name, :string, source: :codeName)\n    field(:is_active, :boolean, source: :isActive)\n  end\nend',
       )
     })
 
@@ -503,7 +505,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.Agent do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          name: String.t(),\n          is_active: boolean()\n        }\n\n  schema "Agent" do\n    field(:name, :string)\n    field(:is_active, :boolean)\n  end\nend',
+        'defmodule App.Agent do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          name: String.t(),\n          is_active: boolean()\n        }\n\n  schema "Agent" do\n    field(:name, :string)\n    field(:is_active, :boolean)\n  end\nend',
       )
     })
   })
@@ -561,7 +563,7 @@ end`)
       const profileResult = ectoSchemas([profileModel], 'App', allModels)
 
       expect(profileResult).toBe(
-        'defmodule App.Profile do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          bio: String.t(),\n          agent: App.Agent.t() | nil\n        }\n\n  schema "Profile" do\n    field(:bio, :string)\n    field(:agent_id, :binary_id, source: :agentId)\n    belongs_to(:agent, App.Agent, foreign_key: :agent_id, define_field: false)\n  end\nend',
+        'defmodule App.Profile do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          bio: String.t(),\n          agent: App.Agent.t() | nil\n        }\n\n  schema "Profile" do\n    field(:bio, :string)\n    field(:agent_id, :string, source: :agentId)\n    belongs_to(:agent, App.Agent, foreign_key: :agent_id, define_field: false)\n  end\nend',
       )
     })
 
@@ -615,7 +617,7 @@ end`)
       const agentResult = ectoSchemas([agentModel], 'App', allModels)
 
       expect(agentResult).toBe(
-        'defmodule App.Agent do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          profile: App.Profile.t() | nil\n        }\n\n  schema "Agent" do\n    has_one(:profile, App.Profile, foreign_key: :agent_id)\n  end\nend',
+        'defmodule App.Agent do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          profile: App.Profile.t() | nil\n        }\n\n  schema "Agent" do\n    has_one(:profile, App.Profile, foreign_key: :agent_id)\n  end\nend',
       )
     })
 
@@ -669,7 +671,7 @@ end`)
       const agentResult = ectoSchemas([agentModel], 'App', allModels)
 
       expect(agentResult).toBe(
-        'defmodule App.Agent do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          reports: [App.Report.t()]\n        }\n\n  schema "Agent" do\n    has_many(:reports, App.Report, foreign_key: :agent_id)\n  end\nend',
+        'defmodule App.Agent do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          reports: [App.Report.t()]\n        }\n\n  schema "Agent" do\n    has_many(:reports, App.Report, foreign_key: :agent_id)\n  end\nend',
       )
     })
 
@@ -756,7 +758,7 @@ end`)
       const result = ectoSchemas([assignmentModel], 'App', allModels)
 
       expect(result).toBe(
-        'defmodule App.MissionAssignment do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          role: String.t(),\n          agent: App.Agent.t() | nil,\n          mission: App.Mission.t() | nil\n        }\n\n  schema "MissionAssignment" do\n    field(:role, :string)\n    field(:agent_id, :binary_id, source: :agentId)\n    field(:mission_id, :binary_id, source: :missionId)\n    belongs_to(:agent, App.Agent, foreign_key: :agent_id, define_field: false)\n    belongs_to(:mission, App.Mission, foreign_key: :mission_id, define_field: false)\n  end\nend',
+        'defmodule App.MissionAssignment do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          role: String.t(),\n          agent: App.Agent.t() | nil,\n          mission: App.Mission.t() | nil\n        }\n\n  schema "MissionAssignment" do\n    field(:role, :string)\n    field(:agent_id, :string, source: :agentId)\n    field(:mission_id, :string, source: :missionId)\n    belongs_to(:agent, App.Agent, foreign_key: :agent_id, define_field: false)\n    belongs_to(:mission, App.Mission, foreign_key: :mission_id, define_field: false)\n  end\nend',
       )
     })
   })
@@ -860,12 +862,12 @@ end`)
       expect(result).toBe(`defmodule App.Agent do
   use Ecto.Schema
 
-  @primary_key {:id, :binary_id, autogenerate: true}
-  @foreign_key_type :binary_id
+  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}
+  @foreign_key_type :string
   @timestamps_opts [type: App.PrismaDateTime, autogenerate: {App.PrismaDateTime, :autogenerate, []}]
 
   @type t :: %__MODULE__{
-          id: Ecto.UUID.t(),
+          id: String.t(),
           code_name: String.t(),
           active: boolean(),
           inserted_at: DateTime.t(),
@@ -956,7 +958,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.TypeTest do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          score: float(),\n          big_num: integer(),\n          price: Decimal.t(),\n          metadata: map(),\n          data: binary()\n        }\n\n  schema "TypeTest" do\n    field(:score, :float)\n    field(:big_num, :integer, source: :bigNum)\n    field(:price, :decimal)\n    field(:metadata, :map)\n    field(:data, :binary)\n  end\nend',
+        'defmodule App.TypeTest do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          score: float(),\n          big_num: integer(),\n          price: Decimal.t(),\n          metadata: map() | list() | String.t() | number() | boolean(),\n          data: binary()\n        }\n\n  schema "TypeTest" do\n    field(:score, :float)\n    field(:big_num, :integer, source: :bigNum)\n    field(:price, :decimal)\n    field(:metadata, App.PrismaJson)\n    field(:data, :binary)\n  end\nend',
       )
     })
 
@@ -982,7 +984,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.TypeTest do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          score: float(),\n          big_num: integer(),\n          price: Decimal.t(),\n          metadata: map(),\n          data: binary()\n        }\n\n  schema "TypeTest" do\n    field(:score, :float)\n    field(:big_num, :integer, source: :bigNum)\n    field(:price, :decimal)\n    field(:metadata, :map)\n    field(:data, :binary)\n  end\nend',
+        'defmodule App.TypeTest do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          score: float(),\n          big_num: integer(),\n          price: Decimal.t(),\n          metadata: map() | list() | String.t() | number() | boolean(),\n          data: binary()\n        }\n\n  schema "TypeTest" do\n    field(:score, :float)\n    field(:big_num, :integer, source: :bigNum)\n    field(:price, :decimal)\n    field(:metadata, App.PrismaJson)\n    field(:data, :binary)\n  end\nend',
       )
     })
   })
@@ -1017,7 +1019,7 @@ end`)
       const result = ectoSchemas([model], 'App', undefined, enums)
 
       expect(result).toBe(
-        'defmodule App.User do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          name: String.t(),\n          role: atom()\n        }\n\n  schema "User" do\n    field(:name, :string)\n    field(:role, Ecto.Enum, values: [:ADMIN, :USER])\n  end\nend',
+        'defmodule App.User do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          name: String.t(),\n          role: atom()\n        }\n\n  schema "User" do\n    field(:name, :string)\n    field(:role, Ecto.Enum, values: [:ADMIN, :USER])\n  end\nend',
       )
     })
 
@@ -1049,7 +1051,7 @@ end`)
       const result = ectoSchemas([model], 'App', undefined, enums)
 
       expect(result).toBe(
-        'defmodule App.User do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          role: atom() | nil\n        }\n\n  schema "User" do\n    field(:role, Ecto.Enum, values: [:ADMIN, :USER])\n  end\nend',
+        'defmodule App.User do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          role: atom() | nil\n        }\n\n  schema "User" do\n    field(:role, Ecto.Enum, values: [:ADMIN, :USER])\n  end\nend',
       )
     })
   })
@@ -1075,7 +1077,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.User do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          name: String.t(),\n          bio: String.t() | nil,\n          age: integer() | nil\n        }\n\n  schema "User" do\n    field(:name, :string)\n    field(:bio, :string)\n    field(:age, :integer)\n  end\nend',
+        'defmodule App.User do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          name: String.t(),\n          bio: String.t() | nil,\n          age: integer() | nil\n        }\n\n  schema "User" do\n    field(:name, :string)\n    field(:bio, :string)\n    field(:age, :integer)\n  end\nend',
       )
     })
   })
@@ -1206,17 +1208,17 @@ end`)
   @primary_key false
 
   @type t :: %__MODULE__{
-          follower_id: Ecto.UUID.t(),
-          following_id: Ecto.UUID.t(),
+          follower_id: String.t(),
+          following_id: String.t(),
           follower: App.User.t() | nil,
           following: App.User.t() | nil
         }
 
   schema "Follow" do
-    field(:follower_id, :binary_id, primary_key: true, source: :followerId)
-    field(:following_id, :binary_id, primary_key: true, source: :followingId)
-    belongs_to(:follower, App.User, foreign_key: :follower_id, define_field: false, type: :binary_id)
-    belongs_to(:following, App.User, foreign_key: :following_id, define_field: false, type: :binary_id)
+    field(:follower_id, :string, primary_key: true, source: :followerId)
+    field(:following_id, :string, primary_key: true, source: :followingId)
+    belongs_to(:follower, App.User, foreign_key: :follower_id, define_field: false, type: :string)
+    belongs_to(:following, App.User, foreign_key: :following_id, define_field: false, type: :string)
   end
 end`)
     })
@@ -1303,7 +1305,7 @@ end`)
       const result = ectoSchemas([likeModel], 'App', allModels)
 
       expect(result).toBe(
-        'defmodule App.Like do\n  use Ecto.Schema\n\n  @primary_key false\n  @timestamps_opts [type: App.PrismaDateTime, autogenerate: {App.PrismaDateTime, :autogenerate, []}]\n\n  @type t :: %__MODULE__{\n          user_id: Ecto.UUID.t(),\n          post_id: Ecto.UUID.t(),\n          inserted_at: DateTime.t(),\n          user: App.User.t() | nil,\n          post: App.Post.t() | nil\n        }\n\n  schema "Like" do\n    field(:user_id, :binary_id, primary_key: true, source: :userId)\n    field(:post_id, :binary_id, primary_key: true, source: :postId)\n    belongs_to(:user, App.User, foreign_key: :user_id, define_field: false, type: :binary_id)\n    belongs_to(:post, App.Post, foreign_key: :post_id, define_field: false, type: :binary_id)\n    timestamps(inserted_at_source: :createdAt, updated_at: false)\n  end\nend',
+        'defmodule App.Like do\n  use Ecto.Schema\n\n  @primary_key false\n  @timestamps_opts [type: App.PrismaDateTime, autogenerate: {App.PrismaDateTime, :autogenerate, []}]\n\n  @type t :: %__MODULE__{\n          user_id: String.t(),\n          post_id: String.t(),\n          inserted_at: DateTime.t(),\n          user: App.User.t() | nil,\n          post: App.Post.t() | nil\n        }\n\n  schema "Like" do\n    field(:user_id, :string, primary_key: true, source: :userId)\n    field(:post_id, :string, primary_key: true, source: :postId)\n    belongs_to(:user, App.User, foreign_key: :user_id, define_field: false, type: :string)\n    belongs_to(:post, App.Post, foreign_key: :post_id, define_field: false, type: :string)\n    timestamps(inserted_at_source: :createdAt, updated_at: false)\n  end\nend',
       )
     })
 
@@ -1396,7 +1398,7 @@ end`)
       const result = ectoSchemas([likeModel], 'App', allModels)
 
       expect(result).toBe(
-        'defmodule App.Like do\n  use Ecto.Schema\n\n  @primary_key false\n\n  @type t :: %__MODULE__{\n          user_id: Ecto.UUID.t(),\n          post_id: Ecto.UUID.t(),\n          user: App.User.t() | nil,\n          post: App.Post.t() | nil\n        }\n\n  schema "Like" do\n    field(:user_id, :binary_id, primary_key: true)\n    field(:post_id, :binary_id, primary_key: true)\n    belongs_to(:user, App.User, foreign_key: :user_id, define_field: false, type: :binary_id)\n    belongs_to(:post, App.Post, foreign_key: :post_id, define_field: false, type: :binary_id)\n  end\nend',
+        'defmodule App.Like do\n  use Ecto.Schema\n\n  @primary_key false\n\n  @type t :: %__MODULE__{\n          user_id: String.t(),\n          post_id: String.t(),\n          user: App.User.t() | nil,\n          post: App.Post.t() | nil\n        }\n\n  schema "Like" do\n    field(:user_id, :string, primary_key: true)\n    field(:post_id, :string, primary_key: true)\n    belongs_to(:user, App.User, foreign_key: :user_id, define_field: false, type: :string)\n    belongs_to(:post, App.Post, foreign_key: :post_id, define_field: false, type: :string)\n  end\nend',
       )
     })
 
@@ -1463,7 +1465,7 @@ end`)
       const userResult = ectoSchemas([userModel], 'App', allModels)
 
       expect(userResult).toBe(
-        'defmodule App.User do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          followers: [App.Follow.t()],\n          following: [App.Follow.t()]\n        }\n\n  schema "User" do\n    has_many(:followers, App.Follow, foreign_key: :following_id)\n    has_many(:following, App.Follow, foreign_key: :follower_id)\n  end\nend',
+        'defmodule App.User do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          followers: [App.Follow.t()],\n          following: [App.Follow.t()]\n        }\n\n  schema "User" do\n    has_many(:followers, App.Follow, foreign_key: :following_id)\n    has_many(:following, App.Follow, foreign_key: :follower_id)\n  end\nend',
       )
     })
   })
@@ -1488,7 +1490,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.UserProfile do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          bio: String.t()\n        }\n\n  schema "user_profiles" do\n    field(:bio, :string)\n  end\nend',
+        'defmodule App.UserProfile do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          bio: String.t()\n        }\n\n  schema "user_profiles" do\n    field(:bio, :string)\n  end\nend',
       )
     })
 
@@ -1510,7 +1512,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.UserProfile do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          bio: String.t()\n        }\n\n  schema "UserProfile" do\n    field(:bio, :string)\n  end\nend',
+        'defmodule App.UserProfile do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          bio: String.t()\n        }\n\n  schema "UserProfile" do\n    field(:bio, :string)\n  end\nend',
       )
     })
   })
@@ -1534,7 +1536,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.User do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          first_name: String.t()\n        }\n\n  schema "User" do\n    field(:first_name, :string)\n  end\nend',
+        'defmodule App.User do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          first_name: String.t()\n        }\n\n  schema "User" do\n    field(:first_name, :string)\n  end\nend',
       )
     })
 
@@ -1556,7 +1558,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.User do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          first_name: String.t()\n        }\n\n  schema "User" do\n    field(:first_name, :string, source: :fname)\n  end\nend',
+        'defmodule App.User do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          first_name: String.t()\n        }\n\n  schema "User" do\n    field(:first_name, :string, source: :fname)\n  end\nend',
       )
     })
 
@@ -1578,7 +1580,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.User do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          display_name: String.t()\n        }\n\n  schema "User" do\n    field(:display_name, :string, source: :display_nm)\n  end\nend',
+        'defmodule App.User do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          display_name: String.t()\n        }\n\n  schema "User" do\n    field(:display_name, :string, source: :display_nm)\n  end\nend',
       )
     })
   })
@@ -1603,7 +1605,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.Post do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          tags: [String.t()],\n          scores: [integer()]\n        }\n\n  schema "Post" do\n    field(:tags, {:array, :string})\n    field(:scores, {:array, :integer})\n  end\nend',
+        'defmodule App.Post do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          tags: [String.t()],\n          scores: [integer()]\n        }\n\n  schema "Post" do\n    field(:tags, {:array, :string})\n    field(:scores, {:array, :integer})\n  end\nend',
       )
     })
 
@@ -1626,7 +1628,7 @@ end`)
       const result = ectoSchemas([model], 'App')
 
       expect(result).toBe(
-        'defmodule App.Post do\n  use Ecto.Schema\n\n  @primary_key {:id, :binary_id, autogenerate: true}\n  @foreign_key_type :binary_id\n\n  @type t :: %__MODULE__{\n          id: Ecto.UUID.t(),\n          tags: [String.t()],\n          scores: [integer()]\n        }\n\n  schema "Post" do\n    field(:tags, {:array, :string})\n    field(:scores, {:array, :integer})\n  end\nend',
+        'defmodule App.Post do\n  use Ecto.Schema\n\n  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}\n  @foreign_key_type :string\n\n  @type t :: %__MODULE__{\n          id: String.t(),\n          tags: [String.t()],\n          scores: [integer()]\n        }\n\n  schema "Post" do\n    field(:tags, {:array, :string})\n    field(:scores, {:array, :integer})\n  end\nend',
       )
     })
   })
@@ -1778,7 +1780,7 @@ model VerificationToken {
 })
 
 describe('uuid v7 primary key', () => {
-  it('generates Ecto.UUID with autogenerate version 7', () => {
+  it('generates a string key that Ecto.UUID fills with version 7', () => {
     const model = makeModel({
       name: 'Event',
       fields: [
@@ -1796,11 +1798,11 @@ describe('uuid v7 primary key', () => {
     expect(ectoSchemas([model], 'App')).toBe(`defmodule App.Event do
   use Ecto.Schema
 
-  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7]}
-  @foreign_key_type :binary_id
+  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, [[version: 7]]}}
+  @foreign_key_type :string
 
   @type t :: %__MODULE__{
-          id: Ecto.UUID.t(),
+          id: String.t(),
           name: String.t()
         }
 
@@ -1811,8 +1813,526 @@ end`)
   })
 })
 
+describe('uuid primary key by column type', () => {
+  it('keeps a uuid() key of a text column as the string Prisma Client writes', () => {
+    const { models } = datamodelOf(
+      getDMMF({
+        datamodel: `datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id    String  @id @default(uuid())
+  email String? @unique
+  posts Post[]
+}
+
+model Post {
+  id       String @id @default(uuid(7)) @map("post_id")
+  authorId String
+  author   User   @relation(fields: [authorId], references: [id])
+}`,
+      }),
+    )
+
+    expect(ectoSchemas(models, 'App')).toBe(`defmodule App.User do
+  use Ecto.Schema
+
+  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}
+  @foreign_key_type :string
+
+  @type t :: %__MODULE__{
+          id: String.t(),
+          email: String.t() | nil,
+          posts: [App.Post.t()]
+        }
+
+  schema "User" do
+    field(:email, :string)
+    has_many(:posts, App.Post, foreign_key: :author_id)
+  end
+end
+
+defmodule App.Post do
+  use Ecto.Schema
+
+  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, [[version: 7]]}, source: :post_id}
+  @foreign_key_type :string
+
+  @type t :: %__MODULE__{
+          id: String.t(),
+          author: App.User.t() | nil
+        }
+
+  schema "Post" do
+    field(:author_id, :string, source: :authorId)
+    belongs_to(:author, App.User, foreign_key: :author_id, define_field: false)
+  end
+end`)
+  })
+
+  it('keeps a uuid() key of a @db.Uuid column as the binary Ecto.UUID dumps', () => {
+    const { models } = datamodelOf(
+      getDMMF({
+        datamodel: `datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id    String @id @default(uuid()) @db.Uuid
+  posts Post[]
+}
+
+model Post {
+  id       String @id @default(uuid(7)) @db.Uuid
+  authorId String @db.Uuid
+  author   User   @relation(fields: [authorId], references: [id])
+}`,
+      }),
+    )
+
+    expect(ectoSchemas(models, 'App')).toBe(`defmodule App.User do
+  use Ecto.Schema
+
+  @primary_key {:id, :binary_id, autogenerate: true}
+  @foreign_key_type :binary_id
+
+  @type t :: %__MODULE__{
+          id: Ecto.UUID.t(),
+          posts: [App.Post.t()]
+        }
+
+  schema "User" do
+    has_many(:posts, App.Post, foreign_key: :author_id)
+  end
+end
+
+defmodule App.Post do
+  use Ecto.Schema
+
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7]}
+  @foreign_key_type :binary_id
+
+  @type t :: %__MODULE__{
+          id: Ecto.UUID.t(),
+          author: App.User.t() | nil
+        }
+
+  schema "Post" do
+    field(:author_id, :binary_id, source: :authorId)
+    belongs_to(:author, App.User, foreign_key: :author_id, define_field: false)
+  end
+end`)
+  })
+
+  it('types each foreign key by the key it references, text or @db.Uuid', () => {
+    const { models } = datamodelOf(
+      getDMMF({
+        datamodel: `datasource db {
+  provider = "postgresql"
+}
+
+model Account {
+  id    String @id @default(uuid()) @db.Uuid @map("account_id")
+  notes Note[]
+}
+
+model Note {
+  id        String  @id @default(uuid())
+  accountId String  @db.Uuid
+  account   Account @relation(fields: [accountId], references: [id])
+  marks     Mark[]
+}
+
+model Mark {
+  id     String @id @default(uuid()) @db.Uuid
+  noteId String
+  note   Note   @relation(fields: [noteId], references: [id])
+}`,
+      }),
+    )
+
+    expect(ectoSchemas(models, 'App')).toBe(`defmodule App.Account do
+  use Ecto.Schema
+
+  @primary_key {:id, :binary_id, autogenerate: true, source: :account_id}
+  @foreign_key_type :binary_id
+
+  @type t :: %__MODULE__{
+          id: Ecto.UUID.t(),
+          notes: [App.Note.t()]
+        }
+
+  schema "Account" do
+    has_many(:notes, App.Note, foreign_key: :account_id)
+  end
+end
+
+defmodule App.Note do
+  use Ecto.Schema
+
+  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}
+  @foreign_key_type :string
+
+  @type t :: %__MODULE__{
+          id: String.t(),
+          account: App.Account.t() | nil,
+          marks: [App.Mark.t()]
+        }
+
+  schema "Note" do
+    field(:account_id, :binary_id, source: :accountId)
+    belongs_to(:account, App.Account, foreign_key: :account_id, define_field: false, type: :binary_id)
+    has_many(:marks, App.Mark, foreign_key: :note_id)
+  end
+end
+
+defmodule App.Mark do
+  use Ecto.Schema
+
+  @primary_key {:id, :binary_id, autogenerate: true}
+  @foreign_key_type :binary_id
+
+  @type t :: %__MODULE__{
+          id: Ecto.UUID.t(),
+          note: App.Note.t() | nil
+        }
+
+  schema "Mark" do
+    field(:note_id, :string, source: :noteId)
+    belongs_to(:note, App.Note, foreign_key: :note_id, define_field: false, type: :string)
+  end
+end`)
+  })
+
+  it('types a String @db.Uuid field that Ecto does not generate as Ecto.UUID', () => {
+    const { models } = datamodelOf(
+      getDMMF({
+        datamodel: `datasource db {
+  provider = "postgresql"
+}
+
+model Watchlist {
+  id     String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  token  String  @unique @db.Uuid
+  audits Audit[]
+  shares Share[]
+}
+
+model Audit {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  watchlistId String    @db.Uuid
+  actorId     String?   @db.Uuid
+  traceIds    String[]  @db.Uuid
+  tenantId    String    @default("8f1d3b4a-2c6e-4f7a-9b0c-1d2e3f4a5b6c") @db.Uuid
+  requestId   String    @default(uuid()) @db.Uuid
+  label       String
+  watchlist   Watchlist @relation(fields: [watchlistId], references: [id])
+}
+
+model Share {
+  id        Int       @id @default(autoincrement())
+  token     String    @db.Uuid
+  watchlist Watchlist @relation(fields: [token], references: [token])
+}`,
+      }),
+    )
+
+    expect(ectoSchemas(models, 'App')).toBe(`defmodule App.Watchlist do
+  use Ecto.Schema
+
+  @primary_key false
+
+  @type t :: %__MODULE__{
+          id: Ecto.UUID.t(),
+          token: Ecto.UUID.t(),
+          audits: [App.Audit.t()],
+          shares: [App.Share.t()]
+        }
+
+  schema "Watchlist" do
+    field(:id, Ecto.UUID, primary_key: true, read_after_writes: true)
+    field(:token, Ecto.UUID)
+    has_many(:audits, App.Audit, foreign_key: :watchlist_id, references: :id)
+    has_many(:shares, App.Share, foreign_key: :token, references: :token)
+  end
+end
+
+defmodule App.Audit do
+  use Ecto.Schema
+
+  @primary_key {:id, Ecto.UUID, autogenerate: [version: 7]}
+  @foreign_key_type :binary_id
+
+  @type t :: %__MODULE__{
+          id: Ecto.UUID.t(),
+          actor_id: Ecto.UUID.t() | nil,
+          trace_ids: [Ecto.UUID.t()],
+          tenant_id: Ecto.UUID.t(),
+          request_id: Ecto.UUID.t(),
+          label: String.t(),
+          watchlist: App.Watchlist.t() | nil
+        }
+
+  schema "Audit" do
+    field(:actor_id, Ecto.UUID, source: :actorId)
+    field(:trace_ids, {:array, Ecto.UUID}, source: :traceIds)
+    field(:tenant_id, Ecto.UUID, default: "8f1d3b4a-2c6e-4f7a-9b0c-1d2e3f4a5b6c", source: :tenantId)
+    field(:request_id, Ecto.UUID, autogenerate: {Ecto.UUID, :generate, []}, source: :requestId)
+    field(:label, :string)
+    field(:watchlist_id, Ecto.UUID, source: :watchlistId)
+    belongs_to(:watchlist, App.Watchlist, foreign_key: :watchlist_id, define_field: false, type: Ecto.UUID)
+  end
+end
+
+defmodule App.Share do
+  use Ecto.Schema
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          watchlist: App.Watchlist.t() | nil
+        }
+
+  schema "Share" do
+    belongs_to(:watchlist, App.Watchlist, foreign_key: :token, type: Ecto.UUID, references: :token)
+  end
+end`)
+  })
+
+  it('writes the default of a @db.Uuid field as the 36 characters Ecto.UUID dumps, or leaves it to the database', () => {
+    const { models } = datamodelOf(
+      getDMMF({
+        datamodel: `datasource db {
+  provider = "postgresql"
+}
+
+model Tenant {
+  id      Int    @id @default(autoincrement())
+  compact String @default("8F1D3B4A2C6E4F7A9B0C1D2E3F4A5B6C") @db.Uuid
+  braced  String @default("{8f1d3b4a-2c6e-4f7a-9b0c-1d2e3f4a5b6c}") @db.Uuid
+  other   String @default("not-a-uuid") @db.Uuid
+}`,
+      }),
+    )
+
+    expect(ectoSchemas(models, 'App')).toBe(`defmodule App.Tenant do
+  use Ecto.Schema
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          compact: Ecto.UUID.t(),
+          braced: Ecto.UUID.t(),
+          other: Ecto.UUID.t()
+        }
+
+  schema "Tenant" do
+    field(:compact, Ecto.UUID, default: "8f1d3b4a-2c6e-4f7a-9b0c-1d2e3f4a5b6c")
+    field(:braced, Ecto.UUID, default: "8f1d3b4a-2c6e-4f7a-9b0c-1d2e3f4a5b6c")
+    field(:other, Ecto.UUID)
+  end
+end`)
+  })
+
+  it('keeps a uuid() key of a SQL Server @db.UniqueIdentifier column as :binary_id', () => {
+    const { models } = datamodelOf(
+      getDMMF({
+        datamodel: `datasource db {
+  provider = "sqlserver"
+}
+
+model User {
+  id   String @id @default(uuid()) @db.UniqueIdentifier
+  name String
+}`,
+      }),
+    )
+
+    expect(ectoSchemas(models, 'App')).toBe(`defmodule App.User do
+  use Ecto.Schema
+
+  @primary_key {:id, :binary_id, autogenerate: true}
+  @foreign_key_type :binary_id
+
+  @type t :: %__MODULE__{
+          id: Ecto.UUID.t(),
+          name: String.t()
+        }
+
+  schema "User" do
+    field(:name, :string)
+  end
+end`)
+  })
+})
+
+describe('SQL Server uniqueidentifier columns', () => {
+  const schemasOf = (body: string) =>
+    ectoSchemas(
+      datamodelOf(getDMMF({ datamodel: `datasource db {\n  provider = "sqlserver"\n}\n${body}` }))
+        .models,
+      'App',
+    )
+
+  // Tds returns a uniqueidentifier as 16 bytes in SQL Server's order, which Tds.Ecto.UUID loads
+  // and dumps: a :string field would hold the raw bytes. :binary_id dumps them too, but casts any
+  // binary, so a malformed GUID would pass the changeset and raise at insert.
+  it('makes a field that is not a key Tds.Ecto.UUID', () => {
+    expect(
+      schemasOf(`
+model Share {
+  id     Int     @id @default(autoincrement())
+  token  String  @unique @db.UniqueIdentifier
+  spare  String? @db.UniqueIdentifier
+  fixed  String  @default("8F1D3B4A2C6E4F7A9B0C1D2E3F4A5B6C") @db.UniqueIdentifier
+  made   String  @default(dbgenerated("newid()")) @db.UniqueIdentifier
+  random String  @default(uuid()) @db.UniqueIdentifier
+  timed  String  @default(uuid(7)) @db.UniqueIdentifier
+}`),
+    ).toBe(`defmodule App.Share do
+  use Ecto.Schema
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          token: Ecto.UUID.t(),
+          spare: Ecto.UUID.t() | nil,
+          fixed: Ecto.UUID.t(),
+          made: Ecto.UUID.t(),
+          random: Ecto.UUID.t(),
+          timed: Ecto.UUID.t()
+        }
+
+  schema "Share" do
+    field(:token, Tds.Ecto.UUID)
+    field(:spare, Tds.Ecto.UUID)
+    field(:fixed, Tds.Ecto.UUID, default: "8f1d3b4a-2c6e-4f7a-9b0c-1d2e3f4a5b6c")
+    field(:made, Tds.Ecto.UUID, read_after_writes: true)
+    field(:random, Tds.Ecto.UUID, autogenerate: {Ecto.UUID, :generate, []})
+    field(:timed, Tds.Ecto.UUID, autogenerate: {Ecto.UUID, :generate, [[version: 7]]})
+  end
+end`)
+  })
+
+  // Ecto.UUID would dump the key in text order while its foreign keys, :binary_id, dump it in
+  // SQL Server's: a child row would fail its foreign key.
+  it('makes a uuid(7) key Tds.Ecto.UUID, dumped as its :binary_id foreign keys are', () => {
+    const code = schemasOf(`
+model Event {
+  id    String  @id @default(uuid(7)) @db.UniqueIdentifier
+  notes Note[]
+}
+
+model Note {
+  id      Int    @id @default(autoincrement())
+  eventId String @db.UniqueIdentifier
+  event   Event  @relation(fields: [eventId], references: [id])
+}`)
+    expect(code).toContain(
+      '  @primary_key {:id, Tds.Ecto.UUID, autogenerate: {Ecto.UUID, :generate, [[version: 7]]}}\n  @foreign_key_type :binary_id\n',
+    )
+    expect(code).toContain('    field(:event_id, :binary_id, source: :eventId)\n')
+    expect(code).toContain(
+      '    belongs_to(:event, App.Event, foreign_key: :event_id, define_field: false, type: :binary_id)\n',
+    )
+  })
+
+  it('makes a key Ecto does not make, a part of a compound key and their foreign keys :binary_id', () => {
+    const code = schemasOf(`
+model Device {
+  id     String  @id @default(dbgenerated("newid()")) @db.UniqueIdentifier
+  serial String  @unique @db.UniqueIdentifier
+  ports  Port[]
+  plugs  Plug[]
+}
+
+model Port {
+  deviceId String @db.UniqueIdentifier
+  number   Int
+  device   Device @relation(fields: [deviceId], references: [id])
+
+  @@id([deviceId, number])
+}
+
+model Plug {
+  id     Int    @id @default(autoincrement())
+  serial String @db.UniqueIdentifier
+  device Device @relation(fields: [serial], references: [serial])
+}`)
+    expect(code).not.toContain(':string')
+    expect(code).toContain('field(:id, :binary_id, primary_key: true, read_after_writes: true)')
+    expect(code).toContain('field(:serial, :binary_id)')
+    expect(code).toContain('field(:device_id, :binary_id, primary_key: true, source: :deviceId)')
+    expect(code).toContain('foreign_key: :serial, type: :binary_id, references: :serial')
+  })
+
+  it('keeps the fields of a compound foreign key and the fields it references :binary_id', () => {
+    expect(
+      schemasOf(`
+model Rack {
+  id    Int    @id @default(autoincrement())
+  site  String @db.UniqueIdentifier
+  slot  String @db.UniqueIdentifier
+  label String @db.UniqueIdentifier
+  cards Card[]
+
+  @@unique([site, slot])
+}
+
+model Card {
+  id     Int    @id @default(autoincrement())
+  site   String @db.UniqueIdentifier
+  slot   String @db.UniqueIdentifier
+  serial String @db.UniqueIdentifier
+  rack   Rack   @relation(fields: [site, slot], references: [site, slot])
+}`),
+    ).toBe(`defmodule App.Rack do
+  use Ecto.Schema
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          site: Ecto.UUID.t(),
+          slot: Ecto.UUID.t(),
+          label: Ecto.UUID.t()
+        }
+
+  schema "Rack" do
+    field(:site, :binary_id)
+    field(:slot, :binary_id)
+    field(:label, Tds.Ecto.UUID)
+  end
+end
+
+defmodule App.Card do
+  use Ecto.Schema
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          site: Ecto.UUID.t(),
+          slot: Ecto.UUID.t(),
+          serial: Ecto.UUID.t()
+        }
+
+  schema "Card" do
+    field(:site, :binary_id)
+    field(:slot, :binary_id)
+    field(:serial, Tds.Ecto.UUID)
+  end
+end`)
+  })
+})
+
 describe('ulid primary key', () => {
-  it('generates Ecto.ULID with autogenerate and module foreign key types', () => {
+  // Prisma keeps a ulid() key in a text column as its 26 characters; Ecto.ULID would dump 16 bytes.
+  it('makes a ulid() key a string generated by Ecto.ULID, with string foreign keys', () => {
     const ticket = makeModel({
       name: 'Ticket',
       fields: [
@@ -1858,11 +2378,11 @@ describe('ulid primary key', () => {
     expect(ectoSchemas([ticket], 'App', [ticket, stub])).toBe(`defmodule App.Ticket do
   use Ecto.Schema
 
-  @primary_key {:id, Ecto.ULID, autogenerate: true}
-  @foreign_key_type Ecto.ULID
+  @primary_key {:id, :string, autogenerate: {Ecto.ULID, :generate, []}}
+  @foreign_key_type :string
 
   @type t :: %__MODULE__{
-          id: Ecto.ULID.t(),
+          id: String.t(),
           label: String.t(),
           stubs: [App.Stub.t()]
         }
@@ -1876,17 +2396,98 @@ end`)
     expect(ectoSchemas([stub], 'App', [ticket, stub])).toBe(`defmodule App.Stub do
   use Ecto.Schema
 
-  @primary_key {:id, :binary_id, autogenerate: true}
-  @foreign_key_type :binary_id
+  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}
+  @foreign_key_type :string
 
   @type t :: %__MODULE__{
-          id: Ecto.UUID.t(),
+          id: String.t(),
           ticket: App.Ticket.t() | nil
         }
 
   schema "Stub" do
-    field(:ticket_id, Ecto.ULID, source: :ticketId)
-    belongs_to(:ticket, App.Ticket, foreign_key: :ticket_id, define_field: false, type: Ecto.ULID)
+    field(:ticket_id, :string, source: :ticketId)
+    belongs_to(:ticket, App.Ticket, foreign_key: :ticket_id, define_field: false)
+  end
+end`)
+  })
+  it('types the foreign key of an integer-keyed model that points at a ulid() key as :string', () => {
+    const ticket = makeModel({
+      name: 'Ticket',
+      fields: [
+        makeField({
+          name: 'id',
+          type: 'String',
+          isId: true,
+          hasDefaultValue: true,
+          default: { name: 'ulid', args: [] },
+        }),
+      ],
+    })
+    const stub = makeModel({
+      name: 'Stub',
+      fields: [
+        makeField({
+          name: 'id',
+          type: 'Int',
+          isId: true,
+          hasDefaultValue: true,
+          default: { name: 'autoincrement', args: [] },
+        }),
+        makeField({ name: 'ticketId', type: 'String', isReadOnly: true }),
+        makeField({
+          name: 'ticket',
+          type: 'Ticket',
+          kind: 'object',
+          relationName: 'StubToTicket',
+          relationFromFields: ['ticketId'],
+          relationToFields: ['id'],
+        }),
+      ],
+    })
+
+    expect(ectoSchemas([stub], 'App', [ticket, stub])).toBe(`defmodule App.Stub do
+  use Ecto.Schema
+
+  @primary_key {:id, :id, autogenerate: true}
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          ticket: App.Ticket.t() | nil
+        }
+
+  schema "Stub" do
+    field(:ticket_id, :string, source: :ticketId)
+    belongs_to(:ticket, App.Ticket, foreign_key: :ticket_id, define_field: false, type: :string)
+  end
+end`)
+  })
+
+  it('keeps the column of a @map-ped ulid() key as its :source', () => {
+    const ticket = makeModel({
+      name: 'Ticket',
+      fields: [
+        makeField({
+          name: 'id',
+          dbName: 'ticket_id',
+          type: 'String',
+          isId: true,
+          hasDefaultValue: true,
+          default: { name: 'ulid', args: [] },
+        }),
+      ],
+    })
+
+    expect(ectoSchemas([ticket], 'App', [ticket])).toBe(`defmodule App.Ticket do
+  use Ecto.Schema
+
+  @primary_key {:id, :string, autogenerate: {Ecto.ULID, :generate, []}, source: :ticket_id}
+  @foreign_key_type :string
+
+  @type t :: %__MODULE__{
+          id: String.t()
+        }
+
+  schema "Ticket" do
   end
 end`)
   })
@@ -1912,11 +2513,11 @@ describe('@map-ped primary key', () => {
     expect(ectoSchemas([model], 'App')).toBe(`defmodule App.Device do
   use Ecto.Schema
 
-  @primary_key {:id, :binary_id, autogenerate: true, source: :device_id}
-  @foreign_key_type :binary_id
+  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}, source: :device_id}
+  @foreign_key_type :string
 
   @type t :: %__MODULE__{
-          id: Ecto.UUID.t(),
+          id: String.t(),
           name: String.t()
         }
 
@@ -1971,11 +2572,11 @@ describe('implicit many-to-many', () => {
     expect(ectoSchemas([post], 'App', [post, tag])).toBe(`defmodule App.Post do
   use Ecto.Schema
 
-  @primary_key {:id, :binary_id, autogenerate: true}
-  @foreign_key_type :binary_id
+  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}
+  @foreign_key_type :string
 
   @type t :: %__MODULE__{
-          id: Ecto.UUID.t(),
+          id: String.t(),
           tags: [App.Tag.t()]
         }
 
@@ -1987,11 +2588,11 @@ end`)
     expect(ectoSchemas([tag], 'App', [post, tag])).toBe(`defmodule App.Tag do
   use Ecto.Schema
 
-  @primary_key {:id, :binary_id, autogenerate: true}
-  @foreign_key_type :binary_id
+  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}
+  @foreign_key_type :string
 
   @type t :: %__MODULE__{
-          id: Ecto.UUID.t(),
+          id: String.t(),
           posts: [App.Post.t()]
         }
 
@@ -2076,12 +2677,13 @@ describe('ectoTypeToTypespec', () => {
     ['float', 'float()'],
     ['boolean', 'boolean()'],
     ['binary_id', 'Ecto.UUID.t()'],
-    ['Ecto.ULID', 'Ecto.ULID.t()'],
+    ['Ecto.UUID', 'Ecto.UUID.t()'],
     ['naive_datetime', 'NaiveDateTime.t()'],
     ['utc_datetime', 'DateTime.t()'],
     ['decimal', 'Decimal.t()'],
     ['map', 'map()'],
     ['binary', 'binary()'],
+    ['App.PrismaJson', 'map() | list() | String.t() | number() | boolean()'],
     ['whatever', 'term()'],
   ] as const)('spells %s as %s', (ecto, typespec) => {
     expect(ectoTypeToTypespec(ecto)).toBe(typespec)
@@ -2089,18 +2691,27 @@ describe('ectoTypeToTypespec', () => {
 })
 
 // A Json `@default` arrives as JSON text and has to come out as an Elixir literal, escapes and
-// all - `#{}` most of all, which Elixir would otherwise interpolate at compile time. Ecto's
-// `:map` only accepts a map, so an array or scalar default stays a database-level concern.
+// all - `#{}` most of all, which Elixir would otherwise interpolate at compile time. PrismaJson
+// takes any JSON value, so an array or a scalar is a default as an object is; JSON null is no
+// default at all.
 describe('Json defaults', () => {
   it.each([
-    ['{"a":1}', '    field(:meta, :map, default: %{"a" => 1})'],
+    ['{"a":1}', '    field(:meta, App.PrismaJson, default: %{"a" => 1})'],
     [
       '{"nested":{"k":[1,"two",null,true,false]}}',
-      '    field(:meta, :map, default: %{"nested" => %{"k" => [1, "two", nil, true, false]}})',
+      '    field(:meta, App.PrismaJson, default: %{"nested" => %{"k" => [1, "two", nil, true, false]}})',
     ],
-    ['{"k":"a\\"b\\n#{x}\\r"}', '    field(:meta, :map, default: %{"k" => "a\\"b\\n\\#{x}\\r"})'],
-    ['[1,2]', '    field(:meta, :map)'],
-    ['42', '    field(:meta, :map)'],
+    [
+      '{"k":"a\\"b\\n#{x}\\r"}',
+      '    field(:meta, App.PrismaJson, default: %{"k" => "a\\"b\\n\\#{x}\\r"})',
+    ],
+    ['[]', '    field(:meta, App.PrismaJson, default: [])'],
+    ['[1,2]', '    field(:meta, App.PrismaJson, default: [1, 2])'],
+    ['42', '    field(:meta, App.PrismaJson, default: 42)'],
+    ['"quoted"', '    field(:meta, App.PrismaJson, default: "quoted")'],
+    ['1e21', '    field(:meta, App.PrismaJson, default: 1.0e21)'],
+    ['[0.0000001,2.5e-8]', '    field(:meta, App.PrismaJson, default: [1.0e-7, 2.5e-8])'],
+    ['null', '    field(:meta, App.PrismaJson)'],
   ])('renders the default %s', (json, expected) => {
     const models = [
       makeModel({
@@ -2113,6 +2724,205 @@ describe('Json defaults', () => {
     ]
     const lines = ectoSchemas(models, 'App', models).split('\n')
     expect(lines.find((line) => line.includes(':meta'))).toBe(expected)
+  })
+})
+
+// A Json column holds any JSON value, and Ecto's :map loads an object only: a row Prisma Client
+// wrote with an array in it raised `cannot load [] as type :map`.
+describe('ectoJsonType', () => {
+  it('declares a Json field with PrismaJson and types it as any JSON value', () => {
+    const model = makeModel({
+      name: 'SsoConnection',
+      fields: [
+        makeField({ name: 'id', type: 'Int', isId: true }),
+        makeField({
+          name: 'domainClaims',
+          type: 'Json',
+          hasDefaultValue: true,
+          default: '[]',
+        }),
+        makeField({ name: 'extra', type: 'Json', isRequired: false }),
+      ],
+    })
+
+    expect(ectoSchemas([model], 'App', [model])).toBe(`defmodule App.SsoConnection do
+  use Ecto.Schema
+
+  @primary_key false
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          domain_claims: map() | list() | String.t() | number() | boolean(),
+          extra: map() | list() | String.t() | number() | boolean() | nil
+        }
+
+  schema "SsoConnection" do
+    field(:id, :integer, primary_key: true)
+    field(:domain_claims, App.PrismaJson, default: [], source: :domainClaims)
+    field(:extra, App.PrismaJson)
+  end
+end`)
+  })
+
+  it.each(['postgresql', 'cockroachdb'])(
+    'on %s loads and sends any JSON value as it is',
+    (provider) => {
+      expect(ectoJsonType('App', provider)).toBe(`defmodule App.PrismaJson do
+  use Ecto.Type
+
+  defguardp is_json(value)
+            when is_map(value) or is_list(value) or is_binary(value) or is_number(value) or
+                   is_boolean(value)
+
+  @impl true
+  def type, do: :map
+
+  @impl true
+  def cast(value) when is_json(value), do: {:ok, value}
+  def cast(_), do: :error
+
+  @impl true
+  def load(value) when is_json(value), do: {:ok, value}
+  def load(_), do: :error
+
+  @impl true
+  def dump(value) when is_json(value), do: {:ok, value}
+  def dump(_), do: :error
+end`)
+    },
+  )
+
+  // Prisma's JSONB column has NUMERIC affinity on SQLite, which keeps the text 42 as an INTEGER,
+  // and ecto_sqlite3's :map loader refused it: the column is read as it is and decoded here.
+  it('on SQLite reads the column as it is and decodes the JSON text itself', () => {
+    expect(ectoJsonType('App', 'sqlite')).toBe(`defmodule App.PrismaJson do
+  use Ecto.Type
+
+  defguardp is_json(value)
+            when is_map(value) or is_list(value) or is_binary(value) or is_number(value) or
+                   is_boolean(value)
+
+  @impl true
+  def type, do: :any
+
+  @impl true
+  def cast(value) when is_json(value), do: {:ok, value}
+  def cast(_), do: :error
+
+  @impl true
+  def load(value) when is_number(value), do: {:ok, value}
+
+  def load(value) when is_binary(value) do
+    case Application.get_env(:ecto_sqlite3, :json_library, Jason).decode(value) do
+      {:ok, json} -> {:ok, json}
+      _ -> :error
+    end
+  end
+
+  def load(_), do: :error
+
+  @impl true
+  def dump(value) when is_json(value) do
+    case Application.get_env(:ecto_sqlite3, :json_library, Jason).encode(value) do
+      {:ok, text} -> {:ok, text}
+      _ -> :error
+    end
+  end
+
+  def dump(_), do: :error
+end`)
+  })
+
+  // MyXQL decodes a JSON column itself and the :map loader decoded a string again, which raised on
+  // "text"; MariaDB's JSON is text, which is decoded here.
+  it('on MySQL takes what MyXQL decoded and decodes the text MariaDB gives', () => {
+    expect(ectoJsonType('App', 'mysql')).toBe(`defmodule App.PrismaJson do
+  use Ecto.Type
+
+  defguardp is_json(value)
+            when is_map(value) or is_list(value) or is_binary(value) or is_number(value) or
+                   is_boolean(value)
+
+  @impl true
+  def type, do: :any
+
+  @impl true
+  def cast(value) when is_json(value), do: {:ok, value}
+  def cast(_), do: :error
+
+  @impl true
+  def load(value) when is_binary(value) do
+    case Application.get_env(:myxql, :json_library, Jason).decode(value) do
+      {:ok, json} -> {:ok, json}
+      _ -> {:ok, value}
+    end
+  end
+
+  def load(value) when is_json(value), do: {:ok, value}
+  def load(_), do: :error
+
+  @impl true
+  def dump(value) when is_json(value) do
+    case Application.get_env(:myxql, :json_library, Jason).encode(value) do
+      {:ok, text} -> {:ok, text}
+      _ -> :error
+    end
+  end
+
+  def dump(_), do: :error
+end`)
+  })
+
+  // The value alone cannot tell MySQL's decoded string from MariaDB's text: mysqlFlavor says which.
+  it('on MySQL never decodes a binary, and on MariaDB decodes every one, when mysqlFlavor says which', () => {
+    const load = (code: string) =>
+      code.slice(code.indexOf('  def load'), code.indexOf('  @impl true\n  def dump'))
+    expect(load(ectoJsonType('App', 'mysql', 'mysql')))
+      .toBe(`  def load(value) when is_json(value), do: {:ok, value}
+  def load(_), do: :error
+
+`)
+    expect(load(ectoJsonType('App', 'mysql', 'mariadb')))
+      .toBe(`  def load(value) when is_binary(value) do
+    case Application.get_env(:myxql, :json_library, Jason).decode(value) do
+      {:ok, json} -> {:ok, json}
+      _ -> :error
+    end
+  end
+
+  def load(value) when is_json(value), do: {:ok, value}
+  def load(_), do: :error
+
+`)
+    // Another provider's type is the same whatever mysqlFlavor says.
+    expect(ectoJsonType('App', 'sqlite', 'mysql')).toBe(ectoJsonType('App', 'sqlite'))
+    expect(ectoJsonType('App', 'postgresql', 'mariadb')).toBe(ectoJsonType('App', 'postgresql'))
+  })
+
+  it('names a model whose module is PrismaJson where the schema has a Json field', () => {
+    const json = makeModel({
+      name: 'PrismaJson',
+      fields: [
+        makeField({ name: 'id', type: 'Int', isId: true }),
+        makeField({ name: 'data', type: 'Json' }),
+      ],
+    })
+    const plain = makeModel({
+      name: 'PrismaJson',
+      fields: [makeField({ name: 'id', type: 'Int', isId: true })],
+    })
+
+    const upper = makeModel({ ...json, name: 'PrismaJSON' })
+
+    expect([ectoProblems([json]), ectoProblems([plain]), ectoProblems([upper])]).toStrictEqual([
+      [
+        'model PrismaJson: its module is the one the generator writes to keep a Json in; rename the model, or @@map it to its table under another name',
+      ],
+      [],
+      [
+        'model PrismaJSON: its module is the one the generator writes to keep a Json in; rename the model, or @@map it to its table under another name',
+      ],
+    ])
   })
 })
 
@@ -2295,11 +3105,11 @@ end`)
     expect(ectoSchemas([wishlist], 'App', models)).toBe(`defmodule App.Wishlist do
   use Ecto.Schema
 
-  @primary_key {:id, :binary_id, autogenerate: true}
-  @foreign_key_type :binary_id
+  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}
+  @foreign_key_type :string
 
   @type t :: %__MODULE__{
-          id: Ecto.UUID.t(),
+          id: String.t(),
           account: App.Account.t() | nil
         }
 
@@ -4066,5 +4876,175 @@ model TeamEmail {
     belongs_to(:team, App.Team, foreign_key: :team_id, define_field: false)
   end
 end`)
+  })
+})
+
+// Postgrex sends an inet column only from a %Postgrex.INET{}, where Prisma Client reads and writes
+// the address as text.
+describe('a String @db.Inet field', () => {
+  const login = makeModel({
+    name: 'Login',
+    fields: [
+      makeField({ name: 'id', type: 'Int', isId: true }),
+      makeField({ name: 'ip', type: 'String', isRequired: false, nativeType: ['Inet', []] }),
+    ],
+  })
+
+  it('is kept in PrismaInet, typed as the text of the address', () => {
+    expect(ectoSchemas([login], 'App', [login])).toBe(`defmodule App.Login do
+  use Ecto.Schema
+
+  @primary_key false
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          ip: String.t() | nil
+        }
+
+  schema "Login" do
+    field(:id, :integer, primary_key: true)
+    field(:ip, App.PrismaInet)
+  end
+end`)
+  })
+
+  it('writes PrismaInet, which dumps the text as a Postgrex.INET and loads it back as text', () => {
+    expect(ectoInetType('App')).toBe(`defmodule App.PrismaInet do
+  use Ecto.Type
+
+  @impl true
+  def type, do: :inet
+
+  @impl true
+  def cast(value) when is_binary(value) do
+    with {:ok, inet} <- parse(value), do: load(inet)
+  end
+
+  def cast(%{__struct__: Postgrex.INET} = inet) do
+    with {:ok, text} <- load(inet), do: cast(text)
+  end
+
+  def cast(_), do: :error
+
+  @impl true
+  def load(%{__struct__: Postgrex.INET, address: address, netmask: netmask}) do
+    case ntoa(address) do
+      :error -> :error
+      chars -> {:ok, text(chars, address, netmask)}
+    end
+  end
+
+  def load(_), do: :error
+
+  @impl true
+  def dump(value) when is_binary(value), do: parse(value)
+
+  def dump(%{__struct__: Postgrex.INET} = inet) do
+    with {:ok, text} <- load(inet), do: parse(text)
+  end
+
+  def dump(_), do: :error
+
+  defp parse(value) do
+    case String.split(value, "/", parts: 2) do
+      [address] ->
+        address(address, nil)
+
+      [address, netmask] ->
+        if netmask =~ ~r/\\A(0|[1-9][0-9]*)\\z/,
+          do: address(address, String.to_integer(netmask)),
+          else: :error
+    end
+  end
+
+  defp address(text, netmask) do
+    with true <- String.valid?(text),
+         false <- String.contains?(text, "%"),
+         {:ok, address} <- :inet.parse_strict_address(String.to_charlist(text)),
+         true <- netmask == nil or netmask in 0..host_bits(address) do
+      {:ok, %{__struct__: Postgrex.INET, address: address, netmask: netmask}}
+    else
+      _ -> :error
+    end
+  end
+
+  defp ntoa({0, 0, 0, 0, 0, 0, 0, word}) when word in 2..0xFFFF,
+    do: "::" <> String.downcase(Integer.to_string(word, 16))
+
+  defp ntoa(address) do
+    case :inet.ntoa(address) do
+      {:error, _} -> :error
+      chars -> to_string(chars)
+    end
+  end
+
+  defp text(text, address, netmask) do
+    if netmask in [nil, host_bits(address)], do: text, else: "#{text}/#{netmask}"
+  end
+
+  defp host_bits(address) when tuple_size(address) == 4, do: 32
+  defp host_bits(_), do: 128
+end`)
+  })
+
+  it('types a foreign key to an inet column as PrismaInet', () => {
+    const device = makeModel({
+      name: 'Device',
+      fields: [
+        makeField({ name: 'ip', type: 'String', isId: true, nativeType: ['Inet', []] }),
+        makeField({
+          name: 'pings',
+          type: 'Ping',
+          kind: 'object',
+          isList: true,
+          relationName: 'DeviceToPing',
+        }),
+      ],
+    })
+    const ping = makeModel({
+      name: 'Ping',
+      fields: [
+        makeField({ name: 'id', type: 'Int', isId: true }),
+        makeField({ name: 'deviceIp', type: 'String', nativeType: ['Inet', []], isReadOnly: true }),
+        makeField({
+          name: 'device',
+          type: 'Device',
+          kind: 'object',
+          relationName: 'DeviceToPing',
+          relationFromFields: ['deviceIp'],
+          relationToFields: ['ip'],
+        }),
+      ],
+    })
+    expect(ectoSchemas([ping], 'App', [device, ping])).toBe(`defmodule App.Ping do
+  use Ecto.Schema
+
+  @primary_key false
+
+  @type t :: %__MODULE__{
+          id: integer(),
+          device: App.Device.t() | nil
+        }
+
+  schema "Ping" do
+    field(:id, :integer, primary_key: true)
+    field(:device_ip, App.PrismaInet, source: :deviceIp)
+    belongs_to(:device, App.Device, foreign_key: :device_ip, define_field: false, type: App.PrismaInet, references: :ip)
+  end
+end`)
+  })
+
+  it('names a model whose module is PrismaInet where the schema has an inet field', () => {
+    const named = makeModel({ ...login, name: 'PrismaInet' })
+    const plain = makeModel({
+      name: 'PrismaInet',
+      fields: [makeField({ name: 'id', type: 'Int', isId: true })],
+    })
+    expect([ectoProblems([named]), ectoProblems([plain])]).toStrictEqual([
+      [
+        'model PrismaInet: its module is the one the generator writes to keep an inet address in; rename the model, or @@map it to its table under another name',
+      ],
+      [],
+    ])
   })
 })

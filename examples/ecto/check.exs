@@ -86,6 +86,32 @@ check("every scalar type SQLite has is written and read back as it was", fn ->
   ])
 end)
 
+# A Json column holds any JSON value. Ecto's :map loads an object only, and a row holding anything
+# else could not be read at all.
+check("a Json array, string, number or boolean is written and read back as it was", fn ->
+  values = [[], [1, "two", nil, true], "text", 42, 2.5, false]
+
+  written =
+    for {value, index} <- Enum.with_index(values) do
+      product = product!.("JSON#{index}", attributes: value)
+      expect(Repo.get!(Product, product.id).attributes, value, "Json #{inspect(value)}")
+    end
+
+  prisma = product!.("JSON-TEXT", [])
+  Repo.query!(~s(UPDATE "Product" SET attributes = ? WHERE id = ?), [~s(["a",1]), prisma.id])
+
+  path = product!.("JSON-PATH", attributes: %{"color" => "blue"})
+  by_path = Repo.all(from(p in Product, where: p.attributes["color"] == "blue", select: p.id))
+
+  reasons(
+    written ++
+      [
+        expect(Repo.get!(Product, prisma.id).attributes, ["a", 1], "the JSON text Prisma writes"),
+        expect(by_path, [path.id], "a JSON path in a query")
+      ]
+  )
+end)
+
 # Prisma's Decimal is a DECIMAL column on SQLite, which has NUMERIC affinity: the database keeps a
 # REAL, whatever Ecto sends. What a server keeps exactly, SQLite keeps to a double's precision.
 check("SQLite keeps a Decimal as a REAL: 15 significant digits come back, 20 do not", fn ->
@@ -171,6 +197,35 @@ check("a cuid() key is Prisma's to make: Ecto has to be given one", fn ->
 
   tag = Repo.insert!(%Tag{id: "c" <> Ecto.UUID.generate(), name: "keyed"})
   reasons([refused, expect(Repo.get!(Tag, tag.id).name, "keyed", "Tag by its given id")])
+end)
+
+# Ecto fills a key in insert_all only when it is an :id or :binary_id key the adapter makes; a
+# uuid() key is a :string, as in Prisma Client, so the rows bring their own id, as they do the
+# uuid() column.
+check("Repo.insert_all fills no uuid() key: its rows bring their own", fn ->
+  # One account each: a wishlist's account is unique, and a first row saved by mistake must not
+  # make the second fail for that.
+  keyless = account!.("insert-all-keyless")
+  keyed = account!.("insert-all-keyed")
+
+  refused =
+    try do
+      Repo.insert_all(Wishlist, [%{account_id: keyless.id, share_token: Ecto.UUID.generate()}])
+      "insert_all saved a Wishlist without an id"
+    rescue
+      error in Exqlite.Error ->
+        if error.message =~ "NOT NULL constraint failed: Wishlist.id", do: nil, else: error.message
+    end
+
+  id = Ecto.UUID.generate()
+  token = Ecto.UUID.generate()
+  {count, _} = Repo.insert_all(Wishlist, [%{id: id, share_token: token, account_id: keyed.id}])
+
+  reasons([
+    refused,
+    expect(count, 1, "rows insert_all saved"),
+    expect(Repo.get!(Wishlist, id).share_token, token, "Wishlist by the id insert_all was given")
+  ])
 end)
 
 # --- Names ------------------------------------------------------------------------------------

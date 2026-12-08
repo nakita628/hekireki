@@ -11,9 +11,16 @@ use serde::{Deserialize, Serialize};
 pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i32,
+    #[sea_orm(column_type = "Text")]
     pub body: String,
+    #[sea_orm(column_type = "Text")]
     pub post_id: String,
+    #[sea_orm(column_type = "Text")]
     pub author_id: Option<String>,
+    #[sea_orm(
+        column_type = "custom(\"timestamp(3)\")",
+        default_expr = "Expr::current_timestamp()"
+    )]
     pub created_at: DateTime,
 }
 
@@ -23,14 +30,18 @@ pub enum Relation {
         belongs_to = "super::post::Entity",
         from = "Column::PostId",
         to = "super::post::Column::Id",
-        on_delete = "Cascade"
+        on_update = "Cascade",
+        on_delete = "Cascade",
+        fk_name = "comments_post_id_fkey"
     )]
     Post,
     #[sea_orm(
         belongs_to = "super::user::Entity",
         from = "Column::AuthorId",
         to = "super::user::Column::Id",
-        on_delete = "SetNull"
+        on_update = "Cascade",
+        on_delete = "SetNull",
+        fk_name = "comments_author_id_fkey"
     )]
     Author,
 }

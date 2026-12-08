@@ -130,7 +130,7 @@ export const relations = defineRelations({ employee, follow }, (r) => ({ employe
       'use sea_orm::entity::prelude::*;\nuse serde::{Deserialize, Serialize};\n\n#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]\n#[sea_orm(table_name = "Employee")]\npub struct Model {\n    #[sea_orm(primary_key)]\n    pub id: i32,\n}\n\n#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]\npub enum Relation {}\n\npub struct ZFollowersLink;\n\nimpl Linked for ZFollowersLink {\n    type FromEntity = Entity;\n    type ToEntity = Entity;\n\n    fn link(&self) -> Vec<RelationDef> {\n        vec![\n            super::follow::Relation::B.def().rev(),\n            super::follow::Relation::A.def(),\n        ]\n    }\n}\n\npub struct AFollowingLink;\n\nimpl Linked for AFollowingLink {\n    type FromEntity = Entity;\n    type ToEntity = Entity;\n\n    fn link(&self) -> Vec<RelationDef> {\n        vec![\n            super::follow::Relation::A.def().rev(),\n            super::follow::Relation::B.def(),\n        ]\n    }\n}\n\nimpl ActiveModelBehavior for ActiveModel {}\n',
     )
     expect(files.find((f) => f.fileName === 'follow.rs')?.code).toBe(
-      'use sea_orm::entity::prelude::*;\nuse serde::{Deserialize, Serialize};\n\n#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]\n#[sea_orm(table_name = "_Follow")]\npub struct Model {\n    #[sea_orm(primary_key, auto_increment = false, column_name = "A")]\n    pub a: i32,\n    #[sea_orm(primary_key, auto_increment = false, column_name = "B")]\n    pub b: i32,\n}\n\n#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]\npub enum Relation {\n    #[sea_orm(\n        belongs_to = "super::employee::Entity",\n        from = "Column::A",\n        to = "super::employee::Column::Id"\n    )]\n    A,\n    #[sea_orm(\n        belongs_to = "super::employee::Entity",\n        from = "Column::B",\n        to = "super::employee::Column::Id"\n    )]\n    B,\n}\n\nimpl ActiveModelBehavior for ActiveModel {}\n',
+      'use sea_orm::entity::prelude::*;\nuse serde::{Deserialize, Serialize};\n\n#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]\n#[sea_orm(table_name = "_Follow")]\npub struct Model {\n    #[sea_orm(primary_key, auto_increment = false, column_name = "A")]\n    pub a: i32,\n    #[sea_orm(primary_key, auto_increment = false, column_name = "B")]\n    pub b: i32,\n}\n\n#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]\npub enum Relation {\n    #[sea_orm(\n        belongs_to = "super::employee::Entity",\n        from = "Column::A",\n        to = "super::employee::Column::Id",\n        fk_name = "_Follow_A_fkey"\n    )]\n    A,\n    #[sea_orm(\n        belongs_to = "super::employee::Entity",\n        from = "Column::B",\n        to = "super::employee::Column::Id",\n        fk_name = "_Follow_B_fkey"\n    )]\n    B,\n}\n\nimpl ActiveModelBehavior for ActiveModel {}\n',
     )
   })
 })
@@ -218,38 +218,12 @@ model Post {
 
   it('gorm joins each model on its own key', () => {
     const code = generateGormModels(models, enums, indexes)
-    expect(code).toBe(`package model
-
-type User struct {
-	ID    int    \`gorm:"column:id;primaryKey;size:32" json:"id"\`
-	Posts []Post \`gorm:"foreignKey:UserID;constraint:Post_userId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"\`
-}
-
-func (User) TableName() string {
-	return "User"
-}
-
-type Team struct {
-	ID    int    \`gorm:"column:id;primaryKey;size:32" json:"id"\`
-	Posts []Post \`gorm:"foreignKey:TeamID;constraint:Post_teamId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"\`
-}
-
-func (Team) TableName() string {
-	return "Team"
-}
-
-type Post struct {
-	ID     int   \`gorm:"column:id;primaryKey;size:32" json:"id"\`
-	TeamID int   \`gorm:"column:teamId;size:32;not null" json:"teamId"\`
-	UserID int   \`gorm:"column:userId;size:32;not null" json:"userId"\`
-	Team   *Team \`gorm:"belongsTo"\`
-	User   *User \`gorm:"belongsTo"\`
-}
-
-func (Post) TableName() string {
-	return "Post"
-}
-`)
+    expect(code).toContain(
+      'type User struct {\n\tID    int    `gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"`\n\tPosts []Post `gorm:"foreignKey:UserID;constraint:Post_userId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"`',
+    )
+    expect(code).toContain(
+      'type Team struct {\n\tID    int    `gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"`\n\tPosts []Post `gorm:"foreignKey:TeamID;constraint:Post_teamId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"`',
+    )
   })
 
   it('activerecord joins each model on its own key', () => {

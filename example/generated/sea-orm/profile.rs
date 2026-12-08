@@ -9,19 +9,21 @@ use serde::{Deserialize, Serialize};
 #[sea_orm(table_name = "Profile")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(column_type = "Text")]
     pub id: String,
     #[sea_orm(unique)]
+    #[sea_orm(column_type = "Text")]
     pub user_id: String,
     #[sea_orm(column_type = "Text")]
     pub bio: Option<String>,
     #[sea_orm(column_type = "String(StringLen::N(64))", default_value = "anonymous")]
     pub nickname: String,
-    #[sea_orm(column_type = "SmallInteger")]
-    pub age: Option<i32>,
+    pub age: Option<i16>,
     #[sea_orm(column_type = "Decimal(Some((10, 2)))", default_value = 0)]
     pub balance: Decimal,
     #[sea_orm(default_value = false)]
     pub verified: bool,
+    #[sea_orm(column_type = "JsonBinary")]
     pub meta: Option<Json>,
     pub avatar: Option<Vec<u8>>,
     #[sea_orm(column_type = "TimestampWithTimeZone")]
@@ -34,7 +36,9 @@ pub enum Relation {
         belongs_to = "super::user::Entity",
         from = "Column::UserId",
         to = "super::user::Column::Id",
-        on_delete = "Cascade"
+        on_update = "Cascade",
+        on_delete = "Cascade",
+        fk_name = "Profile_user_id_fkey"
     )]
     User,
 }

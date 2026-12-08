@@ -2,6 +2,7 @@ import type { DMMF } from '@prisma/generator-helper'
 
 import { stripAnnotations } from '../annotation/index.js'
 import { exprRef, typeRef } from '../literal/placeholder.js'
+import { indexPrefix } from '../naming/case.js'
 import { pluralize } from '../naming/humanizer.js'
 import { allocate, pascalCase } from '../naming/index.js'
 import {
@@ -15,6 +16,7 @@ import {
   tableName,
 } from '../prisma/model.js'
 import type { ManyToMany } from '../prisma/model.js'
+import { partialIndexWhere } from '../prisma/partial-index.js'
 import {
   entityKey,
   fieldNames,
@@ -31,7 +33,7 @@ import {
   sqlTimestamp,
 } from '../prisma/postgres.js'
 import type { IndexInfo } from '../prisma/postgres.js'
-import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
+import { prismaBlocks, relationMaps, viewNames } from '../prisma/schema-text.js'
 
 // Generated C# names a framework type through a placeholder, `\0T|System.DateTime\0` in a type
 // position or `\0E|...\0` in an expression. Only once a whole file is assembled is it known which
@@ -235,6 +237,25 @@ function csharpString(value: string) {
   return `"${escaped}"`
 }
 
+/** An index, with the condition of a partial one (`where`, as SQL in parentheses). */
+type EfIndex = IndexInfo & { readonly where?: string }
+
+// A partial unique index holds only some rows unique, so it keys nothing: not the entity, and not
+// the principal end of a relation.
+function keyIndexes(indexes: readonly EfIndex[]) {
+  return indexes.filter((index) => index.where === undefined)
+}
+
+function partialIndex(index: IndexInfo, where: string): EfIndex {
+  return {
+    type: index.type,
+    fields: index.fields,
+    ...(index.dbName === undefined ? {} : { dbName: index.dbName }),
+    ...(index.algorithm === undefined ? {} : { algorithm: index.algorithm }),
+    where,
+  }
+}
+
 type ForeignKey = {
   readonly dependent: DMMF.Model
   readonly navigation: DMMF.Field
@@ -248,7 +269,7 @@ type ForeignKey = {
 
 function foreignKeys(
   models: readonly DMMF.Model[],
-  indexesOf: (model: DMMF.Model) => readonly IndexInfo[],
+  indexesOf: (model: DMMF.Model) => readonly EfIndex[],
 ) {
   const modelByName = new Map(models.map((m) => [m.name, m]))
   return models.flatMap((dependent) =>
@@ -260,7 +281,7 @@ function foreignKeys(
         const from = navigation.relationFromFields ?? []
         const to = navigation.relationToFields ?? []
         const sourceOf = new Map(to.map((target, index) => [target, from[index]]))
-        const principalIndexes = indexesOf(principal)
+        const principalIndexes = keyIndexes(indexesOf(principal))
         const referenced = principalIndexes.find(
           (index) =>
             (index.type === 'id' || index.type === 'unique') &&
@@ -437,6 +458,8 @@ type ClrMapping = {
   /** The element's store type, for a list column that needs `HasColumnType("<type>[]")`. */
   readonly elementStoreType: string | null
   readonly temporal: TemporalKind | null
+  /** A list held in an array rather than a `List<T>`, which EF Core can compare in a unique index. */
+  readonly isArray?: boolean
 }
 
 function mapping(
@@ -469,7 +492,9 @@ function fieldMapping(field: DMMF.Field, names: Names, provider: Provider) {
   }
   if (provider === 'mysql') {
     return (
-      (native === null ? null : mysqlNativeMapping(...native)) ?? mysqlScalarMapping(field.type)
+      (native
+        ? (mysqlNumericMapping(field.type, ...native) ?? mysqlNativeMapping(...native))
+        : null) ?? mysqlScalarMapping(field.type)
     )
   }
   return sqliteMapping(field.type)
@@ -599,10 +624,77 @@ function postgresScalarMapping(type: string) {
   }
 }
 
+// The MySQL columns of a string, a byte array or a decimal that Pomelo's defaults (`longtext`,
+// `longblob`, `decimal(65,30)`) are not: a length where Pomelo makes the column of it, the store
+// type otherwise. Each keeps the CLR type Prisma's type reads into.
+const MYSQL_NATIVE: {
+  readonly [name: string]: (length: string | null, args: readonly string[]) => ClrMapping
+} = {
+  VarChar: (length) => mapping('string', false, [`.HasMaxLength(${length ?? '191'})`]),
+  Char: (length) =>
+    mapping('string', false, [`.HasMaxLength(${length ?? '1'})`, '.IsFixedLength()']),
+  TinyText: () => mapping('string', false, [columnType('tinytext')]),
+  Text: () => mapping('string', false, [columnType('text')]),
+  MediumText: () => mapping('string', false, [columnType('mediumtext')]),
+  LongText: () => mapping('string', false, [columnType('longtext')]),
+  Decimal: (_length, args) => {
+    const [precision, scale] = args
+    return mapping('decimal', true, [`.HasPrecision(${precision ?? '10'}, ${scale ?? '0'})`])
+  },
+  VarBinary: (length) => mapping('byte[]', false, [`.HasMaxLength(${length ?? '1'})`]),
+  Binary: (length) =>
+    mapping('byte[]', false, [`.HasMaxLength(${length ?? '1'})`, '.IsFixedLength()']),
+  TinyBlob: () => mapping('byte[]', false, [columnType('tinyblob')]),
+  Blob: () => mapping('byte[]', false, [columnType('blob')]),
+  MediumBlob: () => mapping('byte[]', false, [columnType('mediumblob')]),
+  LongBlob: () => mapping('byte[]', false, [columnType('longblob')]),
+}
+
+// The MySQL integer and float columns Prisma makes of a native type, each in the CLR type Pomelo
+// maps the column to, so EF Core neither casts a value nor alters the column: an unchecked cast
+// would write an out-of-range value as another number, where the database refuses it. A store type
+// is given where Pomelo maps the CLR type to another column (`int` to `int`, `short` to `smallint`).
+// Each is for one Prisma type: a `Boolean @db.TinyInt` stays a bool, and a `Boolean @db.Bit(1)` is a
+// bool too, given the bit(1) store type Prisma makes.
+const MYSQL_NUMERIC: {
+  readonly [name: string]: { readonly type: string; readonly make: () => ClrMapping }
+} = {
+  TinyInt: { type: 'Int', make: () => mapping('sbyte', true) },
+  SmallInt: { type: 'Int', make: () => mapping('short', true) },
+  MediumInt: { type: 'Int', make: () => mapping('int', true, [columnType('mediumint')]) },
+  UnsignedTinyInt: { type: 'Int', make: () => mapping('byte', true) },
+  UnsignedSmallInt: { type: 'Int', make: () => mapping('ushort', true) },
+  UnsignedMediumInt: {
+    type: 'Int',
+    make: () => mapping('uint', true, [columnType('mediumint unsigned')]),
+  },
+  UnsignedInt: { type: 'Int', make: () => mapping('uint', true) },
+  Year: { type: 'Int', make: () => mapping('short', true, [columnType('year')]) },
+  UnsignedBigInt: { type: 'BigInt', make: () => mapping('ulong', true) },
+  Float: { type: 'Float', make: () => mapping('float', true) },
+  // Prisma's BIT(1), which both MySQL providers map a bool to through their bit converter; without
+  // the store type they make a tinyint(1).
+  Bit: { type: 'Boolean', make: () => mapping('bool', true, [columnType('bit(1)')]) },
+}
+
+// A `Bytes @db.Bit(n)`, which both MySQL providers map to a ulong, as they map any bit(n); a byte
+// array would be their longblob, which MySQL cannot index without a prefix.
+function mysqlBitBytesMapping(length: string | null) {
+  return mapping('ulong', true, [columnType(`bit(${length ?? '1'})`)])
+}
+
+function mysqlNumericMapping(type: string, nativeName: string, args: readonly string[]) {
+  if (type === 'Bytes' && nativeName === 'Bit') return mysqlBitBytesMapping(lengthArg(args))
+  const numeric = MYSQL_NUMERIC[nativeName]
+  return numeric?.type === type ? numeric.make() : null
+}
+
 // The temporal types keep their store type, which is what decides a DateTime's precision; the
 // others take the CLR type Prisma's type reads into, which MySQL converts to and from the column.
 function mysqlNativeMapping(nativeName: string, args: readonly string[]) {
   const precision = lengthArg(args) ?? '0'
+  const make = MYSQL_NATIVE[nativeName]
+  if (make !== undefined) return make(lengthArg(args), args)
   switch (nativeName) {
     case 'DateTime':
       return mapping(
@@ -637,6 +729,11 @@ function mysqlScalarMapping(type: string) {
       return mapping(typeRef(CS.DateTime), true, [columnType('datetime(3)')], null, 'timestamp')
     case 'Json':
       return mapping('string', false, [columnType('json')])
+    // Prisma's VARCHAR(191), which Pomelo makes a longtext (a varchar(255) as a key).
+    case 'String':
+      return mapping('string', false, ['.HasMaxLength(191)'])
+    case 'Bytes':
+      return mapping('byte[]', false, [columnType('longblob')])
     default:
       return sqliteMapping(type)
   }
@@ -794,24 +891,46 @@ function temporalLiteral(value: string, temporal: TemporalKind) {
   return `new ${typeRef(CS.DateTime)}(${[moment.year, moment.month, moment.day, ...clockArgs(moment)].join(', ')}, ${exprRef(CS.DateTimeKind)}.Utc)`
 }
 
+// The values each integer type C# has no literal for holds; a constant outside them does not
+// compile (CS0221).
+const CAST_RANGES: { readonly [clr: string]: readonly [number, number] } = {
+  sbyte: [-128, 127],
+  short: [-32_768, 32_767],
+  byte: [0, 255],
+  ushort: [0, 65_535],
+}
+
+// An integer default of a type C# has no literal for, as a cast of the int literal, or null where
+// the value is outside the type (left to the column's DEFAULT).
+function castLiteral(clr: string, value: string | number | boolean) {
+  const text = integerLiteral(value)
+  const [min, max] = CAST_RANGES[clr] ?? [0, 0]
+  return text === null || Number(text) < min || Number(text) > max ? null : `(${clr})${text}`
+}
+
+// The largest finite float; a literal past it does not compile (CS0594).
+const FLOAT_MAX = 3.4028234663852886e38
+
 // Each C# type's spelling of a default, or null where the value has none.
 const CLR_LITERAL: { readonly [clr: string]: (value: string | number | boolean) => string | null } =
   {
     string: (value) => (typeof value === 'string' ? csharpString(value) : null),
     bool: (value) => (typeof value === 'boolean' ? String(value) : null),
     int: integerLiteral,
-    short: (value) => {
-      const text = integerLiteral(value)
-      return text === null ? null : `(short)${text}`
-    },
+    sbyte: (value) => castLiteral('sbyte', value),
+    short: (value) => castLiteral('short', value),
+    byte: (value) => castLiteral('byte', value),
+    ushort: (value) => castLiteral('ushort', value),
     uint: (value) => {
       const text = integerLiteral(value)
       return text === null || text.startsWith('-') ? null : `${text}u`
     },
     // DMMF carries a BigInt default as a string of digits when it is past 2^53.
     long: (value) => (/^-?\d+$/u.test(String(value)) ? `${value}L` : null),
+    ulong: (value) => (/^\d+$/u.test(String(value)) ? `${value}UL` : null),
     double: (value) => (typeof value === 'number' ? doubleLiteral(value) : null),
-    float: (value) => (typeof value === 'number' ? `${value}f` : null),
+    float: (value) =>
+      typeof value === 'number' && Math.abs(value) <= FLOAT_MAX ? `${value}f` : null,
     decimal: (value) =>
       /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/iu.test(String(value)) ? `${value}m` : null,
     // A Bytes default is the base64 of the bytes.
@@ -820,6 +939,14 @@ const CLR_LITERAL: { readonly [clr: string]: (value: string | number | boolean) 
         ? `${exprRef(CS.Convert)}.FromBase64String(${csharpString(value)})`
         : null,
   }
+
+// A Bytes default (the base64 of the bytes) for a MySQL bit(n) held in a ulong: the big-endian number
+// of the bytes, as MySQL reads a byte string into a bit column. Null past what a ulong holds.
+function bitBytesLiteral(value: string | number | boolean) {
+  if (typeof value !== 'string') return null
+  const hex = Buffer.from(value, 'base64').toString('hex').replace(/^0+/u, '')
+  return hex.length > 16 ? null : `${BigInt(`0x${hex || '0'}`)}UL`
+}
 
 function enumLiteral(
   value: string | number | boolean,
@@ -847,6 +974,7 @@ function literal(
   if (clr.temporal !== null) {
     return typeof value === 'string' ? temporalLiteral(value, clr.temporal) : null
   }
+  if (field.type === 'Bytes' && clr.clr === 'ulong') return bitBytesLiteral(value)
   const spell = CLR_LITERAL[clr.clr]
   if (spell !== undefined) return spell(value)
   if (clr.clr === typeRef(CS.Guid) && typeof value === 'string') {
@@ -924,11 +1052,11 @@ function listDefaultPlan(
   if (!elements.every((element) => element !== null)) {
     return { kind: 'sql', sql: sqlArray(sqlValues) }
   }
-  const listType = `${typeRef(CS.List)}<${clr.clr}>`
+  const listType = clr.isArray === true ? `${clr.clr}[]` : `${typeRef(CS.List)}<${clr.clr}>`
+  const empty = clr.isArray === true ? `new ${clr.clr}[0]` : `new ${listType}()`
   return {
     kind: 'literal',
-    expr:
-      elements.length === 0 ? `new ${listType}()` : `new ${listType} { ${elements.join(', ')} }`,
+    expr: elements.length === 0 ? empty : `new ${listType} { ${elements.join(', ')} }`,
     sql: isTemporal ? sqlArray(sqlValues) : null,
   }
 }
@@ -952,6 +1080,8 @@ function defaultPlan(
   if (expr !== null) {
     return { kind: 'literal', expr, sql: isTemporal ? sqlString(sqlTimestamp(def)) : null }
   }
+  // Prisma Migrate writes no DEFAULT for a bit(n) Bytes, and its base64 is no bit value.
+  if (field.type === 'Bytes' && clr.clr === 'ulong') return null
   // A value with no trusted C# spelling (a bit string, a time with a time zone) stays a database
   // default: EF Core then leaves the column out of an INSERT for a new entity.
   const text = isTemporal ? sqlTimestamp(def) : String(def)
@@ -1059,8 +1189,10 @@ type EfCorePlan = {
   readonly enums: readonly DMMF.DatamodelEnum[]
   /** The names of the models that are a `view` in the schema. */
   readonly views: ReadonlySet<string>
-  readonly indexesOf: (model: DMMF.Model) => readonly IndexInfo[]
+  readonly indexesOf: (model: DMMF.Model) => readonly EfIndex[]
   readonly foreignKeys: readonly ForeignKey[]
+  /** The name `@relation(map: "...")` gives a foreign key, by `Model.field` of the dependent. */
+  readonly foreignKeyNames: ReadonlyMap<string, string>
   readonly manyToMany: readonly ManyToMany[]
 }
 
@@ -1077,9 +1209,112 @@ function summaryLines(text: string | undefined, indent: string) {
   return [`${indent}/// <summary>`, ...body, `${indent}/// </summary>`]
 }
 
+const INTEGER_CLR_TYPES = new Set([
+  'sbyte',
+  'byte',
+  'short',
+  'ushort',
+  'int',
+  'uint',
+  'long',
+  'ulong',
+])
+
+// The field a scalar foreign key references, through the first relation it is a column of.
+function referencedField(plan: EfCorePlan, field: DMMF.Field) {
+  const fk = plan.foreignKeys.find(
+    (candidate) =>
+      candidate.dependent.fields.includes(field) &&
+      candidate.pairs.some((pair) => pair.from === field.name),
+  )
+  const to = fk?.pairs.find((pair) => pair.from === field.name)?.to
+  return fk?.principal.fields.find((f) => f.name === to)
+}
+
+// EF Core refuses a foreign key whose CLR type is not its key's (a short key from @db.SmallInt and
+// an int foreign key): an integer foreign key takes the type of the key it references, followed
+// through a key that is itself a foreign key, and converts to the type of its own column both ways
+// checked, so a value the other type cannot hold throws where an unchecked cast would wrap it.
+function keyTypedMapping(
+  plan: EfCorePlan,
+  field: DMMF.Field,
+  own: ClrMapping,
+  seen: ReadonlySet<DMMF.Field>,
+): ClrMapping {
+  const referenced = field.isList ? undefined : referencedField(plan, field)
+  if (!INTEGER_CLR_TYPES.has(own.clr) || referenced === undefined || seen.has(referenced)) {
+    return own
+  }
+  const target = keyTypedMapping(
+    plan,
+    referenced,
+    fieldMapping(referenced, plan.names, plan.provider),
+    new Set([...seen, field]),
+  )
+  if (target.clr === own.clr || !INTEGER_CLR_TYPES.has(target.clr)) return own
+  return mapping(
+    target.clr,
+    true,
+    [
+      `.HasConversion<${own.clr}>(v => checked((${own.clr})v), v => checked((${target.clr})v))`,
+      ...own.facets,
+    ],
+    own.elementStoreType,
+    own.temporal,
+  )
+}
+
+// Whether a field is in a key or a unique index, or is the foreign key of one, where EF Core
+// compares its values and refuses a CLR type that cannot be compared.
+function isComparedKeyPart(
+  plan: EfCorePlan,
+  field: DMMF.Field,
+  seen: ReadonlySet<DMMF.Field> = new Set(),
+): boolean {
+  const model = plan.models.find((m) => m.fields.includes(field))
+  const inKey =
+    model !== undefined &&
+    plan
+      .indexesOf(model)
+      .some(
+        (index) =>
+          (index.type === 'id' || index.type === 'unique') &&
+          fieldNames(index).includes(field.name),
+      )
+  const referenced = inKey || field.isList ? undefined : referencedField(plan, field)
+  return (
+    inKey ||
+    (referenced !== undefined &&
+      !seen.has(referenced) &&
+      isComparedKeyPart(plan, referenced, new Set([...seen, field])))
+  )
+}
+
+// NpgsqlInet and a List<T> are not comparable: in a key or a unique index an inet is the text of
+// the address, converted to the NpgsqlInet the column takes and compared as that address (so
+// `10.0.0.1` is `10.0.0.1/32`), and a list of strings or of comparable values is an array, which
+// is. A list of DateTime (held through its list converters), of inet or of bits is left as it is.
+function comparableMapping(plan: EfCorePlan, field: DMMF.Field, clr: ClrMapping): ClrMapping {
+  if (plan.provider !== 'postgresql' || !isComparedKeyPart(plan, field)) return clr
+  const inet = typeRef(CS.NpgsqlInet)
+  if (field.isList) {
+    const isComparable =
+      clr.temporal === null && ((clr.isValueType && clr.clr !== inet) || clr.clr === 'string')
+    return isComparable ? { ...clr, isArray: true } : clr
+  }
+  if (clr.clr !== inet) return clr
+  const comparer = `new ${typeRef(CS.ValueComparer)}<string>((a, b) => a == null ? b == null : b != null && new ${inet}(a).Equals(new ${inet}(b)), v => v == null ? 0 : new ${inet}(v).GetHashCode())`
+  return mapping('string', false, [
+    `.HasConversion(v => new ${inet}(v), v => v.ToString(), ${comparer})`,
+    ...clr.facets,
+  ])
+}
+
+// `column` is the mapping of the field's own column, which a foreign key converts its key's type to.
 function fieldPlan(plan: EfCorePlan, field: DMMF.Field) {
-  const clr = fieldMapping(field, plan.names, plan.provider)
-  return { clr, def: defaultPlan(field, clr, plan.names, plan.enums, plan.provider) }
+  const column = fieldMapping(field, plan.names, plan.provider)
+  const clr = comparableMapping(plan, field, keyTypedMapping(plan, field, column, new Set([field])))
+  return { clr, column, def: defaultPlan(field, clr, plan.names, plan.enums, plan.provider) }
 }
 
 function valueGenerators(plan: EfCorePlan) {
@@ -1303,21 +1538,32 @@ export function planEfCore(
     readonly source?: string
   },
 ): EfCorePlan {
+  // The `where` of a partial index is not in DMMF; it is read off the schema's text.
+  const blocks = prismaBlocks(options.source ?? '')
+  const whereOf = partialIndexWhere(blocks, options.provider)
   // DMMF leaves an `@ignore` field out of the model, but not out of an index that lists it: the
   // entity has no property for such an index to name, so it is left out with the field.
-  const indexesOf = (model: DMMF.Model) => {
+  const planIndexes = (model: DMMF.Model): readonly EfIndex[] => {
     const fieldNamesOf = new Set(model.fields.map((field) => field.name))
-    return modelIndexes(model, datamodel.indexes ?? []).filter((index) =>
-      index.fields.every((f) => fieldNamesOf.has(f.name)),
-    )
+    return modelIndexes(model, datamodel.indexes ?? [])
+      .filter((index) => index.fields.every((f) => fieldNamesOf.has(f.name)))
+      .map((index) => {
+        const where = whereOf(model, index)
+        return where === undefined ? index : partialIndex(index, where)
+      })
   }
+  // Computed once per model: the indexes are told apart by identity.
+  const indexes = new Map(datamodel.models.map((m) => [m.name, planIndexes(m)]))
+  const indexesOf = (model: DMMF.Model) => indexes.get(model.name) ?? planIndexes(model)
   const schema = {
     provider: options.provider,
     models: datamodel.models,
     enums: datamodel.enums,
-    views: viewNames(prismaBlocks(options.source ?? '')),
+    views: viewNames(blocks),
     indexesOf,
     foreignKeys: foreignKeys(datamodel.models, indexesOf),
+    // DMMF drops `@relation(map: "...")`, so the names it gives are read off the schema's text.
+    foreignKeyNames: relationMaps(blocks),
     manyToMany: manyToManyRelations(datamodel.models),
   }
   // The value generators and converters become classes of their own, so their names join the other
@@ -1364,7 +1610,9 @@ function memberType(plan: EfCorePlan, field: DMMF.Field) {
 }
 
 function scalarPropertyType(field: DMMF.Field, clr: ClrMapping) {
-  if (field.isList) return `${typeRef(CS.List)}<${clr.clr}>?`
+  if (field.isList) {
+    return clr.isArray === true ? `${clr.clr}[]?` : `${typeRef(CS.List)}<${clr.clr}>?`
+  }
   return field.isRequired ? clr.clr : `${clr.clr}?`
 }
 
@@ -1473,11 +1721,13 @@ function valueGenerationCalls(
   plan: EfCorePlan,
   def: DefaultPlan | null,
   isConventionallyGenerated: boolean,
+  isShared: boolean,
 ) {
   if (def === null) return isConventionallyGenerated ? ['.ValueGeneratedNever()'] : []
   if (def.kind === 'autoincrement') {
     return [
-      ...(isConventionallyGenerated ? [] : ['.ValueGeneratedOnAdd()']),
+      // A shared key is left to EF Core, which copies the principal's key into it.
+      ...(isConventionallyGenerated || isShared ? [] : ['.ValueGeneratedOnAdd()']),
       ...(plan.provider === 'postgresql' ? ['.UseSerialColumn()'] : []),
     ]
   }
@@ -1493,13 +1743,37 @@ function valueGenerationCalls(
   return []
 }
 
-// EF Core generates a value on insert for a lone numeric or Guid key by convention.
-function isGeneratedByConvention(field: DMMF.Field, clr: ClrMapping, key: readonly string[]) {
+// A lone key that is also a foreign key: a one-to-one that shares the principal's key.
+function isSharedKey(
+  plan: EfCorePlan,
+  model: DMMF.Model,
+  field: DMMF.Field,
+  key: readonly string[],
+) {
+  return (
+    key.length === 1 &&
+    key[0] === field.name &&
+    plan.foreignKeys.some(
+      (fk) => fk.dependent === model && fk.pairs.some((pair) => pair.from === field.name),
+    )
+  )
+}
+
+// EF Core generates a value on insert for a lone numeric or Guid key by convention, unless the key
+// is shared, which its ValueGenerationConvention leaves out.
+function isGeneratedByConvention(
+  field: DMMF.Field,
+  clr: ClrMapping,
+  key: readonly string[],
+  isShared: boolean,
+) {
   return (
     key.length === 1 &&
     key[0] === field.name &&
     !field.isList &&
-    ['int', 'long', 'short', 'uint', typeRef(CS.Guid)].includes(clr.clr)
+    !isShared &&
+    // A byte key is not: EF Core makes no byte column AUTO_INCREMENT.
+    ['int', 'long', 'short', 'uint', 'sbyte', 'ushort', 'ulong', typeRef(CS.Guid)].includes(clr.clr)
   )
 }
 
@@ -1552,9 +1826,15 @@ function propertyConfig(
   field: DMMF.Field,
   key: readonly string[],
 ) {
-  const { clr, def } = fieldPlan(plan, field)
+  const { clr, column: columnClr, def } = fieldPlan(plan, field)
   const name = propertyName(plan.names, model, field.name)
-  const valueGeneration = valueGenerationCalls(plan, def, isGeneratedByConvention(field, clr, key))
+  const isShared = isSharedKey(plan, model, field, key)
+  const valueGeneration = valueGenerationCalls(
+    plan,
+    def,
+    isGeneratedByConvention(field, clr, key, isShared),
+    isShared,
+  )
   const facets = columnFacets(field, clr)
   const column = columnName(field)
   const calls = [
@@ -1564,7 +1844,8 @@ function propertyConfig(
     ...conversionCalls(plan, field, clr),
     ...facets.filter((f) => f.startsWith('.HasColumnType')),
     ...(column === name ? [] : [`.HasColumnName(${csharpString(column)})`]),
-    ...(isTriggerFilledInteger(plan, field, clr, def)
+    // Npgsql decides on an identity column by the type the property is stored as.
+    ...(isTriggerFilledInteger(plan, field, columnClr, def)
       ? [`.Metadata.SetValueGenerationStrategy(${exprRef(CS.NpgsqlValueGenerationStrategy)}.None)`]
       : []),
   ]
@@ -1601,26 +1882,28 @@ function relationConfig(plan: EfCorePlan, fk: ForeignKey) {
   })`
   const dependentFields = new Map(fk.dependent.fields.map((f) => [f.name, f]))
   const isRequired = fk.pairs.every((pair) => dependentFields.get(pair.from)?.isRequired === true)
-  const principalKey =
-    fk.alternateKey === null
-      ? []
-      : [
-          `.HasPrincipalKey${isOneToOne ? `<${modelType(names, fk.principal)}>` : ''}(${keyLambda(
-            'p',
-            fk.pairs.map((pair) => propertyName(names, fk.principal, pair.to)),
-          )})`,
-        ]
-  // Prisma names the constraint after the columns in the order `fields` lists them.
-  const constraint = prismaConstraintName(
-    [
-      tableName(fk.dependent),
-      ...(fk.navigation.relationFromFields ?? []).map((from) => {
-        const field = dependentFields.get(from)
-        return field === undefined ? from : columnName(field)
-      }),
-    ].join('_'),
-    '_fkey',
-  )
+  const principalKey = fk.alternateKey
+    ? [
+        `.HasPrincipalKey${isOneToOne ? `<${modelType(names, fk.principal)}>` : ''}(${keyLambda(
+          'p',
+          fk.pairs.map((pair) => propertyName(names, fk.principal, pair.to)),
+        )})`,
+      ]
+    : []
+  // `@relation(map: "...")` names the constraint; without it, Prisma names it after the columns in
+  // the order `fields` lists them.
+  const constraint =
+    plan.foreignKeyNames.get(`${fk.dependent.name}.${fk.navigation.name}`) ??
+    prismaConstraintName(
+      [
+        tableName(fk.dependent),
+        ...(fk.navigation.relationFromFields ?? []).map((from) => {
+          const field = dependentFields.get(from)
+          return field ? columnName(field) : from
+        }),
+      ].join('_'),
+      '_fkey',
+    )
   const calls = [
     ...principalKey,
     `.HasForeignKey${isOneToOne ? `<${modelType(names, fk.dependent)}>` : ''}(${keyLambda(
@@ -1668,18 +1951,22 @@ function manyToManyConfig(plan: EfCorePlan, m2m: ManyToMany) {
   ]
 }
 
-function indexConfig(
-  plan: EfCorePlan,
-  model: DMMF.Model,
-  index: IndexInfo,
-  isAlternateKey: boolean,
-) {
+// MySQL indexes a TEXT or BLOB column, and a column given a `length:`, by a prefix of it, which
+// Pomelo's HasPrefixLength (and its EF Core 10+ fork Microting's) writes: one length a column, 0 for
+// the whole of one. A `length:` that covers the whole column writes none (indexPrefix).
+function prefixLengthCalls(plan: EfCorePlan, model: DMMF.Model, index: IndexInfo) {
+  if (plan.provider !== 'mysql') return []
+  const lengths = index.fields.map((f) => indexPrefix(model, f) ?? 0)
+  return lengths.some((length) => length > 0) ? [`.HasPrefixLength(${lengths.join(', ')})`] : []
+}
+
+function indexConfig(plan: EfCorePlan, model: DMMF.Model, index: EfIndex, isAlternateKey: boolean) {
   const properties = fieldNames(index).map((f) => propertyName(plan.names, model, f))
   const name = csharpString(indexName(model, index))
   if (isAlternateKey) {
     return chain(
       `entity.HasAlternateKey(${keyLambda('e', properties)})`,
-      [`.HasName(${name})`],
+      [`.HasName(${name})`, ...prefixLengthCalls(plan, model, index)],
       '            ',
     )
   }
@@ -1698,10 +1985,13 @@ function indexConfig(
   const calls = [
     ...(index.type === 'unique' ? ['.IsUnique()'] : []),
     ...(descending.includes(true) ? [`.IsDescending(${descending.join(', ')})`] : []),
+    ...prefixLengthCalls(plan, model, index),
     ...(method === undefined ? [] : [`.HasMethod(${csharpString(method)})`]),
     ...(operators.some((operator) => operator !== '')
       ? [`.HasOperators(${operators.map((operator) => csharpString(operator)).join(', ')})`]
       : []),
+    // A partial index: EF Core writes the filter after WHERE as given.
+    ...(index.where === undefined ? [] : [`.HasFilter(${csharpString(index.where)})`]),
   ]
   return chain(`entity.HasIndex(${keyLambda('e', properties)}, ${name})`, calls, '            ')
 }
@@ -1714,19 +2004,21 @@ function fieldSetKey(fields: readonly string[]) {
 function entityConfig(plan: EfCorePlan, model: DMMF.Model) {
   const names = plan.names
   const indexes = plan.indexesOf(model)
-  const key = entityKey(model, indexes)
-  const keyFields = key === null ? [] : fieldNames(key)
-  const keyLine =
-    key === null
-      ? ['            entity.HasNoKey();']
-      : chain(
-          `entity.HasKey(${keyLambda(
-            'e',
-            keyFields.map((f) => propertyName(names, model, f)),
-          )})`,
-          [`.HasName(${csharpString(indexName(model, key))})`],
-          '            ',
-        )
+  const key = entityKey(model, keyIndexes(indexes))
+  const keyFields = key ? fieldNames(key) : []
+  const keyLine = key
+    ? chain(
+        `entity.HasKey(${keyLambda(
+          'e',
+          keyFields.map((f) => propertyName(names, model, f)),
+        )})`,
+        [
+          `.HasName(${csharpString(indexName(model, key))})`,
+          ...prefixLengthCalls(plan, model, key),
+        ],
+        '            ',
+      )
+    : ['            entity.HasNoKey();']
   // A view is the database's own: mapped with ToView, the entity has no table for EnsureCreated or
   // a migration to create.
   const mapTo = plan.views.has(model.name) ? 'ToView' : 'ToTable'
@@ -1750,7 +2042,9 @@ function entityConfig(plan: EfCorePlan, model: DMMF.Model) {
         plan,
         model,
         index,
-        index.type === 'unique' && referencedKeys.has(fieldSetKey(fieldNames(index))),
+        index.type === 'unique' &&
+          index.where === undefined &&
+          referencedKeys.has(fieldSetKey(fieldNames(index))),
       ),
     )
   return [

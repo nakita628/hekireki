@@ -9,9 +9,15 @@ use serde::{Deserialize, Serialize};
 #[sea_orm(table_name = "follows")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(column_type = "Text")]
     pub follower_id: String,
     #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(column_type = "Text")]
     pub following_id: String,
+    #[sea_orm(
+        column_type = "custom(\"timestamp(3)\")",
+        default_expr = "Expr::current_timestamp()"
+    )]
     pub since: DateTime,
 }
 
@@ -21,14 +27,18 @@ pub enum Relation {
         belongs_to = "super::user::Entity",
         from = "Column::FollowerId",
         to = "super::user::Column::Id",
-        on_delete = "Cascade"
+        on_update = "Cascade",
+        on_delete = "Cascade",
+        fk_name = "follows_follower_id_fkey"
     )]
     Follower,
     #[sea_orm(
         belongs_to = "super::user::Entity",
         from = "Column::FollowingId",
         to = "super::user::Column::Id",
-        on_delete = "Cascade"
+        on_update = "Cascade",
+        on_delete = "Cascade",
+        fk_name = "follows_following_id_fkey"
     )]
     Following,
 }

@@ -10,12 +10,14 @@ use serde::{Deserialize, Serialize};
 #[sea_orm(table_name = "posts")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(column_type = "Text")]
     pub id: String,
     pub author_id: i32,
+    #[sea_orm(column_type = "Text")]
     pub title: String,
     pub published_at: Option<PrismaDateTime>,
     pub released_at: PrismaDateTime,
-    #[sea_orm(column_name = "createdAt")]
+    #[sea_orm(column_name = "createdAt", default_expr = "Expr::current_timestamp()")]
     pub created_at: PrismaDateTime,
     #[sea_orm(column_name = "updatedAt")]
     pub updated_at: PrismaDateTime,
@@ -27,7 +29,9 @@ pub enum Relation {
         belongs_to = "super::author::Entity",
         from = "Column::AuthorId",
         to = "super::author::Column::Id",
-        on_delete = "Cascade"
+        on_update = "Cascade",
+        on_delete = "Cascade",
+        fk_name = "posts_author_id_fkey"
     )]
     Author,
 }

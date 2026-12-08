@@ -34,13 +34,14 @@ It opens with what running these schemas found in the generator, so none comes b
 | A doc comment with `#{...}` became an interpolation in `@moduledoc`, and the schema did not compile       | the `@moduledoc` of `Shop.Keyword` is the comment, word for word                 |
 | `references: [number]` on a key Ecto calls `:id` wrote `references: :number`, a field that is not there   | the schemas compile with `--warnings-as-errors`; a line item's order loads       |
 | A key referencing a unique `String` was typed `:id`, and `has_many` read it by the primary key            | `gifts` and `gift_target` load through `references: :handle`                     |
-| A `uuid()`-keyed schema's `@foreign_key_type :binary_id` reached a `belongs_to` of an integer key         | a wishlist and a product are saved with their account and category ids           |
+| A `uuid()`-keyed schema's `@foreign_key_type` reached a `belongs_to` of an integer key                    | a wishlist and a product are saved with their account and category ids           |
 | Both sides of a many-to-many of a model with itself read their own key from `A`                           | `alice.followers` and `bob.following` read `_Follows` as Prisma Client writes it |
 | A self relation whose list side comes first was taken for a many-to-many                                  | a category's `children` and `parent` load                                        |
 | A foreign key with a `@default` had none in Ecto                                                          | a new product is in category 1 before it is saved                                |
 | `@default(now())` on a column that is not a timestamp stayed `nil` on the struct Ecto returned            | `at` and `placed_at` are on the struct `Repo.insert!` returns                    |
 | `@default(uuid())` on a column that is not the key was left to a database that has no such default        | a wishlist's `share_token` is a UUID Ecto made                                   |
 | A `BigInt` `autoincrement()` key was a plain field that Ecto never read back (in `example/schema.prisma`) | the unit tests; SQLite counts no `BigInt` key up (below)                         |
+| A `Json` was `:map`, which loads an object only: a row holding an array could not be read                 | a product's `attributes` reads back an array, a string, a number and a boolean   |
 
 Then each thing the schema promises, as Ecto keeps it:
 
@@ -53,7 +54,8 @@ Then each thing the schema promises, as Ecto keeps it:
   member, a foreign key. A default the database fills from its clock is read back.
 - **Keys.** An `autoincrement()` key is counted up by SQLite, a `uuid()` key and column are made by
   Ecto, a `cuid()` key has to be given (Ecto has no cuid, and the NOT NULL column refuses a row
-  without one), and a key named `number` stored as `order_number` is `:id` with a `source:`.
+  without one), `Repo.insert_all` fills no `uuid()` key, so its rows bring their own, and a key
+  named `number` stored as `order_number` is `:id` with a `source:`.
 - **Names.** `@@map` is the table, `@map` the column; `__meta__` is a column only, under the field
   `meta`; `type`, `end`, `do`, `fn`, `when`, `schema`, `changeset`, `rescue` and `in` are plain
   columns, read, written and queried.

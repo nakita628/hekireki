@@ -5,6 +5,7 @@ from typing import Any, TypeVar
 from django.conf import settings
 from django.db import models
 from django.db.backends.base.base import BaseDatabaseWrapper
+from django.db.models.expressions import RawSQL
 from django.utils import timezone
 
 
@@ -71,7 +72,7 @@ class Author(models.Model):
 
     id = models.AutoField(primary_key=True)
     email = models.TextField(unique=True)
-    created_at = UtcDateTimeField(default=now_milliseconds)
+    created_at = UtcDateTimeField(default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP", []))
     updated_at = UtcAutoNowDateTimeField(auto_now=True)
     objects = AutoNowQuerySet.as_manager()
 
@@ -86,11 +87,11 @@ class Post(models.Model):
 
     id = models.AutoField(primary_key=True)
     title = models.TextField()
-    status = models.TextField(choices=Status.choices, default=Status.DRAFT)
+    status = models.TextField(choices=Status.choices, default=Status.DRAFT, db_default=Status.DRAFT)
     author = models.ForeignKey("Author", on_delete=models.CASCADE, related_name="posts", db_index=False)
     published_at = UtcDateTimeField(null=True)
     embargo = UtcDateTimeField(default=datetime.fromisoformat("2020-01-01T00:00:00+00:00"))
-    created_at = UtcDateTimeField(default=now_milliseconds)
+    created_at = UtcDateTimeField(default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP", []))
     updated_at = UtcAutoNowDateTimeField(auto_now=True)
     indexed_at = UtcAutoNowDateTimeField(auto_now=True)
     tags: "models.ManyToManyField[Tag, PostToTag]" = models.ManyToManyField("Tag", through="PostToTag", related_name="posts")
@@ -137,7 +138,7 @@ class Clock(models.Model):
     day = UtcDateTimeField(null=True)
     time = UtcDateTimeField(null=True)
     zoned_time = UtcDateTimeField(null=True)
-    created_at = UtcDateTimeField(default=now_milliseconds)
+    created_at = UtcDateTimeField(default=now_milliseconds, db_default=RawSQL("CURRENT_TIMESTAMP", []))
 
     class Meta:
         db_table = "clocks"

@@ -20,6 +20,7 @@ const MODEL = 'Illuminate\\Database\\Eloquent\\Model'
 const RELATIONS = 'Illuminate\\Database\\Eloquent\\Relations\\'
 const CONCERNS = 'Illuminate\\Database\\Eloquent\\Concerns\\'
 const STR = 'Illuminate\\Support\\Str'
+const BUILDER = 'Illuminate\\Database\\Eloquent\\Builder'
 
 // A PHP single-quoted string: a backslash and a quote are the only characters it escapes.
 function phpString(value: string) {
@@ -105,6 +106,53 @@ function modelKey(model: DMMF.Model) {
     field: names.length === 1 ? model.fields.find((f) => f.name === names[0]) : undefined,
     columns: names.map((name) => fieldColumn(model, name)),
   }
+}
+
+// A key cast like any other column of its type, as the foreign keys that name it are: a relation
+// matches the key with each foreign key as Eloquent reads them, and with no cast the key is what
+// the driver hands over (a date's text, a decimal padded to its scale), which no cast value equals.
+// Bytes and Float are left out: eager loading binds a Bytes key in the related model's query, as
+// text, which SQLite never finds equal to a BLOB and PostgreSQL reads as a bytea's text form, and
+// Eloquent's collections key their models by getKey(), and PHP makes a float an int as an array
+// key, so a collection would hold one of the models keyed 1.25 and 1.5. So is a DateTime key of a model with a many-to-many, whose join
+// table hands the key over in each driver's own form, and a `@db.Date` or `@db.Time` one, which
+// holds no instant.
+function isCastKey(
+  field: DMMF.Field | undefined,
+  model: DMMF.Model,
+  models: readonly DMMF.Model[],
+): field is DMMF.Field {
+  if (field?.kind !== 'scalar') return false
+  if (field.type === 'Decimal') return true
+  return (
+    field.type === 'DateTime' &&
+    !isDateOrTimeColumn(field) &&
+    !relationEnds(model, models).some((end) => end.kind === 'manyToMany')
+  )
+}
+
+/** A `@db.Date`, `@db.Time` or `@db.Timetz` column, which holds a date or a time of day. */
+function isDateOrTimeColumn(field: DMMF.Field) {
+  return ['Date', 'Time', 'Timetz'].includes(field.nativeType?.[0] ?? '')
+}
+
+/** A cast DateTime key: read as a Carbon, written in Prisma's form. */
+function isDateKey(
+  field: DMMF.Field | undefined,
+  model: DMMF.Model,
+  models: readonly DMMF.Model[],
+) {
+  return isCastKey(field, model, models) && field.type === 'DateTime'
+}
+
+// A key that Eloquent's `whereKey()` cannot cast with `(string)`: a case of an enum, which refuses,
+// and a cast date, which becomes other text than the column holds.
+function queriesThroughKeyBuilder(
+  field: DMMF.Field | undefined,
+  model: DMMF.Model,
+  models: readonly DMMF.Model[],
+) {
+  return field?.kind === 'enum' || isDateKey(field, model, models)
 }
 
 // Eloquent has no composite-key relations: emitting one would silently
@@ -479,6 +527,53 @@ class CompositeKeyBuilder extends Builder
             implode(', ', $this->model::KEY_COLUMNS),
             json_encode($id),
         );
+    }
+}`
+}
+
+/**
+ * The query of a model keyed by an enum or a DateTime. Its `$keyType` is 'string', so that eager
+ * loading binds each key as it is rather than through `(int)`, and with it Eloquent's `whereKey()`
+ * and `whereKeyNot()` (behind find(), findMany() and restoring a queued model) cast a key with
+ * `(string)`, and `findOrFail()` compares a list of keys as strings: a backed enum refuses, and a
+ * date becomes `Y-m-d H:i:s` in its own time zone, to the second, which is not the form Prisma
+ * keeps it in. This one binds a key first as the query binds any other value, through
+ * `castBinding()`: a case as its value, and a date as PrismaQueryBuilder writes it. A key is one
+ * given alone, in a list, or as a model's (a model made with a case holds it, as an enum key
+ * column has no cast).
+ */
+export function eloquentKeyBuilder(namespace: string) {
+  return `<?php
+
+namespace ${namespace};
+
+use Illuminate\\Contracts\\Support\\Arrayable;
+use Illuminate\\Database\\Eloquent\\Builder;
+use Illuminate\\Database\\Eloquent\\Model;
+
+class PrismaKeyBuilder extends Builder
+{
+    public function findOrFail($id, $columns = ['*'])
+    {
+        return parent::findOrFail($this->keyValue($id), $columns);
+    }
+
+    public function whereKey($id)
+    {
+        return parent::whereKey($this->keyValue($id));
+    }
+
+    public function whereKeyNot($id)
+    {
+        return parent::whereKeyNot($this->keyValue($id));
+    }
+
+    protected function keyValue(mixed $id): mixed
+    {
+        $id = $id instanceof Model ? $id->getKey() : $id;
+        $id = $id instanceof Arrayable ? $id->toArray() : $id;
+
+        return is_array($id) ? array_map($this->query->castBinding(...), $id) : $this->query->castBinding($id);
     }
 }`
 }
@@ -984,6 +1079,15 @@ function supportClasses(models: readonly DMMF.Model[], provider: string | undefi
           },
         ]
       : []),
+    ...(models.some((model) => queriesThroughKeyBuilder(modelKey(model).field, model, models))
+      ? [
+          {
+            name: 'PrismaKeyBuilder',
+            why: 'the query of a model keyed by an enum or a DateTime',
+            code: eloquentKeyBuilder,
+          },
+        ]
+      : []),
   ]
 }
 
@@ -1199,6 +1303,33 @@ const COMPOSITE_KEY_METHODS: readonly (readonly string[])[] = [
   ],
 ]
 
+// A model keyed by an enum or a DateTime queries through PrismaKeyBuilder, which binds a key as
+// any other value before Eloquent casts it with `(string)`.
+const KEY_BUILDER_METHOD: readonly string[] = [
+  '    public function newEloquentBuilder($query)',
+  '    {',
+  '        return new PrismaKeyBuilder($query);',
+  '    }',
+]
+
+// A DateTime key reads as a Carbon through its cast, so that its relations match. getKey() is the
+// date as the model writes it: Eloquent looks a model up in a collection by getKey() and compares
+// it in is(), and no two Carbons are `===`, `Collection::fresh()` cannot take one for an array key,
+// and its string drops the milliseconds.
+// The route key is the same text, which route model binding looks the row up by, unless a subclass
+// routes by another column.
+const DATE_KEY_METHOD: readonly string[] = [
+  '    public function getKey()',
+  '    {',
+  '        return $this->fromDateTime(parent::getKey());',
+  '    }',
+  '',
+  '    public function getRouteKey()',
+  '    {',
+  '        return $this->getRouteKeyName() === $this->getKeyName() ? $this->getKey() : parent::getRouteKey();',
+  '    }',
+]
+
 type Ref = (fqcn: string) => string
 type Timestamps = ReturnType<typeof findTimestamps>
 type EloquentAssociations = ReturnType<typeof getAssociations>
@@ -1225,6 +1356,58 @@ function isAutoincrementKey(idField: DMMF.Field | undefined) {
     (idField.type === 'Int' || idField.type === 'BigInt') &&
     functionDefault(idField)?.name === 'autoincrement'
   )
+}
+
+// A key the database makes from a dbgenerated() default (`gen_random_uuid()`) is known only
+// once the row is in. Eloquent reads a key back only where the model is incrementing, and with
+// the pgsql driver that insert is `insert ... returning "id"`; the other drivers ask for the
+// last insert id, which is not this key. What comes back is made an integer where it reads as
+// a number, so this is for a key that is one (Int, BigInt) or never reads as one (a uuid).
+// CockroachDB's sequence() is an identity column on an Int or BigInt, read back the same way.
+function isReturnedKey(idField: DMMF.Field | undefined, provider: string | undefined) {
+  if (idField === undefined) return false
+  const name = functionDefault(idField)?.name
+  const isInteger = idField.type === 'Int' || idField.type === 'BigInt'
+  if (name === 'sequence') return provider === 'cockroachdb' && isInteger
+  return (
+    (provider === 'postgresql' || provider === 'cockroachdb') &&
+    name === 'dbgenerated' &&
+    (isInteger || (idField.type === 'String' && idField.nativeType?.[0] === 'Uuid'))
+  )
+}
+
+// A text key the database makes (`dbgenerated("'w-' || gen_random_uuid()::text")`) is returned
+// by the pgsql insert as well, but the processor makes what comes back an integer where it reads
+// as one (`'00000042'` → `42`): the model reads it back itself, as insertGetId does without that
+// cast (insertAndSetIdMethod).
+function isTextReturnedKey(idField: DMMF.Field | undefined, provider: string | undefined) {
+  return (
+    idField !== undefined &&
+    (provider === 'postgresql' || provider === 'cockroachdb') &&
+    functionDefault(idField)?.name === 'dbgenerated' &&
+    idField.type === 'String' &&
+    idField.nativeType?.[0] !== 'Uuid'
+  )
+}
+
+// Query\Builder::insertGetId without PostgresProcessor's integer cast of the key it returns.
+// A row comes back as an object or, under PDO::FETCH_ASSOC, an array, as the processor takes it.
+function insertAndSetIdMethod(ref: Ref) {
+  return [
+    `    protected function insertAndSetId(${ref(BUILDER)} $query, $attributes)`,
+    '    {',
+    '        $base = $query->getQuery();',
+    '        $base->applyBeforeQueryCallbacks();',
+    '        $connection = $base->getConnection();',
+    '        $connection->recordsHaveBeenModified();',
+    '        $keyName = $this->getKeyName();',
+    '        $row = $connection->selectFromWriteConnection(',
+    '            $base->getGrammar()->compileInsertGetId($base, $attributes, $keyName),',
+    '            $base->cleanBindings($attributes),',
+    '        )[0];',
+    '        $this->setAttribute($keyName, is_object($row) ? $row->{$keyName} : $row[$keyName]);',
+    '    }',
+  ]
 }
 
 // A timestamp's column constant: null where the model has only the other timestamp, the column
@@ -1329,7 +1512,10 @@ type ModelKeyInfo = {
   readonly pkColumn: string | null
   readonly pkUuidTrait: string | null
   readonly isAutoincrement: boolean
+  readonly isReturned: boolean
+  readonly isTextReturned: boolean
   readonly compositeColumns: readonly string[]
+  readonly castsKey: boolean
 }
 
 function keyPropertyBlocks(key: ModelKeyInfo) {
@@ -1338,8 +1524,14 @@ function keyPropertyBlocks(key: ModelKeyInfo) {
       ? [[`    protected $primaryKey = ${phpString(key.pkColumn)};`]]
       : []),
     ...(key.compositeColumns.length > 0 ? [['    protected $primaryKey = null;']] : []),
-    ...(key.idField?.type === 'String' ? [["    protected $keyType = 'string';"]] : []),
-    ...(key.isAutoincrement ? [] : [['    public $incrementing = false;']]),
+    // An enum, cast DateTime or Decimal key is 'string' too: with 'int', eager loading binds each
+    // key through `(int)`, and `(int) 'ADMIN'` is 0, `(int) '1.5'` is 1.
+    ...(key.idField?.type === 'String' || key.idField?.kind === 'enum' || key.castsKey
+      ? [["    protected $keyType = 'string';"]]
+      : []),
+    ...(key.isAutoincrement || key.isReturned || key.isTextReturned
+      ? []
+      : [['    public $incrementing = false;']]),
   ]
 }
 
@@ -1385,6 +1577,10 @@ function propertyBlocks(
     return value === null ? [] : [`        ${phpString(f.dbName ?? f.name)} => ${value},`]
   })
   const timestampsDisabled = timestamps.createdColumn === null && timestamps.updatedColumn === null
+  const castFields = [
+    ...(key.castsKey && key.idField !== undefined ? [key.idField] : []),
+    ...attributeFields,
+  ]
   return [
     ...(traits.length > 0 ? [traits] : []),
     ...(constLines.length > 0 ? [constLines] : []),
@@ -1398,7 +1594,7 @@ function propertyBlocks(
     ...listedBlock('    protected $attributes = [', defaultEntries),
     ...listedBlock(
       '    protected $casts = [',
-      attributeFields.flatMap((f) => castEntries(f, ctx.enumNames, ctx.provider)),
+      castFields.flatMap((f) => castEntries(f, ctx.enumNames, ctx.provider)),
     ),
   ]
 }
@@ -1526,9 +1722,11 @@ function classImports(
   associations: EloquentAssociations,
   pkUuidTrait: string | null,
   makesIds: boolean,
+  readsKey: boolean,
   ref: Ref,
 ) {
   return [
+    ...(readsKey ? [BUILDER] : []),
     ...(pkUuidTrait !== null ? [`${CONCERNS}${pkUuidTrait}`] : []),
     MODEL,
     ...(associations.belongsTo.length > 0 ? [`${RELATIONS}BelongsTo`] : []),
@@ -1582,7 +1780,10 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
     pkColumn: idField !== undefined ? (idField.dbName ?? idField.name) : null,
     pkUuidTrait,
     isAutoincrement: isAutoincrementKey(idField),
+    isReturned: isReturnedKey(idField, ctx.provider),
+    isTextReturned: isTextReturnedKey(idField, ctx.provider),
     compositeColumns: idField === undefined ? modelKeyOf.columns : [],
+    castsKey: isCastKey(idField, model, ctx.contextModels),
   }
 
   const attributeFields = model.fields.filter(
@@ -1611,7 +1812,10 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
     ...(insertLines.length > 0 ? [saveMethod(insertLines)] : []),
     ...(extraUpdated.length > 0 ? [timestampsMethod(extraUpdated)] : []),
     ...(pkUuidTrait === 'HasUlids' ? [ulidMethod(ref)] : []),
+    ...(key.isTextReturned ? [insertAndSetIdMethod(ref)] : []),
     ...(key.compositeColumns.length > 0 ? COMPOSITE_KEY_METHODS : []),
+    ...(isDateKey(idField, model, ctx.contextModels) ? [DATE_KEY_METHOD] : []),
+    ...(queriesThroughKeyBuilder(idField, model, ctx.contextModels) ? [KEY_BUILDER_METHOD] : []),
     ...relationMethods(associations, relationDoc, ref),
   ]
 
@@ -1626,7 +1830,7 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
     '',
     `namespace ${ctx.namespace};`,
     '',
-    ...classImports(associations, pkUuidTrait, madeIds.length > 0, ref).map(
+    ...classImports(associations, pkUuidTrait, madeIds.length > 0, key.isTextReturned, ref).map(
       (fqcn) => `use ${fqcn};`,
     ),
     '',

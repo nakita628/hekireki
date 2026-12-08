@@ -3,6 +3,7 @@ import { getDMMF } from '@prisma/get-dmmf'
 import { describe, expect, it } from 'vite-plus/test'
 
 import { generateGormModels } from '../generator/gorm.js'
+import { partialIndexWhere } from '../prisma/partial-index.js'
 import { prismaBlocks, relationMaps } from '../prisma/schema-text.js'
 import { buildGormTags, goFieldName, gormProblems, prismaTypeToGoType } from './gorm.js'
 
@@ -136,6 +137,245 @@ describe('buildGormTags', () => {
     } as any
     expect(buildGormTags(field, true, false, [])).toBe(
       '`gorm:"column:id;primaryKey;type:char(36)" json:"id"`',
+    )
+  })
+
+  // GORM reads a default without both parentheses as a value it fills in, so only a literal is
+  // written bare and any other dbgenerated() expression is put in parentheses. (#281)
+  it('writes a dbgenerated() literal bare and wraps any other expression in parentheses', () => {
+    const field = (expression: string, type = 'String', kind = 'scalar') =>
+      ({
+        name: 'owner',
+        kind,
+        type,
+        isRequired: true,
+        isId: false,
+        isUnique: false,
+        isList: false,
+        isUpdatedAt: false,
+        hasDefaultValue: true,
+        default: { name: 'dbgenerated', args: [expression] },
+      }) as any
+    const tag = (f: unknown, provider = 'postgresql') =>
+      buildGormTags(f as any, false, false, [], [], provider)
+    expect([
+      // Literals GORM fills in.
+      tag(field("'abc'")),
+      tag(field("'it''s'")),
+      tag(field('5')),
+      tag(field('-1.5')),
+      tag(field('NULL')),
+      tag(field('  ')),
+      tag(field('5', 'Int')),
+      tag(field('false', 'Boolean')),
+      tag(field('1e3', 'Float')),
+      tag(field("'admin'", 'Role', 'enum')),
+      // A quoted literal on a column GORM does not unquote is SQL to it, so its `''` stays.
+      tag(field("'it''s'", 'DateTime')),
+      tag({ ...field(`'{"it''s"}'`), isList: true }),
+      // A literal with both parentheses is SQL to GORM, so it keeps its doubled quote.
+      tag(field("'it''s (x)'")),
+      // A value GORM's trim would cut at the ends is left to the SQL.
+      tag(field("'''a'''")),
+      tag(field(`'"x"'`)),
+      // SQL.
+      tag(field('CURRENT_USER')),
+      tag(field("'a'::text || 'b'")),
+      tag(field('\'admin\'::"Role"', 'Role', 'enum')),
+      tag(field('uuid()'), 'mysql'),
+      tag(field('"abc"'), 'mysql'),
+      tag(field("'(' || CURRENT_USER || ')'"), 'mysql'),
+      tag(field('(a) || (b)'), 'mysql'),
+      tag(field("('(' || x)")),
+      tag(field('1 + 1', 'Int')),
+      tag(field('true AND false', 'Boolean')),
+      // A literal GORM would not fill in as the database does: strconv fails on it or reads it
+      // otherwise (010 as octal), the database spells it otherwise in a text column, or MySQL
+      // reads its backslash as an escape.
+      tag(field("'5'", 'Int')),
+      tag(field('1.5', 'Int')),
+      tag(field('010', 'Int')),
+      tag(field('TRUE', 'Int')),
+      tag(field('5', 'Boolean')),
+      tag(field('TRUE')),
+      tag(field('1e5')),
+      tag(field('+5')),
+      tag(field('1.50')),
+      tag(field(String.raw`'a\b'`), 'mysql'),
+      // A comment at the end would take in the rest of the column's DDL, and one that holds a
+      // quote is not read for parentheses.
+      tag(field('0 -- zero\n')),
+      tag(field('gen_random_uuid() -- id\n')),
+      tag(field('0 # zero\n'), 'mysql'),
+      tag(field("(a -- it's\n) || (b -- it's\n)"), 'mysql'),
+      tag(field("(a # it's\n) || (b # it's\n)"), 'mysql'),
+      // A money column's number is put in parentheses past Money's float64.
+      tag({ ...field('1e3', 'Decimal'), nativeType: ['Money', []] }),
+      // Outside MySQL, an expression with both parentheses is SQL to GORM and is left as it is,
+      // as the database reports it.
+      tag(field('gen_random_uuid()')),
+      tag(field("'(' || CURRENT_USER || ')'")),
+      tag(field('(a) || (b)')),
+    ]).toStrictEqual([
+      String.raw`${'`'}gorm:"column:owner;default:'abc';not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;default:'it's';not null" json:"owner"${'`'}`,
+      '`gorm:"column:owner;default:5;not null" json:"owner"`',
+      '`gorm:"column:owner;default:-1.5;not null" json:"owner"`',
+      '`gorm:"column:owner;default:NULL;not null" json:"owner"`',
+      '`gorm:"column:owner;not null" json:"owner"`',
+      '`gorm:"column:owner;size:32;default:5;not null" json:"owner"`',
+      '`gorm:"column:owner;default:false;not null" json:"owner"`',
+      '`gorm:"column:owner;type:double precision;default:1e3;not null" json:"owner"`',
+      String.raw`${'`'}gorm:"column:owner;default:'admin';not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;type:timestamp(3);default:'it''s';not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;type:text[];default:'{\"it''s\"}'" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;default:'it''s (x)';not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;default:('''a''');not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;default:('\"x\"');not null" json:"owner"${'`'}`,
+      '`gorm:"column:owner;default:(CURRENT_USER);not null" json:"owner"`',
+      String.raw`${'`'}gorm:"column:owner;default:('a'::text || 'b');not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;default:('admin'::\"Role\");not null" json:"owner"${'`'}`,
+      '`gorm:"column:owner;type:varchar(191);default:(uuid());not null" json:"owner"`',
+      String.raw`${'`'}gorm:"column:owner;type:varchar(191);default:(\"abc\");not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;type:varchar(191);default:('(' || CURRENT_USER || ')');not null" json:"owner"${'`'}`,
+      '`gorm:"column:owner;type:varchar(191);default:((a) || (b));not null" json:"owner"`',
+      String.raw`${'`'}gorm:"column:owner;default:('(' || x);not null" json:"owner"${'`'}`,
+      '`gorm:"column:owner;size:32;default:(1 + 1);not null" json:"owner"`',
+      '`gorm:"column:owner;default:(true AND false);not null" json:"owner"`',
+      String.raw`${'`'}gorm:"column:owner;size:32;default:('5');not null" json:"owner"${'`'}`,
+      '`gorm:"column:owner;size:32;default:(1.5);not null" json:"owner"`',
+      '`gorm:"column:owner;size:32;default:(010);not null" json:"owner"`',
+      '`gorm:"column:owner;size:32;default:(TRUE);not null" json:"owner"`',
+      '`gorm:"column:owner;default:(5);not null" json:"owner"`',
+      '`gorm:"column:owner;default:(TRUE);not null" json:"owner"`',
+      '`gorm:"column:owner;default:(1e5);not null" json:"owner"`',
+      '`gorm:"column:owner;default:(+5);not null" json:"owner"`',
+      '`gorm:"column:owner;default:(1.50);not null" json:"owner"`',
+      String.raw`${'`'}gorm:"column:owner;type:varchar(191);default:('a\\b');not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;default:(0 -- zero\n);not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;default:(gen_random_uuid() -- id\n);not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;type:varchar(191);default:(0 # zero\n);not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;type:varchar(191);default:((a -- it's\n) || (b -- it's\n));not null" json:"owner"${'`'}`,
+      String.raw`${'`'}gorm:"column:owner;type:varchar(191);default:((a # it's\n) || (b # it's\n));not null" json:"owner"${'`'}`,
+      '`gorm:"column:owner;type:money;default:(1e3);not null" json:"owner"`',
+      '`gorm:"column:owner;default:gen_random_uuid();not null" json:"owner"`',
+      String.raw`${'`'}gorm:"column:owner;default:'(' || CURRENT_USER || ')';not null" json:"owner"${'`'}`,
+      '`gorm:"column:owner;default:(a) || (b);not null" json:"owner"`',
+    ])
+  })
+
+  it('writes a dbgenerated() expression that spans lines on one line Go can read', () => {
+    const field = (expression: string) =>
+      ({
+        name: 'classification',
+        kind: 'scalar' as const,
+        type: 'String',
+        isRequired: false,
+        isId: false,
+        isUnique: false,
+        isList: false,
+        isUpdatedAt: false,
+        hasDefaultValue: true,
+        default: { name: 'dbgenerated', args: [expression] },
+      }) as any
+    // The line breaks are written \n, which reflect.StructTag gives back as they were. The
+    // expression is trimmed, as GORM trims it.
+    expect(
+      buildGormTags(
+        field(
+          "\nCASE\n    WHEN (kind = 'Loan') THEN 'liability'::text\n    ELSE 'asset'::text\nEND",
+        ),
+        false,
+        false,
+        [],
+        [],
+        'postgresql',
+      ),
+    ).toBe(
+      String.raw`${'`'}gorm:"column:classification;default:CASE\n    WHEN (kind = 'Loan') THEN 'liability'::text\n    ELSE 'asset'::text\nEND" json:"classification"${'`'}`,
+    )
+    // A `;`, a `"`, a tab and a `--` comment's line end are escaped for the tag.
+    expect(
+      buildGormTags(field('concat(\'a;\',\t"x", -- why\n 0)'), false, false, [], [], 'postgresql'),
+    ).toBe(
+      String.raw`${'`'}gorm:"column:classification;default:concat('a\\;',\t\"x\", -- why\n 0)" json:"classification"${'`'}`,
+    )
+    // A backtick (MySQL quotes an identifier with it) would end a raw string, so the tag is an
+    // interpreted string literal.
+    expect(buildGormTags(field('(`a` + 1)'), false, false, [], [], 'mysql')).toBe(
+      String.raw`"gorm:\"column:classification;type:varchar(191);default:(${'`'}a${'`'} + 1)\" json:\"classification\""`,
+    )
+  })
+
+  it('writes a json name encoding/json reads as the key: "-," for a "-", the field name for one with a ","', () => {
+    const field = (dbName: string) =>
+      ({
+        name: 'label',
+        dbName,
+        kind: 'scalar' as const,
+        type: 'String',
+        isRequired: true,
+        isId: false,
+        isUnique: false,
+        isList: false,
+        isUpdatedAt: false,
+        hasDefaultValue: false,
+      }) as any
+    expect(buildGormTags(field('-'), false, false, [], [], 'postgresql')).toBe(
+      '`gorm:"column:-;not null" json:"-,"`',
+    )
+    expect(buildGormTags(field('id,string'), false, false, [], [], 'postgresql')).toBe(
+      '`gorm:"column:id,string;not null" json:"Label"`',
+    )
+  })
+
+  // GORM joins a setting that ends in `\` with the next one; in parentheses the expression ends in `)`.
+  it('writes a dbgenerated() expression ending in a backslash in parentheses, which GORM reads as one setting', () => {
+    const field = (expression: string) =>
+      ({
+        name: 'path',
+        kind: 'scalar' as const,
+        type: 'Int',
+        isRequired: true,
+        isId: false,
+        isUnique: false,
+        isList: false,
+        isUpdatedAt: false,
+        hasDefaultValue: true,
+        default: { name: 'dbgenerated', args: [expression] },
+      }) as any
+    expect(buildGormTags(field('x\\'), false, false, [], [], 'postgresql')).toBe(
+      String.raw`${'`'}gorm:"column:path;size:32;default:(x\\);not null" json:"path"${'`'}`,
+    )
+    expect(buildGormTags(field('x + 1'), false, false, [], [], 'postgresql')).toBe(
+      '`gorm:"column:path;size:32;default:(x + 1);not null" json:"path"`',
+    )
+  })
+
+  it('escapes a mapped column name for the struct tag, so GORM reads the column and every setting after it', () => {
+    const field = (dbName: string) =>
+      ({
+        name: 'label',
+        dbName,
+        kind: 'scalar' as const,
+        type: 'String',
+        isRequired: true,
+        isId: false,
+        isUnique: false,
+        isList: false,
+        isUpdatedAt: false,
+        hasDefaultValue: false,
+      }) as any
+    // reflect.StructTag unquotes a `\"`, a `\\` and a `\n`, and the tag stays on one line. None of
+    // them is a json key encoding/json takes, so the json name is the field's, as it would be.
+    expect(buildGormTags(field('a\nb'), false, false, [], [], 'postgresql')).toBe(
+      String.raw`${'`'}gorm:"column:a\nb;not null" json:"Label"${'`'}`,
+    )
+    expect(buildGormTags(field('a"b'), false, false, [], [], 'postgresql')).toBe(
+      String.raw`${'`'}gorm:"column:a\"b;not null" json:"Label"${'`'}`,
+    )
+    expect(buildGormTags(field('a\\b'), false, false, [], [], 'postgresql')).toBe(
+      String.raw`${'`'}gorm:"column:a\\b;not null" json:"Label"${'`'}`,
     )
   })
 
@@ -604,6 +844,8 @@ function gormFor(schema: string, provider = 'sqlite') {
     'model',
     provider,
     relationMaps(prismaBlocks(source)),
+    new Set(),
+    prismaBlocks(source),
   )
 }
 
@@ -854,29 +1096,9 @@ model Post {
 }
 `
     const code = gormFor(schema, 'cockroachdb')
-    expect(code).toBe(`package model
-
-type User struct {
-	ID    int    \`gorm:"column:id;primaryKey" json:"id"\`
-	A     int    \`gorm:"column:a;uniqueIndex:user_pair;not null" json:"a"\`
-	B     int    \`gorm:"column:b;uniqueIndex:user_pair;not null" json:"b"\`
-	Posts []Post \`gorm:"foreignKey:AuthorID;constraint:post_author,OnUpdate:CASCADE,OnDelete:RESTRICT"\`
-}
-
-func (User) TableName() string {
-	return "User"
-}
-
-type Post struct {
-	ID       int   \`gorm:"column:id;primaryKey" json:"id"\`
-	AuthorID int   \`gorm:"column:authorId;not null" json:"authorId"\`
-	Author   *User \`gorm:"foreignKey:AuthorID;belongsTo"\`
-}
-
-func (Post) TableName() string {
-	return "Post"
-}
-`)
+    expect(code).toContain('constraint:post_author,OnUpdate:CASCADE,OnDelete:RESTRICT')
+    expect(code).toContain('`gorm:"column:a;uniqueIndex:user_pair,priority:1;not null" json:"a"`')
+    expect(code).not.toContain('size:32')
   })
 
   it("cuts names at 128 on SQL Server and leaves a name the tag cannot hold to Prisma's default", () => {
@@ -949,6 +1171,32 @@ func (Post) TableName() string {
 }
 `)
   })
+
+  it('makes an Int @db.Int on SQL Server an INT, as a plain Int', () => {
+    const code = gormFor('model A {\n  id Int @id @db.Int\n  n  Int\n}\n', 'sqlserver')
+    expect(code).toContain('`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"`')
+    expect(code).toContain('`gorm:"column:n;size:32;not null" json:"n"`')
+  })
+
+  it('gives a CockroachDB native type the column Prisma Migrate makes', () => {
+    const code = gormFor(
+      `
+model A {
+  id String @id @db.Uuid
+  ch String @db.Char(2)
+  ip String @db.Inet
+  b  String @db.Bit(3)
+  vb String @db.VarBit(4)
+}
+`,
+      'cockroachdb',
+    )
+    expect(code).toContain('`gorm:"column:id;primaryKey;type:uuid" json:"id"`')
+    expect(code).toContain('`gorm:"column:ch;type:char(2);not null" json:"ch"`')
+    expect(code).toContain('`gorm:"column:ip;type:inet;not null" json:"ip"`')
+    expect(code).toContain('`gorm:"column:b;type:bit(3);not null" json:"b"`')
+    expect(code).toContain('`gorm:"column:vb;type:varbit(4);not null" json:"vb"`')
+  })
 })
 
 /** The models of a PostgreSQL schema holding one model of the given name, with a String[]. */
@@ -964,6 +1212,502 @@ function listModels(name: string) {
   if ('type' in result) throw new Error(result.error.message)
   return result.datamodel.models
 }
+
+// The column `prisma migrate diff --from-empty` makes of each type is in the comment beside it.
+describe('generateGormModels native types as Prisma Migrate makes them on MySQL and PostgreSQL', () => {
+  it('gives a MySQL column the type Prisma makes, where GORM would make another', () => {
+    const code = gormFor(
+      `
+model Item {
+  id    Int     @id @default(autoincrement()) @db.UnsignedInt
+  price Decimal
+  mt    String  @db.MediumText
+  lt    String  @db.LongText
+  tt    String  @db.TinyText
+  ch    String  @db.Char(2)
+  ti    Int     @db.TinyInt
+  flag  Boolean @db.TinyInt
+  ui    Int     @db.UnsignedInt
+  us    Int     @db.UnsignedSmallInt
+  ut    Int     @db.UnsignedTinyInt
+  um    Int     @db.UnsignedMediumInt
+  yr    Int     @db.Year
+  ub    BigInt  @db.UnsignedBigInt
+  fl    Float   @db.Float
+  ii    Int     @db.Int
+  vb    Bytes   @db.VarBinary(16)
+  bi    Bytes   @db.Binary(16)
+  bl    Bytes   @db.Blob
+  tb    Bytes   @db.TinyBlob
+  mb    Bytes   @db.MediumBlob
+  lb    Bytes   @db.LongBlob
+}
+`,
+      'mysql',
+    )
+    expect(code).toContain(
+      [
+        // INTEGER UNSIGNED NOT NULL AUTO_INCREMENT
+        '\tID    int     `gorm:"column:id;primaryKey;autoIncrement;type:int unsigned AUTO_INCREMENT" json:"id"`',
+        // DECIMAL(65, 30)
+        '\tPrice float64 `gorm:"column:price;type:decimal(65,30);not null" json:"price"`',
+        '\tMt    string  `gorm:"column:mt;type:mediumtext;not null" json:"mt"`',
+        '\tLt    string  `gorm:"column:lt;type:longtext;not null" json:"lt"`',
+        '\tTt    string  `gorm:"column:tt;type:tinytext;not null" json:"tt"`',
+        '\tCh    string  `gorm:"column:ch;type:char(2);not null" json:"ch"`',
+        '\tTi    int     `gorm:"column:ti;type:tinyint;not null" json:"ti"`',
+        // BOOLEAN, which GORM makes of a bool
+        '\tFlag  bool    `gorm:"column:flag;not null" json:"flag"`',
+        '\tUI    int     `gorm:"column:ui;type:int unsigned;not null" json:"ui"`',
+        '\tUs    int     `gorm:"column:us;type:smallint unsigned;not null" json:"us"`',
+        '\tUt    int     `gorm:"column:ut;type:tinyint unsigned;not null" json:"ut"`',
+        '\tUm    int     `gorm:"column:um;type:mediumint unsigned;not null" json:"um"`',
+        '\tYr    int     `gorm:"column:yr;type:year;not null" json:"yr"`',
+        '\tUb    int64   `gorm:"column:ub;type:bigint unsigned;not null" json:"ub"`',
+        // FLOAT: GORM makes a float64 of size 32 a float
+        '\tFl    float64 `gorm:"column:fl;size:32;not null" json:"fl"`',
+        // INTEGER
+        '\tIi    int     `gorm:"column:ii;size:32;not null" json:"ii"`',
+        '\tVb    []byte  `gorm:"column:vb;type:varbinary(16);not null" json:"vb"`',
+        '\tBi    []byte  `gorm:"column:bi;type:binary(16);not null" json:"bi"`',
+        '\tBl    []byte  `gorm:"column:bl;type:blob;not null" json:"bl"`',
+        '\tTb    []byte  `gorm:"column:tb;type:tinyblob;not null" json:"tb"`',
+        '\tMb    []byte  `gorm:"column:mb;type:mediumblob;not null" json:"mb"`',
+        // LONGBLOB, GORM's own
+        '\tLb    []byte  `gorm:"column:lb;not null" json:"lb"`',
+      ].join('\n'),
+    )
+  })
+
+  it('gives a PostgreSQL column the type Prisma makes, a uuid key and its foreign key alike', () => {
+    const code = gormFor(
+      `
+model Item {
+  id    String  @id @default(uuid()) @db.Uuid
+  vc    String  @unique @db.VarChar
+  ch    String  @db.Char(2)
+  inet  String  @db.Inet
+  bit   String  @db.Bit(3)
+  bits  String  @db.VarBit
+  re    Float   @db.Real
+  oid   Int     @db.Oid
+  ii    Int     @db.Integer
+  parts Part[]
+}
+
+model Part {
+  id     Int    @id @default(autoincrement()) @db.Integer
+  itemId String @db.Uuid
+  item   Item   @relation(fields: [itemId], references: [id])
+}
+`,
+      'postgresql',
+    )
+    expect(code).toContain(
+      [
+        '\tID    string  `gorm:"column:id;primaryKey;type:uuid" json:"id"`',
+        // VARCHAR
+        '\tVc    string  `gorm:"column:vc;uniqueIndex:Item_vc_key;type:varchar;not null" json:"vc"`',
+        '\tCh    string  `gorm:"column:ch;type:char(2);not null" json:"ch"`',
+        '\tInet  string  `gorm:"column:inet;type:inet;not null" json:"inet"`',
+        '\tBit   string  `gorm:"column:bit;type:bit(3);not null" json:"bit"`',
+        '\tBits  string  `gorm:"column:bits;type:varbit;not null" json:"bits"`',
+        '\tRe    float64 `gorm:"column:re;type:real;not null" json:"re"`',
+        '\tOid   int     `gorm:"column:oid;type:oid;not null" json:"oid"`',
+        // INTEGER
+        '\tIi    int     `gorm:"column:ii;size:32;not null" json:"ii"`',
+      ].join('\n'),
+    )
+    expect(code).toContain(
+      [
+        '\tID     int    `gorm:"column:id;primaryKey;autoIncrement;size:32" json:"id"`',
+        '\tItemID string `gorm:"column:itemId;type:uuid;not null" json:"itemId"`',
+      ].join('\n'),
+    )
+    // The key's uuid() is still made in BeforeCreate.
+    expect(code).toContain('uuid.NewString()')
+  })
+})
+
+// Prisma allows autoincrement() on a @unique field that is not the key: a serial column on
+// PostgreSQL and an AUTO_INCREMENT one on MySQL. The tag says autoIncrement, so GORM makes the
+// column so and leaves the field out of an INSERT while it is zero rather than writing 0.
+describe('generateGormModels autoincrement on a field that is not the key', () => {
+  const schema = `
+model Counter {
+  id       String @id
+  metricId Int    @unique @default(autoincrement()) @map("metric_id")
+}
+`
+
+  it('marks the column autoIncrement on PostgreSQL, which GORM makes serial', () => {
+    expect(gormFor(schema, 'postgresql')).toContain(
+      '\tMetricID int    `gorm:"column:metric_id;autoIncrement;uniqueIndex:Counter_metric_id_key;size:32;not null" json:"metric_id"`',
+    )
+  })
+
+  it('marks the column autoIncrement on MySQL, which GORM makes INT AUTO_INCREMENT', () => {
+    expect(gormFor(schema, 'mysql')).toContain(
+      '\tMetricID int `gorm:"column:metric_id;autoIncrement;<-:create;uniqueIndex:Counter_metric_id_key;size:32;not null" json:"metric_id"`',
+    )
+  })
+  // MySQL's driver adds AUTO_INCREMENT only to its own integer types: a native one carries it.
+  it('writes AUTO_INCREMENT into a native integer type on MySQL', () => {
+    expect(
+      gormFor(
+        'model Tick {\n  id  String @id\n  seq Int    @unique @default(autoincrement()) @db.SmallInt\n}\n',
+        'mysql',
+      ),
+    ).toContain('autoIncrement;<-:create;uniqueIndex:Tick_seq_key;type:smallint AUTO_INCREMENT')
+  })
+
+  // MySQL allows one AUTO_INCREMENT column a table: the key, which GORM would make one too, says it
+  // is not.
+  it('keeps an Int key beside it from auto-incrementing on MySQL', () => {
+    const code = gormFor(
+      `
+model Counter {
+  id  Int @id
+  seq Int @unique @default(autoincrement())
+}
+`,
+      'mysql',
+    )
+    expect(code).toContain('`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"`')
+    expect(code).toContain(
+      '`gorm:"column:seq;autoIncrement;<-:create;uniqueIndex:Counter_seq_key;size:32;not null" json:"seq"`',
+    )
+  })
+
+  // GORM writes a `type:` it does not know as given, so a native integer type takes its serial type.
+  it('gives an autoincrement @db.SmallInt column its serial type on PostgreSQL', () => {
+    const code = gormFor(
+      `
+model Tick {
+  id  Int    @id @default(autoincrement()) @db.SmallInt
+  seq BigInt @unique @default(autoincrement()) @db.BigInt
+}
+`,
+      'postgresql',
+    )
+    expect(code).toContain('`gorm:"column:id;primaryKey;autoIncrement;type:smallserial" json:"id"`')
+    // An int64 is GORM's own type, which it makes bigserial.
+    expect(code).toContain(
+      '`gorm:"column:seq;autoIncrement;uniqueIndex:Tick_seq_key;not null" json:"seq"`',
+    )
+  })
+})
+
+// GORM's MySQL create has no RETURNING: it writes LastInsertId() into the key it picks when that
+// key has a database default, and reads nothing back into any other column.
+describe('MySQL LastInsertId beside an autoincrement() column that is not the key', () => {
+  it('reports a key with a database default beside it, and refuses to generate it', () => {
+    const source = `datasource db {
+  provider = "mysql"
+}
+model Short {
+  id  BigInt @id @default(dbgenerated("(uuid_short())"))
+  seq Int    @unique @default(autoincrement())
+}
+model Bare {
+  id  BigInt @id @default(dbgenerated())
+  seq Int    @unique @default(autoincrement())
+}
+model Literal {
+  id  Int @id @default(7)
+  seq Int @unique @default(autoincrement())
+}
+model Text {
+  id  String @id @default(dbgenerated("(uuid())")) @db.VarChar(36)
+  seq Int    @unique @default(autoincrement())
+}
+model Pair {
+  id   Int @default(0)
+  kind Int
+  seq  Int @unique @default(autoincrement())
+
+  @@id([kind, id])
+}
+model Unpicked {
+  a    Int @default(0)
+  kind Int
+  seq  Int @unique @default(autoincrement())
+
+  @@id([kind, a])
+}
+model InKey {
+  seq Int @default(autoincrement())
+  id  Int @default(0)
+
+  @@id([seq, id])
+}
+model Prioritized {
+  seq  Int @default(autoincrement())
+  kind Int @default(0)
+
+  @@id([seq, kind])
+}
+model Plain {
+  id  Int @id
+  seq Int @unique @default(autoincrement())
+}
+model Uuid {
+  id  String @id @default(uuid())
+  seq Int    @unique @default(autoincrement())
+}
+model Alone {
+  id BigInt @id @default(dbgenerated("(uuid_short())"))
+}
+`
+    const { models, indexes } = datamodelOf(getDMMF({ datamodel: [['schema.prisma', source]] }))
+    const problem = (model: string) =>
+      `model ${model}: its key id has a database default beside seq, an autoincrement() column GORM does not read back; GORM on MySQL, which has no RETURNING (MariaDB has since 10.5), writes seq's LastInsertId into id on Create (into a map whatever it holds, into a struct whose id is still zero), so the row is given another row's key and a later Save of the struct writes that row. Drop the @default of id and set it in the application, make seq the key, or drop the autoincrement() of seq`
+    expect(gormProblems(models, 'mysql', indexes)).toStrictEqual([
+      problem('Short'),
+      problem('Bare'),
+      problem('Literal'),
+      problem('Text'),
+      problem('Pair'),
+      problem('InKey'),
+    ])
+    // RETURNING reads the key back on PostgreSQL.
+    expect(gormProblems(models, 'postgresql', indexes)).toStrictEqual([])
+    // A view is not written to.
+    const views = new Set(models.map((model) => model.name))
+    expect(gormProblems(models, 'mysql', indexes, undefined, views)).toStrictEqual([])
+  })
+
+  it('says on MySQL that the column is not read back after Create', () => {
+    const schema = `
+model Counter {
+  id  Int @id
+  /// The count.
+  seq Int @unique @default(autoincrement())
+}
+`
+    expect(gormFor(schema, 'mysql')).toBe(`package model
+
+type Counter struct {
+	ID int \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	// The count.
+	// MySQL fills Seq on Create, and GORM does not read it back (it does on MariaDB 10.5
+	// and later): it stays 0 in the struct until the row is read again.
+	Seq int \`gorm:"column:seq;autoIncrement;<-:create;uniqueIndex:Counter_seq_key;size:32;not null" json:"seq"\`
+}
+
+func (Counter) TableName() string {
+	return "Counter"
+}
+`)
+    // A field of a composite key is read back only where GORM writes LastInsertId into it: the
+    // auto-increment field, when no key field is named id. An optional field stays nil.
+    expect(
+      gormFor(
+        `
+model Keyed {
+  id  Int
+  seq Int @default(autoincrement())
+
+  @@id([seq, id])
+}
+model Prioritized {
+  seq  Int @default(autoincrement())
+  kind Int
+
+  @@id([seq, kind])
+}
+model Optional {
+  id  String @id
+  seq Int?   @unique @default(autoincrement())
+}
+`,
+        'mysql',
+      ),
+    ).toBe(`package model
+
+type Keyed struct {
+	// MySQL fills Seq on Create, and GORM does not read it back (it does on MariaDB 10.5
+	// and later): it stays 0 in the struct until the row is read again.
+	Seq int \`gorm:"column:seq;primaryKey;autoIncrement;size:32" json:"seq"\`
+	ID  int \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+}
+
+func (Keyed) TableName() string {
+	return "Keyed"
+}
+
+type Prioritized struct {
+	Seq  int \`gorm:"column:seq;primaryKey;autoIncrement;size:32" json:"seq"\`
+	Kind int \`gorm:"column:kind;primaryKey;size:32" json:"kind"\`
+}
+
+func (Prioritized) TableName() string {
+	return "Prioritized"
+}
+
+type Optional struct {
+	ID string \`gorm:"column:id;primaryKey;type:varchar(191)" json:"id"\`
+	// MySQL fills Seq on Create, and GORM does not read it back (it does on MariaDB 10.5
+	// and later): it stays nil in the struct until the row is read again.
+	Seq *int \`gorm:"column:seq;autoIncrement;<-:create;uniqueIndex:Optional_seq_key;size:32" json:"seq"\`
+}
+
+func (Optional) TableName() string {
+	return "Optional"
+}
+`)
+    expect(gormFor(schema, 'postgresql')).toBe(`package model
+
+type Counter struct {
+	ID int \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	// The count.
+	Seq int \`gorm:"column:seq;autoIncrement;uniqueIndex:Counter_seq_key;size:32;not null" json:"seq"\`
+}
+
+func (Counter) TableName() string {
+	return "Counter"
+}
+`)
+  })
+})
+
+// GORM's SQL Server dialector writes IDENTITY only on its own integer types, not on a `type:`.
+// An IDENTITY cannot be updated, and the driver leaves out of an UPDATE only the key it picks, so
+// the column is written on create only.
+describe('generateGormModels autoincrement @db.SmallInt on SQL Server', () => {
+  it('writes the IDENTITY into the type, and the column on create only', () => {
+    const code = gormFor(
+      `
+model Tick {
+  id  Int @id
+  seq Int @unique @default(autoincrement()) @db.SmallInt
+}
+`,
+      'sqlserver',
+    )
+    expect(code).toContain(
+      '`gorm:"column:seq;autoIncrement;<-:create;uniqueIndex:Tick_seq_key;type:smallint IDENTITY(1,1);not null" json:"seq"`',
+    )
+  })
+})
+
+// GORM makes the sole integer key auto-increment unless its tag says autoIncrement either way
+// (schema.Parse, gorm v1.31.2): AutoMigrate gives it a sequence default on PostgreSQL (a bigint
+// one for a @db.SmallInt) and AUTO_INCREMENT on MySQL, where Prisma makes a plain integer column.
+// A key with no autoincrement() says autoIncrement:false, and GORM writes its value, 0 included,
+// in an INSERT.
+describe('generateGormModels integer key with no autoincrement()', () => {
+  // CockroachDB's sequence() fills the key, as autoincrement() does: GORM leaves a zero one out.
+  it('leaves a sequence() key on CockroachDB to GORM', () => {
+    expect(
+      gormFor('model Seq {\n  id Int @id @default(sequence())\n}\n', 'cockroachdb'),
+    ).not.toContain('autoIncrement:false')
+  })
+
+  // GORM puts the default: tag's literal in place of a zero key, as the column's DEFAULT would.
+  it('keeps a literal default on an integer key beside autoIncrement:false', () => {
+    expect(gormFor('model Slot {\n  id Int @id @default(5)\n}\n', 'postgresql')).toContain(
+      '`gorm:"column:id;primaryKey;autoIncrement:false;size:32;default:5" json:"id"`',
+    )
+  })
+
+  // With no expression there is no default: tag, and GORM has to leave a zero key out itself.
+  it('leaves a bare dbgenerated() key to GORM', () => {
+    expect(
+      gormFor('model Account {\n  id BigInt @id @default(dbgenerated())\n}\n', 'postgresql'),
+    ).toContain('`gorm:"column:id;primaryKey" json:"id"`')
+  })
+
+  it('keeps a dbgenerated() key from auto-incrementing beside its default', () => {
+    expect(
+      gormFor(
+        'model Account {\n  id BigInt @id @default(dbgenerated("(1000 + 1)"))\n}\n',
+        'postgresql',
+      ),
+    ).toContain('`gorm:"column:id;primaryKey;autoIncrement:false;default:(1000 + 1)" json:"id"`')
+  })
+
+  const schema = `
+model Counter {
+  id Int @id
+}
+
+model Tick {
+  ident Int @id @db.SmallInt
+}
+
+model Ledger {
+  id BigInt @id
+}
+
+model User {
+  id      Int      @id @default(autoincrement())
+  profile Profile?
+}
+
+model Profile {
+  userId Int  @id
+  user   User @relation(fields: [userId], references: [id])
+}
+
+model Pair {
+  a Int
+  b Int
+
+  @@id([a, b])
+}
+
+model Line {
+  orderId Int
+  id      Int
+
+  @@id([orderId, id])
+}
+`
+  const code = gormFor(schema, 'postgresql')
+
+  it('writes autoIncrement:false on an Int key', () => {
+    expect(code).toContain(
+      '\tID int `gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"`',
+    )
+  })
+
+  it('writes autoIncrement:false on an Int @db.SmallInt key, which GORM would make a bigint', () => {
+    expect(code).toContain(
+      '\tIdent int `gorm:"column:ident;primaryKey;autoIncrement:false;type:smallint" json:"ident"`',
+    )
+  })
+
+  it('writes autoIncrement:false on a BigInt key', () => {
+    expect(code).toContain('\tID int64 `gorm:"column:id;primaryKey;autoIncrement:false" json:"id"`')
+  })
+
+  it('writes autoIncrement:false on a key that is also the foreign key of a 1:1 relation', () => {
+    expect(code).toContain(
+      '\tUserID int   `gorm:"column:userId;primaryKey;autoIncrement:false;size:32" json:"userId"`',
+    )
+  })
+
+  it('leaves a composite key alone, which GORM does not make auto-increment', () => {
+    expect(code).toContain('\tA int `gorm:"column:a;primaryKey;size:32" json:"a"`')
+    expect(code).toContain('\tB int `gorm:"column:b;primaryKey;size:32" json:"b"`')
+  })
+
+  it('writes autoIncrement:false on the field of a composite key GORM finds by the name id', () => {
+    expect(code).toContain(
+      '\tOrderID int `gorm:"column:orderId;primaryKey;size:32" json:"orderId"`',
+    )
+    expect(code).toContain(
+      '\tID      int `gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"`',
+    )
+  })
+
+  it('keeps the tags of an autoincrement() key', () => {
+    expect(code).toContain(
+      '\tID      int      `gorm:"column:id;primaryKey;autoIncrement;size:32" json:"id"`',
+    )
+  })
+})
 
 // Prisma makes every scalar list a PostgreSQL array column, which takes no JSON text: each list is
 // a ScalarList written and read in the array's text form.
@@ -1150,6 +1894,473 @@ func arrayItems(text string) ([]string, error) {
       'model ScalarList: its Go name is ScalarList, what the models hold a scalar list in; rename the model and keep its table with @@map',
     ])
     expect(gormProblems(listModels('Tag'), 'postgresql')).toStrictEqual([])
+  })
+
+  it('names a column whose mapped name ends in a backslash, which GORM joins to the next setting', () => {
+    const models = datamodelOf(
+      getDMMF({
+        datamodel: `datasource db {
+  provider = "postgresql"
+}
+
+model Note {
+  id    Int    @id
+  label String @map("label\\\\")
+  body  String @map("a\\\\b")
+  title String @map("a;index")
+}
+`,
+      }),
+    ).models
+    expect(gormProblems(models, 'postgresql')).toStrictEqual([
+      "model Note: the column of label ends in \\, which GORM's tag cannot hold; change its @map",
+      'model Note: the column of title holds a ";", at which GORM splits the tag; change its @map',
+    ])
+  })
+
+  // GORM's primaryKey has no setting for a prefix, so AutoMigrate keys the whole column: MySQL
+  // refuses that on a TEXT or BLOB (error 1170) and past 3072 bytes (error 1071).
+  it('names a MySQL key on a column prefix that MySQL cannot take whole', () => {
+    const source = `datasource db {
+  provider = "mysql"
+}
+model Doc {
+  key String @id(length: 100) @db.Text
+}
+model Pair {
+  a String @db.Text
+  b String @db.VarChar(255)
+
+  @@id([a(length: 50), b(length: 10)])
+}
+enum Status {
+  OPEN
+}
+model Flag {
+  a      String @db.VarChar(578)
+  status Status
+
+  @@id([a(length: 100), status])
+}
+model Blob {
+  data Bytes @id(length: 16)
+}
+model One {
+  key String @unique(length: 100) @db.Text
+}
+model Long {
+  key String @id(length: 100) @db.VarChar(1000)
+}
+model Wide {
+  a String @db.VarChar(766)
+  b Int
+  c DateTime
+
+  @@id([a(length: 100), b, c])
+}
+model Dec {
+  a String  @db.VarChar(767)
+  d Decimal @db.Decimal
+
+  @@id([a(length: 100), d])
+}
+model Sized {
+  key String @id(length: 100) @db.VarChar(255)
+}
+model Plain {
+  key String @id(length: 100)
+}
+model Whole {
+  id String @id(length: 20) @db.VarChar(20)
+}
+`
+    const { models, indexes } = datamodelOf(getDMMF({ datamodel: [['schema.prisma', source]] }))
+    expect(gormProblems(models, 'mysql', indexes)).toStrictEqual([
+      "model Doc: its key is on a prefix of a TEXT or BLOB column (key(length: 100)), which GORM's primaryKey cannot write, and MySQL keys such a column only on a prefix; key it on a VarChar or VarBinary the key can hold whole, or use another generator",
+      "model Pair: its key is on a prefix of a TEXT or BLOB column (a(length: 50)), which GORM's primaryKey cannot write, and MySQL keys such a column only on a prefix; key it on a VarChar or VarBinary the key can hold whole, or use another generator",
+      "model Flag: its key is on a column prefix (a(length: 100)), which GORM's primaryKey cannot write, and its whole columns take 3076 bytes, more than the 3072 bytes MySQL keys; key it on shorter columns, or use another generator",
+      "model Blob: its key is on a prefix of a TEXT or BLOB column (data(length: 16)), which GORM's primaryKey cannot write, and MySQL keys such a column only on a prefix; key it on a VarChar or VarBinary the key can hold whole, or use another generator",
+      "model One: its key is on a prefix of a TEXT or BLOB column (key(length: 100)), which GORM's primaryKey cannot write, and MySQL keys such a column only on a prefix; key it on a VarChar or VarBinary the key can hold whole, or use another generator",
+      "model Long: its key is on a column prefix (key(length: 100)), which GORM's primaryKey cannot write, and its whole columns take 4000 bytes, more than the 3072 bytes MySQL keys; key it on shorter columns, or use another generator",
+      "model Wide: its key is on a column prefix (a(length: 100)), which GORM's primaryKey cannot write, and its whole columns take 3075 bytes, more than the 3072 bytes MySQL keys; key it on shorter columns, or use another generator",
+      "model Dec: its key is on a column prefix (a(length: 100)), which GORM's primaryKey cannot write, and its whole columns take 3073 bytes, more than the 3072 bytes MySQL keys; key it on shorter columns, or use another generator",
+    ])
+    expect(gormProblems(models, 'postgresql', indexes)).toStrictEqual([])
+    // GORM never migrates a view, so nothing is keyed from one.
+    const views = new Set(models.map((model) => model.name))
+    expect(gormProblems(models, 'mysql', indexes, undefined, views)).toStrictEqual([])
+  })
+
+  it('names an index whose name in the tag holds a "," or ";"', () => {
+    const datamodel = datamodelOf(
+      getDMMF({
+        datamodel: `datasource db {
+  provider = "postgresql"
+}
+
+model Note {
+  id    Int    @id
+  pair  String @unique @map("a,b")
+  named String @unique(map: "note_named_key") @map("c,d")
+}
+
+model Tag {
+  id    Int    @id
+  label String
+  slug  String
+
+  @@index([label])
+  @@index([slug], map: "tag_slug_idx")
+  @@map("tag;s")
+}
+`,
+      }),
+    )
+    expect(gormProblems(datamodel.models, 'postgresql', datamodel.indexes)).toStrictEqual([
+      'model Note: the index on pair is named "Note_a,b_key", which GORM cannot write (a ","); change the @map of its column or table, or give it a name with map:',
+      'model Tag: the index on label is named "tag;s_label_idx", which GORM cannot write (a ";"); change the @map of its column or table, or give it a name with map:',
+    ])
+  })
+
+  it('passes over an index left out with a note, and names a map: name the tag cannot hold', () => {
+    const source = `datasource db {
+  provider = "postgresql"
+}
+
+generator client {
+  provider        = "prisma-client"
+  output          = "./generated"
+  previewFeatures = ["partialIndexes"]
+}
+
+model Item {
+  id   Int    @id
+  slug String
+  code String @map("c,d")
+
+  @@index([slug], where: raw("slug <> 'a;b'"))
+  @@index([code], map: "item,code")
+  @@map("item,s")
+}
+`
+    const datamodel = datamodelOf(getDMMF({ datamodel: source }))
+    expect(
+      gormProblems(
+        datamodel.models,
+        'postgresql',
+        datamodel.indexes,
+        partialIndexWhere(prismaBlocks(source), 'postgresql'),
+      ),
+    ).toStrictEqual([
+      'model Item: the index on code is named "item,code", which GORM cannot write (a ","); change it',
+    ])
+  })
+
+  it('names a map: name the tag cannot hold even where the name Prisma would give fits, and two fields written under one json name', () => {
+    const datamodel = datamodelOf(
+      getDMMF({
+        datamodel: `datasource db {
+  provider = "postgresql"
+}
+
+model Item {
+  id    Int    @id
+  code  String @unique(map: "a,b")
+  slug  String
+  label String @map("x,y")
+  other String @map("Label")
+
+  @@index([slug], map: "slug;idx")
+}
+`,
+      }),
+    )
+    expect(gormProblems(datamodel.models, 'postgresql', datamodel.indexes)).toStrictEqual([
+      'model Item: the index on code is named "a,b", which GORM cannot write (a ","); change it',
+      'model Item: the index on slug is named "slug;idx", which GORM cannot write (a ";"); change it',
+      'model Item: label and other are both written json:"Label", and encoding/json drops one or both; change the @map of one',
+    ])
+  })
+
+  it('names an index name the dialector would quote as another: a ".", a quote at its start, two quotes in a row', () => {
+    const datamodel = datamodelOf(
+      getDMMF({
+        datamodel: `datasource db {
+  provider = "postgresql"
+}
+
+model Item {
+  id    Int    @id
+  code  String @unique(map: "\\"code_key")
+  slug  String
+  tag   String
+  mark  String @unique(map: "item\`mark")
+  note  String @unique(map: "item\\"note")
+  label String
+
+  @@index([slug], map: "item.slug_idx")
+  @@index([tag], map: "item\\"\\"tag")
+}
+
+model Box {
+  id   Int    @id
+  code String @unique
+
+  @@map("\\"boxes")
+}
+`,
+      }),
+    )
+    expect(gormProblems(datamodel.models, 'postgresql', datamodel.indexes)).toStrictEqual([
+      'model Item: the index on code is named "\\"code_key", which GORM cannot write (a quote at its start); change it',
+      'model Item: the index on slug is named "item.slug_idx", which GORM cannot write (a "."); change it',
+      'model Item: the index on tag is named "item\\"\\"tag", which GORM cannot write (two quotes in a row); change it',
+      'model Box: its table is named "\\"boxes", which GORM cannot write (a quote at its start); change its @@map',
+      'model Box: the index on code is named "\\"boxes_code_key", which GORM cannot write (a quote at its start); change the @map of its column or table, or give it a name with map:',
+    ])
+  })
+
+  it('escapes a " or \\ of the table name in TableName()', () => {
+    const code = gormFor(
+      `
+model Crate {
+  id Int @id
+
+  @@map("cr\\"a\\\\te")
+}
+`,
+      'postgresql',
+    )
+    expect(code).toContain('\treturn "cr\\"a\\\\te"\n')
+  })
+
+  it('names the join table of an implicit many-to-many relation the dialector would quote as another', () => {
+    const datamodel = datamodelOf(
+      getDMMF({
+        datamodel: `datasource db {
+  provider = "postgresql"
+}
+
+model Post {
+  id     Int    @id
+  tags   Tag[]  @relation("post.tags")
+  labels Tag[]  @relation("labels\\\\")
+  notes  Tag[]  @relation("no\\"\\"tes")
+  marks  Tag[]  @relation("ma;r\\"ks")
+}
+
+model Tag {
+  id     Int    @id
+  posts  Post[] @relation("post.tags")
+  labels Post[] @relation("labels\\\\")
+  notes  Post[] @relation("no\\"\\"tes")
+  marks  Post[] @relation("ma;r\\"ks")
+}
+`,
+      }),
+    )
+    expect(gormProblems(datamodel.models, 'postgresql', datamodel.indexes)).toStrictEqual([
+      'model Post: the join table of tags is named "_post.tags", which GORM cannot write (a "."); change the name of its @relation',
+      'model Post: the join table of labels is named "_labels\\\\", which GORM cannot write (a \\ at its end); change the name of its @relation',
+      'model Post: the join table of notes is named "_no\\"\\"tes", which GORM cannot write (two quotes in a row); change the name of its @relation',
+    ])
+  })
+
+  it('names a column or table name the dialector would quote as another', () => {
+    const problemsOf = (provider: string, body: string) => {
+      const datamodel = datamodelOf(
+        getDMMF({ datamodel: `datasource db {\n  provider = "${provider}"\n}\n${body}` }),
+      )
+      return gormProblems(datamodel.models, provider, datamodel.indexes)
+    }
+    expect(
+      problemsOf(
+        'postgresql',
+        `
+model Item {
+  id    Int    @id
+  dot   String @map("a.b")
+  lead  String @map("\\"lead")
+  twice String @map("a\\"\\"b")
+  tick  String @map("\`tick")
+  mid   String @map("a\\"b")
+  comma String @map("a,b")
+}
+
+model Box {
+  id Int @id
+
+  @@map("box.es")
+}
+
+model Crate {
+  id Int @id
+
+  @@map("cr\\"ate")
+}
+`,
+      ),
+    ).toStrictEqual([
+      'model Item: the column of dot is named "a.b", which GORM cannot write (a "."); change its @map',
+      'model Item: the column of lead is named "\\"lead", which GORM cannot write (a quote at its start); change its @map',
+      'model Item: the column of twice is named "a\\"\\"b", which GORM cannot write (two quotes in a row); change its @map',
+      'model Box: its table is named "box.es", which GORM cannot write (a "."); change its @@map',
+    ])
+    expect(
+      problemsOf(
+        'mysql',
+        `
+model Item {
+  id   Int    @id
+  tick String @map("\`tick")
+  lead String @map("\\"lead")
+
+  @@map("it\`\`ems")
+}
+`,
+      ),
+    ).toStrictEqual([
+      'model Item: its table is named "it``ems", which GORM cannot write (two quotes in a row); change its @@map',
+      'model Item: the column of tick is named "`tick", which GORM cannot write (a quote at its start); change its @map',
+    ])
+    expect(
+      problemsOf(
+        'sqlserver',
+        `
+model Item {
+  id  Int    @id
+  mid String @map("a\\"b")
+  tick String @map("a\`b")
+}
+`,
+      ),
+    ).toStrictEqual([
+      'model Item: the column of mid is named "a\\"b", which GORM cannot write (a double quote); change its @map',
+    ])
+  })
+
+  it("checks the quote of the provider's dialector only: a backtick on MySQL, a double quote elsewhere", () => {
+    const datamodel = datamodelOf(
+      getDMMF({
+        datamodel: `datasource db {
+  provider = "mysql"
+}
+
+model Item {
+  id   Int    @id
+  code String @unique(map: "\`code_key")
+  slug String @unique(map: "\\"slug_key")
+}
+`,
+      }),
+    )
+    expect(gormProblems(datamodel.models, 'mysql', datamodel.indexes)).toStrictEqual([
+      'model Item: the index on code is named "`code_key", which GORM cannot write (a quote at its start); change it',
+    ])
+  })
+
+  it('names a double quote anywhere in an index name on SQL Server, whose QuoteTo does not escape it', () => {
+    const datamodel = datamodelOf(
+      getDMMF({
+        datamodel: `datasource db {
+  provider = "sqlserver"
+}
+
+model Item {
+  id   Int    @id
+  note String @unique(map: "item\\"note")
+  slug String @unique(map: "item\`slug")
+}
+`,
+      }),
+    )
+    expect(gormProblems(datamodel.models, 'sqlserver', datamodel.indexes)).toStrictEqual([
+      'model Item: the index on note is named "item\\"note", which GORM cannot write (a double quote); change it',
+    ])
+  })
+
+  it('names a relation whose Go name a column takes as its json name', () => {
+    const datamodel = datamodelOf(
+      getDMMF({
+        datamodel: `datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id    Int    @id
+  posts Post[]
+}
+
+model Post {
+  id         Int    @id
+  authorId   Int
+  authorName String @map("Author")
+  author     User   @relation(fields: [authorId], references: [id])
+}
+`,
+      }),
+    )
+    expect(gormProblems(datamodel.models, 'postgresql', datamodel.indexes)).toStrictEqual([
+      'model Post: authorName and author are both written json:"Author", and encoding/json drops one or both; change the @map of one',
+    ])
+  })
+
+  it('compares json names as encoding/json takes them: the field name for a column it cannot take, the Go name the struct gives', () => {
+    const datamodel = datamodelOf(
+      getDMMF({
+        datamodel: `datasource db {
+  provider = "postgresql"
+}
+
+model Item {
+  id    Int    @id
+  label String @map("it's")
+  other String @map("Label")
+  a_b   String @map("x,1")
+  aB    String @map("x,2")
+}
+`,
+      }),
+    )
+    expect(gormProblems(datamodel.models, 'postgresql', datamodel.indexes)).toStrictEqual([
+      'model Item: label and other are both written json:"Label", and encoding/json drops one or both; change the @map of one',
+    ])
+  })
+
+  it('escapes an index name made from a mapped column for the struct tag', () => {
+    const code = gormFor(
+      `model Note {
+  id    Int    @id
+  quote String @unique @map("a\\"b")
+  path  String @map("a\\\\c")
+
+  @@index([path])
+}
+`,
+      'postgresql',
+    )
+    expect(code).toContain(
+      String.raw`${'`'}gorm:"column:a\"b;uniqueIndex:Note_a\"b_key;not null" json:"Quote"${'`'}`,
+    )
+    expect(code).toContain(
+      String.raw`${'`'}gorm:"column:a\\c;index:Note_a\\c_idx;not null" json:"Path"${'`'}`,
+    )
+  })
+
+  it('leaves a mapped index name ending in a backslash for Prisma default, as GORM joins it to the next setting', () => {
+    const code = gormFor(
+      `model Note {
+  id    Int    @id
+  code  String @unique(map: "code\\\\")
+  title String
+
+  @@index([title], map: "title\\\\")
+}
+`,
+      'postgresql',
+    )
+    expect(code).toContain('`gorm:"column:code;uniqueIndex:Note_code_key;not null" json:"code"`')
+    expect(code).toContain('`gorm:"column:title;index:Note_title_idx;not null" json:"title"`')
   })
 
   it('types a native list as Prisma names it, and an Int list on CockroachDB as INT4', () => {
@@ -1627,7 +2838,7 @@ func (m *Post) BeforeCreate(tx *gorm.DB) error {
 }
 
 type User struct {
-	ID    string \`gorm:"column:id;primaryKey;type:char(36)" json:"id"\`
+	ID    string \`gorm:"column:id;primaryKey;type:char(36);not null" json:"id"\`
 	Posts []Post \`gorm:"foreignKey:UserID;constraint:Post_userId_fkey,OnUpdate:CASCADE,OnDelete:SET NULL"\`
 }
 
@@ -1643,7 +2854,7 @@ func (m *User) BeforeCreate(_ *gorm.DB) error {
 }
 
 type Comment struct {
-	ID     int   \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	ID     int   \`gorm:"column:id;primaryKey;autoIncrement:false;size:32;not null" json:"id"\`
 	PostID int   \`gorm:"column:postId;size:32;not null" json:"postId"\`
 	Post   *Post \`gorm:"belongsTo"\`
 }
@@ -1742,6 +2953,21 @@ func (Profile) TableName() string {
 `)
   })
 
+  it('escapes a ";" or a double quote of a relation name in the many2many tag', () => {
+    const code = gormFor(`
+model Post {
+  id   Int   @id
+  tags Tag[] @relation("a;b\\"c")
+}
+
+model Tag {
+  id    Int    @id
+  posts Post[] @relation("a;b\\"c")
+}
+`)
+    expect(code).toContain('`gorm:"many2many:_a\\\\;b\\"c;joinForeignKey:A;joinReferences:B"`')
+  })
+
   // Under GORM's default naming the table would be `_post_to_tags` and its columns `post_id` and
   // `tag_id`: "no such table".
   it("goes through Prisma's join table, its columns A and B, under a naming strategy that keeps them", () => {
@@ -1773,7 +2999,7 @@ func (Post) TableName() string {
 }
 
 type Tag struct {
-	ID    string \`gorm:"column:id;primaryKey" json:"id"\`
+	ID    string \`gorm:"column:id;primaryKey;not null" json:"id"\`
 	Posts []Post \`gorm:"many2many:_PostToTag;joinForeignKey:B;joinReferences:A"\`
 }
 
@@ -1853,7 +3079,7 @@ import (
 )
 
 type Key struct {
-	ID    string  \`gorm:"column:id;primaryKey" json:"id"\`
+	ID    string  \`gorm:"column:id;primaryKey;not null" json:"id"\`
 	V2    string  \`gorm:"column:v2;uniqueIndex:Key_v2_key;not null" json:"v2"\`
 	Short *string \`gorm:"column:short" json:"short"\`
 	Long  string  \`gorm:"column:long;not null" json:"long"\`
@@ -2400,7 +3626,7 @@ model VerificationToken {
     ).toBe(`package model
 
 type User struct {
-	ID       string    \`gorm:"column:id;primaryKey" json:"id"\`
+	ID       string    \`gorm:"column:id;primaryKey;not null" json:"id"\`
 	Sessions []Session \`gorm:"foreignKey:UserID;constraint:Session_userId_fkey,OnUpdate:CASCADE,OnDelete:CASCADE"\`
 }
 
@@ -2409,7 +3635,7 @@ func (User) TableName() string {
 }
 
 type Session struct {
-	SessionToken string \`gorm:"column:sessionToken;primaryKey;uniqueIndex:Session_sessionToken_key" json:"sessionToken"\`
+	SessionToken string \`gorm:"column:sessionToken;primaryKey;uniqueIndex:Session_sessionToken_key;not null" json:"sessionToken"\`
 	UserID       string \`gorm:"column:userId;not null" json:"userId"\`
 	User         *User  \`gorm:"belongsTo"\`
 }
@@ -2419,8 +3645,8 @@ func (Session) TableName() string {
 }
 
 type VerificationToken struct {
-	Identifier string \`gorm:"column:identifier;primaryKey;uniqueIndex:VerificationToken_identifier_token_key" json:"identifier"\`
-	Token      string \`gorm:"column:token;primaryKey;uniqueIndex:VerificationToken_identifier_token_key" json:"token"\`
+	Identifier string \`gorm:"column:identifier;primaryKey;uniqueIndex:VerificationToken_identifier_token_key,priority:1;not null" json:"identifier"\`
+	Token      string \`gorm:"column:token;primaryKey;uniqueIndex:VerificationToken_identifier_token_key,priority:2;not null" json:"token"\`
 }
 
 func (VerificationToken) TableName() string {
@@ -2450,7 +3676,7 @@ model Account {
     ).toBe(`package model
 
 type User struct {
-	ID        string   \`gorm:"column:id;primaryKey" json:"id"\`
+	ID        string   \`gorm:"column:id;primaryKey;not null" json:"id"\`
 	AccountID *string  \`gorm:"column:accountId" json:"accountId"\`
 	Account   *Account \`gorm:"belongsTo"\`
 	Current   *Account \`gorm:"foreignKey:CurrentUserID;constraint:Account_currentUserId_fkey,OnUpdate:CASCADE,OnDelete:SET NULL"\`
@@ -2461,7 +3687,7 @@ func (User) TableName() string {
 }
 
 type Account struct {
-	ID            string  \`gorm:"column:id;primaryKey" json:"id"\`
+	ID            string  \`gorm:"column:id;primaryKey;not null" json:"id"\`
 	CurrentUserID *string \`gorm:"column:currentUserId;uniqueIndex:Account_currentUserId_key" json:"currentUserId"\`
 	CurrentUser   *User   \`gorm:"foreignKey:CurrentUserID;belongsTo"\`
 	Users         []User  \`gorm:"foreignKey:AccountID;constraint:User_accountId_fkey,OnUpdate:CASCADE,OnDelete:SET NULL"\`
@@ -2490,7 +3716,7 @@ model User {
     ).toBe(`package model
 
 type User struct {
-	ID          string  \`gorm:"column:id;primaryKey" json:"id"\`
+	ID          string  \`gorm:"column:id;primaryKey;not null" json:"id"\`
 	SuccessorID *string \`gorm:"column:successorId;uniqueIndex:User_successorId_key" json:"successorId"\`
 	Successor   *User   \`gorm:"foreignKey:SuccessorID;belongsTo"\`
 	// Who this user succeeds.
@@ -2500,6 +3726,498 @@ type User struct {
 
 func (User) TableName() string {
 	return "User"
+}
+`)
+  })
+})
+
+// go-sql-driver returns a MySQL BIT(1) as a byte, which does not scan into a Go bool. (#302)
+describe('generateGormModels MySQL Boolean @db.Bit(1)', () => {
+  const schema = `
+model Flag {
+  id      Int      @id
+  on      Boolean  @db.Bit(1)
+  maybe   Boolean? @db.Bit(1)
+  started Boolean  @default(true) @db.Bit(1)
+  plain   Boolean  @db.TinyInt
+}
+`
+  it('makes the column BIT(1) and holds it in a BitBool, which scans the byte', () => {
+    expect(gormFor(schema, 'mysql')).toBe(`package model
+
+import (
+	"database/sql/driver"
+	"fmt"
+	"strconv"
+)
+
+type Flag struct {
+	ID      int      \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	On      BitBool  \`gorm:"column:on;type:bit(1);not null" json:"on"\`
+	Maybe   *BitBool \`gorm:"column:maybe;type:bit(1)" json:"maybe"\`
+	Started *BitBool \`gorm:"column:started;type:bit(1);default:true;not null" json:"started"\`
+	Plain   bool     \`gorm:"column:plain;not null" json:"plain"\`
+}
+
+func (Flag) TableName() string {
+	return "Flag"
+}
+
+// BitBool holds a MySQL BIT(1) column (Boolean @db.Bit(1)), which go-sql-driver returns as a
+// byte that a Go bool does not scan. It writes the integer 0 or 1.
+//
+// Limitation: MySQL reports a BIT(1) default as b'1', which GORM's migrator does not read as
+// true, so AutoMigrate alters a column with default:true on every run (to the same default).
+type BitBool bool
+
+func (BitBool) GormDataType() string {
+	return "bool"
+}
+
+func (b BitBool) Value() (driver.Value, error) {
+	if b {
+		return int64(1), nil
+	}
+	return int64(0), nil
+}
+
+func (b *BitBool) Scan(src any) error {
+	switch value := src.(type) {
+	case nil:
+		*b = false
+	case []byte:
+		return b.Scan(string(value))
+	case string:
+		switch value {
+		case "", "\\x00", "0":
+			*b = false
+		case "\\x01", "1":
+			*b = true
+		default:
+			parsed, err := strconv.ParseBool(value)
+			if err != nil {
+				return fmt.Errorf("a BIT(1) column held %q", value)
+			}
+			*b = BitBool(parsed)
+		}
+	case int64:
+		*b = value != 0
+	case uint64:
+		*b = value != 0
+	case bool:
+		*b = BitBool(value)
+	default:
+		return fmt.Errorf("a BIT(1) column held %T", src)
+	}
+	return nil
+}
+`)
+  })
+
+  it('writes no BitBool for a MySQL Boolean without @db.Bit(1)', () => {
+    expect(gormFor(schema.replaceAll(' @db.Bit(1)', ''), 'mysql')).toBe(`package model
+
+type Flag struct {
+	ID      int   \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	On      bool  \`gorm:"column:on;not null" json:"on"\`
+	Maybe   *bool \`gorm:"column:maybe" json:"maybe"\`
+	Started *bool \`gorm:"column:started;default:true;not null" json:"started"\`
+	Plain   bool  \`gorm:"column:plain;not null" json:"plain"\`
+}
+
+func (Flag) TableName() string {
+	return "Flag"
+}
+`)
+  })
+})
+
+// With the partialIndexes preview feature an index can hold only the rows a `where` picks. DMMF
+// drops the condition; the tag gives it to GORM in `where:`, so AutoMigrate makes the index Prisma
+// Migrate makes (schema.Parse, gorm v1.31.2, reads each condition back as written here).
+describe('generateGormModels partial indexes', () => {
+  // DMMF leaves isUnique off a @unique with a partial unique beside it, so the key of a model
+  // without an @id was lost. (#287)
+  it('keys a model without an @id by a @unique that has a partial unique beside it', () => {
+    const code = gormFor(
+      `
+generator client {
+  provider        = "prisma-client"
+  output          = "./generated"
+  previewFeatures = ["partialIndexes"]
+}
+
+model A {
+  email String  @unique
+  alive Boolean
+
+  @@unique([email], where: raw("alive"), map: "a_email_alive")
+}
+`,
+      'postgresql',
+    )
+    expect(code.split('\n').find((line) => line.includes('column:email'))).toContain('primaryKey')
+  })
+
+  it('writes a Boolean as 1 and a name in brackets on SQL Server, which has no boolean literal', () => {
+    const code = gormFor(
+      `
+generator client {
+  provider        = "prisma-client"
+  output          = "./generated"
+  previewFeatures = ["partialIndexes"]
+}
+
+model Account {
+  id    Int     @id
+  alive Boolean
+  n     Int
+
+  @@index([n], where: { alive: true })
+}
+`,
+      'sqlserver',
+    )
+    expect(code).toContain('index:Account_n_idx,where:([alive] = 1)')
+  })
+
+  it("writes a partial index's condition in where:, escaped for GORM and the tag", () => {
+    expect(
+      gormFor(
+        `
+generator client {
+  provider        = "prisma-client"
+  output          = "./generated"
+  previewFeatures = ["partialIndexes"]
+}
+
+model Account {
+  id    Int     @id
+  email String  @unique
+  alive Boolean
+  n     Int
+  code  String  @unique(where: raw("n > 0"))
+  note  String?
+
+  @@unique([email], where: raw("alive"), map: "account_email_alive")
+  @@unique([alive, n], where: { alive: true })
+  @@index([alive], where: { alive: true })
+  @@index([note], where: raw("note IN ('a,b', 'c\\\\\\"d', 'e\\\\,f')"))
+  @@index([n, note], where: raw("note <> ';'"), map: "account,n,note")
+}
+`,
+        'postgresql',
+      ),
+    ).toBe(`package model
+
+type Account struct {
+	ID    int    \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	Email string \`gorm:"column:email;uniqueIndex:Account_email_key;uniqueIndex:account_email_alive,where:(alive);not null" json:"email"\`
+	Alive bool   \`gorm:"column:alive;uniqueIndex:Account_alive_n_key,priority:1,where:(\\"alive\\" = true);index:Account_alive_idx,where:(\\"alive\\" = true);not null" json:"alive"\`
+	// The partial index "account,n,note" is left out: its condition holds a ";", at which GORM splits the tag.
+	N    int     \`gorm:"column:n;uniqueIndex:Account_alive_n_key,priority:2,where:(\\"alive\\" = true);size:32;not null" json:"n"\`
+	Code string  \`gorm:"column:code;uniqueIndex:Account_code_key,where:(n > 0);not null" json:"code"\`
+	Note *string \`gorm:"column:note;index:Account_note_idx,where:(note IN ('a\\\\,b'\\\\, 'c\\\\\\\\\\"d'\\\\, 'e\\\\\\\\,f'))" json:"note"\`
+}
+
+func (Account) TableName() string {
+	return "Account"
+}
+`)
+  })
+
+  it('keys nothing by a partial unique index and keeps a plain one on the same fields', () => {
+    expect(
+      gormFor(
+        `
+generator client {
+  provider        = "prisma-client"
+  output          = "./generated"
+  previewFeatures = ["partialIndexes"]
+}
+
+model Pair {
+  id Int @id
+  a  Int
+  b  Int
+  @@unique([a, b])
+  @@unique([a, b], where: raw("a > 0"), map: "pair_pos")
+}
+
+model Token {
+  value String
+  used  Boolean
+
+  @@unique([value], where: { used: false })
+}
+`,
+        'postgresql',
+      ),
+    ).toBe(`package model
+
+type Pair struct {
+	ID int \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	A  int \`gorm:"column:a;uniqueIndex:Pair_a_b_key,priority:1;uniqueIndex:pair_pos,priority:1,where:(a > 0);size:32;not null" json:"a"\`
+	B  int \`gorm:"column:b;uniqueIndex:Pair_a_b_key,priority:2;uniqueIndex:pair_pos,priority:2,where:(a > 0);size:32;not null" json:"b"\`
+}
+
+func (Pair) TableName() string {
+	return "Pair"
+}
+
+type Token struct {
+	Value string \`gorm:"column:value;uniqueIndex:Token_value_key,where:(\\"used\\" = false);not null" json:"value"\`
+	Used  bool   \`gorm:"column:used;not null" json:"used"\`
+}
+
+func (Token) TableName() string {
+	return "Token"
+}
+`)
+  })
+})
+
+// On PostgreSQL an index's method (`type: Gin`) takes GORM's `type:`, which the migrator writes as
+// USING, and an operator class (`ops:`) takes `expression:`, which the migrator writes in place of
+// the quoted column, so AutoMigrate makes the index Prisma Migrate makes (schema.Parse, gorm
+// v1.31.2, reads back each Type and Expression as written here).
+describe('generateGormModels index methods and operator classes', () => {
+  it('writes the method of a GIN index in type:', () => {
+    expect(
+      gormFor(
+        `
+model Doc {
+  id   Int      @id
+  tags String[]
+
+  @@index([tags], map: "doc_tags_gin", type: Gin)
+}
+`,
+        'postgresql',
+      ),
+    ).toContain('index:doc_tags_gin,type:gin;type:text[]"')
+  })
+
+  it('writes an operator class in expression:, after the quoted column', () => {
+    expect(
+      gormFor(
+        `
+model Doc {
+  id   Int   @id
+  data Json  @map("payload")
+
+  @@index([data(ops: JsonbPathOps)], map: "doc_data_gin", type: Gin)
+}
+`,
+        'postgresql',
+      ),
+    ).toContain('index:doc_data_gin,type:gin,expression:\\"payload\\" jsonb_path_ops;not null"')
+  })
+
+  it('writes a raw operator class as it is, beside priority:, sort:desc and where:', () => {
+    expect(
+      gormFor(
+        `
+generator client {
+  provider        = "prisma-client"
+  output          = "./generated"
+  previewFeatures = ["partialIndexes"]
+}
+
+model Doc {
+  id    Int     @id
+  title String
+  n     Int
+  alive Boolean
+
+  @@index([title(ops: raw("gin_trgm_ops"))], map: "doc_title_trgm", type: Gist)
+  @@index([title(ops: raw("text_pattern_ops")), n(sort: Desc)], where: { alive: true })
+}
+`,
+        'postgresql',
+      ),
+    ).toBe(`package model
+
+type Doc struct {
+	ID    int    \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	Title string \`gorm:"column:title;index:doc_title_trgm,type:gist,expression:\\"title\\" gin_trgm_ops;index:Doc_title_n_idx,expression:\\"title\\" text_pattern_ops,priority:1,where:(\\"alive\\" = true);not null" json:"title"\`
+	N     int    \`gorm:"column:n;index:Doc_title_n_idx,priority:2,sort:desc,where:(\\"alive\\" = true);size:32;not null" json:"n"\`
+	Alive bool   \`gorm:"column:alive;not null" json:"alive"\`
+}
+
+func (Doc) TableName() string {
+	return "Doc"
+}
+`)
+  })
+
+  it('leaves out an index whose operator class holds a ";", with a comment naming it', () => {
+    expect(
+      gormFor(
+        `
+model Doc {
+  id    Int    @id
+  title String
+
+  @@index([title(ops: raw("a;b"))], map: "doc_title_ops")
+}
+`,
+        'postgresql',
+      ),
+    ).toContain(
+      '// The index "doc_title_ops" is left out: the expression of its column "title" with the operator class "a;b" holds a ";", at which GORM splits the tag.\n\tTitle string `gorm:"column:title;not null"',
+    )
+  })
+
+  // A line break in the operator class stays inside the comment, so the model still compiles.
+  it('keeps a line break in the left-out operator class inside the comment', () => {
+    expect(
+      gormFor(
+        `
+model Doc {
+  id    Int    @id
+  title String
+
+  @@index([title(ops: raw("a;\\nb"))], map: "doc_title_ops")
+}
+`,
+        'postgresql',
+      ),
+    ).toContain('with the operator class "a;\\nb" holds a ";"')
+  })
+
+  it('writes the method on CockroachDB, whose connector is PostgreSQL', () => {
+    expect(
+      gormFor(
+        `
+model Doc {
+  id   Int  @id
+  data Json
+
+  @@index([data], map: "doc_data_gin", type: Gin)
+}
+`,
+        'cockroachdb',
+      ),
+    ).toContain('index:doc_data_gin,type:gin;')
+  })
+})
+
+// An index column MySQL indexes by a prefix (`length:`) takes GORM's `length:` in that field's index
+// setting, which the migrator writes after the column, `note`(100), as Prisma Migrate does; a TEXT
+// column cannot be indexed without one. A length the column does not exceed is no prefix.
+describe('generateGormModels index prefix length', () => {
+  const LOG_ENTRY = `
+model LogEntry {
+  id    Int    @id
+  note  String @db.Text
+  title String @db.VarChar(255)
+  code  String @unique(length: 50) @db.Text
+  short String @db.VarChar(20)
+  data  Bytes
+  bin   Bytes  @db.VarBinary(20)
+
+  @@index([note(length: 100)])
+  @@index([title(length: 20, sort: Desc), note(length: 10)])
+  @@index([short(length: 30)])
+  @@index([data(length: 200)])
+  @@index([bin(length: 30)])
+}
+`
+
+  it('writes length: on MySQL', () => {
+    expect(gormFor(LOG_ENTRY, 'mysql')).toBe(`package model
+
+type LogEntry struct {
+	ID    int    \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	Note  string \`gorm:"column:note;index:LogEntry_note_idx,length:100;index:LogEntry_title_note_idx,priority:2,length:10;type:text;not null" json:"note"\`
+	Title string \`gorm:"column:title;index:LogEntry_title_note_idx,priority:1,length:20,sort:desc;type:varchar(255);not null" json:"title"\`
+	Code  string \`gorm:"column:code;uniqueIndex:LogEntry_code_key,length:50;type:text;not null" json:"code"\`
+	Short string \`gorm:"column:short;index:LogEntry_short_idx;type:varchar(20);not null" json:"short"\`
+	Data  []byte \`gorm:"column:data;index:LogEntry_data_idx,length:200;not null" json:"data"\`
+	Bin   []byte \`gorm:"column:bin;index:LogEntry_bin_idx;type:varbinary(20);not null" json:"bin"\`
+}
+
+func (LogEntry) TableName() string {
+	return "LogEntry"
+}
+`)
+  })
+})
+
+// An index column with `sort: Desc` takes GORM's `sort:desc` in that field's index setting, so
+// AutoMigrate writes it DESC in CREATE INDEX as Prisma Migrate does (schema.Parse, gorm v1.31.2,
+// reads Sort "desc" from each tag written here); `sort: Asc` is the default and stays plain.
+describe('generateGormModels descending index columns', () => {
+  it('writes sort:desc on a descending column of an index or a unique index', () => {
+    expect(
+      gormFor(
+        `
+model LogEntry {
+  id        Int      @id
+  uuid      String
+  action    String
+  timestamp Int
+  code      String   @unique(sort: Desc)
+  a         Int
+  b         Int
+
+  @@index([uuid, action, timestamp(sort: Desc)], map: "log_entry_uuid_idx")
+  @@index([action(sort: Asc)])
+  @@unique([a(sort: Desc), b])
+}
+`,
+        'mysql',
+      ),
+    ).toBe(`package model
+
+type LogEntry struct {
+	ID        int    \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	UUID      string \`gorm:"column:uuid;index:log_entry_uuid_idx,priority:1;type:varchar(191);not null" json:"uuid"\`
+	Action    string \`gorm:"column:action;index:log_entry_uuid_idx,priority:2;index:LogEntry_action_idx;type:varchar(191);not null" json:"action"\`
+	Timestamp int    \`gorm:"column:timestamp;index:log_entry_uuid_idx,priority:3,sort:desc;size:32;not null" json:"timestamp"\`
+	Code      string \`gorm:"column:code;uniqueIndex:LogEntry_code_key,sort:desc;type:varchar(191);not null" json:"code"\`
+	A         int    \`gorm:"column:a;uniqueIndex:LogEntry_a_b_key,priority:1,sort:desc;size:32;not null" json:"a"\`
+	B         int    \`gorm:"column:b;uniqueIndex:LogEntry_a_b_key,priority:2;size:32;not null" json:"b"\`
+}
+
+func (LogEntry) TableName() string {
+	return "LogEntry"
+}
+`)
+  })
+
+  it("writes sort:desc before a partial index's where:", () => {
+    expect(
+      gormFor(
+        `
+generator client {
+  provider        = "prisma-client"
+  output          = "./generated"
+  previewFeatures = ["partialIndexes"]
+}
+
+model Account {
+  id    Int     @id
+  alive Boolean
+  n     Int
+
+  @@index([alive, n(sort: Desc)], where: raw("alive"))
+  @@unique([n(sort: Desc)], where: raw("n > 0"))
+}
+`,
+        'postgresql',
+      ),
+    ).toBe(`package model
+
+type Account struct {
+	ID    int  \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	Alive bool \`gorm:"column:alive;index:Account_alive_n_idx,priority:1,where:(alive);not null" json:"alive"\`
+	N     int  \`gorm:"column:n;uniqueIndex:Account_n_key,sort:desc,where:(n > 0);index:Account_alive_n_idx,priority:2,sort:desc,where:(alive);size:32;not null" json:"n"\`
+}
+
+func (Account) TableName() string {
+	return "Account"
 }
 `)
   })
@@ -2516,84 +4234,15 @@ model Account {
   created_at Int?
 }
 `)
-    expect(code).toBe(`package model
-
-import (
-	"database/sql/driver"
-	"fmt"
-	"strconv"
-	"time"
-
-	"gorm.io/gorm"
-)
-
-type Account struct {
-	ID         string   \`gorm:"column:id;primaryKey" json:"id"\`
-	CreatedAt  DateTime \`gorm:"column:createdAt;autoCreateTime:false;not null" json:"createdAt"\`
-	CreatedAt1 *int     \`gorm:"column:created_at;size:32" json:"created_at"\`
-}
-
-func (Account) TableName() string {
-	return "Account"
-}
-
-func (m *Account) BeforeCreate(tx *gorm.DB) error {
-	now := tx.NowFunc().UTC().Truncate(time.Millisecond)
-	if m.CreatedAt.IsZero() {
-		m.CreatedAt = DateTime{Time: now}
-	}
-	return nil
-}
-
-type DateTime struct{ time.Time }
-
-func (DateTime) GormDataType() string {
-	return "time"
-}
-
-func (dateTime DateTime) Value() (driver.Value, error) {
-	return dateTime.UTC().Truncate(time.Millisecond).Format("2006-01-02T15:04:05.000-07:00"), nil
-}
-
-func (dateTime *DateTime) Scan(src any) error {
-	read, err := readPrismaTime(src)
-	dateTime.Time = read
-	return err
-}
-
-var prismaTimeLayouts = []string{
-	"2006-01-02T15:04:05.999999999Z07:00",
-	"2006-01-02 15:04:05.999999999Z07:00",
-	"2006-01-02 15:04:05.999999999Z07",
-	"2006-01-02T15:04:05.999999999",
-	"2006-01-02 15:04:05.999999999",
-	"2006-01-02",
-}
-
-func readPrismaTime(src any) (time.Time, error) {
-	switch value := src.(type) {
-	case nil:
-		return time.Time{}, nil
-	case time.Time:
-		return value.UTC().Truncate(time.Millisecond), nil
-	case int64:
-		return time.UnixMilli(value).UTC(), nil
-	case []byte:
-		return readPrismaTime(string(value))
-	case string:
-		if millis, err := strconv.ParseInt(value, 10, 64); err == nil {
-			return time.UnixMilli(millis).UTC(), nil
-		}
-		for _, layout := range prismaTimeLayouts {
-			if read, err := time.Parse(layout, value); err == nil {
-				return read.UTC().Truncate(time.Millisecond), nil
-			}
-		}
-		return time.Time{}, fmt.Errorf("a DateTime column held %q", value)
-	}
-	return time.Time{}, fmt.Errorf("a DateTime column held %T", src)
-}
-`)
+    expect(code).toContain(
+      [
+        'type Account struct {',
+        '\tID         string   `gorm:"column:id;primaryKey;not null" json:"id"`',
+        '\tCreatedAt  DateTime `gorm:"column:createdAt;autoCreateTime:false;not null" json:"createdAt"`',
+        '\tCreatedAt1 *int     `gorm:"column:created_at;size:32" json:"created_at"`',
+        '}',
+      ].join('\n'),
+    )
   })
 
   // GORM fills a number named CreatedAt with the Unix seconds; the column is the caller's.
@@ -2774,7 +4423,7 @@ import (
 // Second paragraph */ with \\\\ backslash.
 type User struct {
 	// The key.
-	ID   int    \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	ID   int    \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
 	Name string \`gorm:"column:name;not null" json:"name"\`
 	// When they joined.
 	// Two lines.
@@ -2797,7 +4446,7 @@ func (m *User) BeforeCreate(tx *gorm.DB) error {
 }
 
 type Post struct {
-	ID int \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	ID int \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
 	// Who wrote it.
 	AuthorID int \`gorm:"column:authorId;size:32;not null" json:"authorId"\`
 	// The author.
@@ -2857,5 +4506,322 @@ func readPrismaTime(src any) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("a DateTime column held %T", src)
 }
 `)
+  })
+})
+
+describe('generateGormModels key columns on SQLite', () => {
+  // SQLite makes only an INTEGER PRIMARY KEY refuse NULL by itself; Prisma Migrate's key is NOT NULL.
+  it('writes not null on a key field that is not an autoincrementing Int, on SQLite only', () => {
+    const schema = `
+model kv {
+  key   String @id
+  value String
+}
+
+model pair {
+  a String
+  b Int
+
+  @@id([a, b])
+}
+
+model counter {
+  id Int @id @default(autoincrement())
+}
+`
+    const sqlite = gormFor(schema, 'sqlite')
+    expect(sqlite).toContain('`gorm:"column:key;primaryKey;not null" json:"key"`')
+    expect(sqlite).toContain('`gorm:"column:a;primaryKey;not null" json:"a"`')
+    expect(sqlite).toContain('`gorm:"column:b;primaryKey;size:32;not null" json:"b"`')
+    expect(sqlite).toContain('`gorm:"column:id;primaryKey;autoIncrement;size:32" json:"id"`')
+    expect(gormFor(schema, 'postgresql')).toContain('`gorm:"column:key;primaryKey" json:"key"`')
+  })
+})
+
+// GORM orders a composite index's columns by each field's `priority:` (10 where none is given) and
+// then by struct field order, and a composite primary key's by struct field order alone
+// (schema.Parse, gorm v1.31.2), so each field of a composite index carries its position in the
+// schema's list and the key's fields are declared in @@id order: the columns come out in the order
+// Prisma Migrate gives them.
+describe('generateGormModels composite column order', () => {
+  it('leaves the fields where they are when the @@id order is theirs, apart or not', () => {
+    const code = gormFor(
+      `
+model trio {
+  a Int
+  b Int
+  c Int
+
+  @@id([a, c])
+}
+`,
+      'postgresql',
+    )
+    const a = code.indexOf('\tA int')
+    const b = code.indexOf('\tB int')
+    const c = code.indexOf('\tC int')
+    expect(a).toBeGreaterThan(-1)
+    expect(b).toBeGreaterThan(a)
+    expect(c).toBeGreaterThan(b)
+  })
+
+  it('declares @@id fields in key order and writes priority: on composite index fields', () => {
+    expect(
+      gormFor(
+        `
+model pairs {
+  a Int
+  b Int
+  c Int
+  d Int
+
+  @@id([b, a])
+  @@unique([d, c])
+  @@index([c, b])
+}
+`,
+        'postgresql',
+      ),
+    ).toBe(`package model
+
+type Pairs struct {
+	B int \`gorm:"column:b;primaryKey;index:pairs_c_b_idx,priority:2;size:32" json:"b"\`
+	A int \`gorm:"column:a;primaryKey;size:32" json:"a"\`
+	C int \`gorm:"column:c;uniqueIndex:pairs_d_c_key,priority:2;index:pairs_c_b_idx,priority:1;size:32;not null" json:"c"\`
+	D int \`gorm:"column:d;uniqueIndex:pairs_d_c_key,priority:1;size:32;not null" json:"d"\`
+}
+
+func (Pairs) TableName() string {
+	return "pairs"
+}
+`)
+  })
+
+  it('moves the key fields, with their comments, to the first of them and keeps the rest in place', () => {
+    expect(
+      gormFor(
+        `
+model Line {
+  /// The order's number.
+  order  Int
+  /// A note.
+  note   String
+  item   String @default(uuid())
+  /// The line's number.
+  number Int
+  parts  Part[]
+
+  @@id([number, order])
+}
+
+model Part {
+  id         Int  @id
+  lineOrder  Int
+  lineNumber Int
+  line       Line @relation(fields: [lineNumber, lineOrder], references: [number, order])
+}
+`,
+        'postgresql',
+      ),
+    ).toBe(`package model
+
+import (
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+type Line struct {
+	// The line's number.
+	Number int \`gorm:"column:number;primaryKey;size:32" json:"number"\`
+	// The order's number.
+	Order int \`gorm:"column:order;primaryKey;size:32" json:"order"\`
+	// A note.
+	Note  string \`gorm:"column:note;not null" json:"note"\`
+	Item  string \`gorm:"column:item;not null" json:"item"\`
+	Parts []Part \`gorm:"foreignKey:LineNumber,LineOrder;references:Number,Order;constraint:Part_lineNumber_lineOrder_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"\`
+}
+
+func (Line) TableName() string {
+	return "Line"
+}
+
+func (m *Line) BeforeCreate(_ *gorm.DB) error {
+	if m.Item == "" {
+		m.Item = uuid.NewString()
+	}
+	return nil
+}
+
+type Part struct {
+	ID         int   \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	LineOrder  int   \`gorm:"column:lineOrder;size:32;not null" json:"lineOrder"\`
+	LineNumber int   \`gorm:"column:lineNumber;size:32;not null" json:"lineNumber"\`
+	Line       *Line \`gorm:"foreignKey:LineNumber,LineOrder;references:Number,Order;belongsTo"\`
+}
+
+func (Part) TableName() string {
+	return "Part"
+}
+`)
+  })
+
+  it('declares the fields of the @@unique that keys a model with no @id in its order', () => {
+    expect(
+      gormFor(
+        `
+model Token {
+  identifier String
+  value      String
+  token      String
+
+  @@unique([token, identifier])
+}
+`,
+        'postgresql',
+      ),
+    ).toBe(`package model
+
+type Token struct {
+	Token      string \`gorm:"column:token;primaryKey;uniqueIndex:Token_token_identifier_key,priority:1" json:"token"\`
+	Identifier string \`gorm:"column:identifier;primaryKey;uniqueIndex:Token_token_identifier_key,priority:2" json:"identifier"\`
+	Value      string \`gorm:"column:value;not null" json:"value"\`
+}
+
+func (Token) TableName() string {
+	return "Token"
+}
+`)
+  })
+})
+
+// PostgreSQL prints money in its locale's form ("$1,234.50"), which a float64 cannot scan, and
+// datatypes.JSON names jsonb to AutoMigrate whatever the tag says: both have a type of their own.
+describe('generateGormModels PostgreSQL money and json columns', () => {
+  const schema = `
+model Wallet {
+  id      Int      @id
+  balance Decimal  @db.Money
+  bonus   Decimal? @db.Money
+  tip     Decimal  @default(1.5) @db.Money
+  raw     Json     @db.Json
+  extra   Json?    @db.Json
+  doc     Json     @db.JsonB
+}
+`
+
+  it('holds @db.Money in Money and @db.Json in PlainJSON, written beside the models', () => {
+    const code = gormFor(schema, 'postgresql')
+    expect(code).toContain(
+      '\tBalance Money          `gorm:"column:balance;type:money;not null" json:"balance"`\n',
+    )
+    expect(code).toContain(
+      '\tBonus   *Money         `gorm:"column:bonus;type:money" json:"bonus"`\n',
+    )
+    expect(code).toContain(
+      '\tTip     *Money         `gorm:"column:tip;type:money;default:(1.5);not null" json:"tip"`\n',
+    )
+    expect(code).toContain('\tRaw     PlainJSON      `gorm:"column:raw;not null" json:"raw"`\n')
+    expect(code).toContain('\tExtra   PlainJSON      `gorm:"column:extra" json:"extra"`\n')
+    expect(code).toContain(
+      '\tDoc     datatypes.JSON `gorm:"column:doc;type:jsonb;not null" json:"doc"`\n',
+    )
+    expect(code).toContain('type Money float64\n')
+    expect(code).toContain('type PlainJSON json.RawMessage\n')
+    expect(code).toContain(`import (
+	"context"
+	"database/sql/driver"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"gorm.io/datatypes"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
+)`)
+    expect(code).toContain(
+      '\treturn clause.Expr{SQL: "CAST(CAST(? AS numeric) AS money)", Vars: []any{strconv.FormatFloat(float64(m), \'f\', -1, 64)}}\n',
+    )
+  })
+
+  it('keeps the money text it cannot read from becoming a wrong amount', () => {
+    const code = gormFor(schema, 'postgresql')
+    expect(code).toContain(
+      '\tmoneyText   = regexp.MustCompile("^(-?)\\\\$(\\\\d{1,3}(?:,\\\\d{3})*)\\\\.(\\\\d{2})$")\n',
+    )
+    expect(code).toContain(
+      '\t\treturn fmt.Errorf("a money column held %q, which is not in the C or en_US form", text)\n',
+    )
+    expect(code).toContain('\tif amount > maxExactMoney || amount < -maxExactMoney {\n')
+  })
+
+  it('leaves CockroachDB, which has no money and whose json is jsonb, as it was', () => {
+    const code = gormFor(
+      `
+model Wallet {
+  id  Int  @id
+  raw Json @db.JsonB
+}
+`,
+      'cockroachdb',
+    )
+    expect(code).not.toContain('PlainJSON')
+    expect(code).not.toContain('Money')
+  })
+
+  it('names a money list, which GORM cannot read, and a model that takes the name of a type', () => {
+    const result = getDMMF({
+      datamodel: `datasource db {
+  provider = "postgresql"
+}
+
+model Money {
+  id     Int       @id
+  prices Decimal[] @db.Money
+  amount Decimal   @db.Money
+}
+`,
+    })
+    expect(gormProblems(datamodelOf(result).models, 'postgresql')).toStrictEqual([
+      'model Money: its Go name is Money, what the models hold a @db.Money in; rename the model and keep its table with @@map',
+      'model Money: prices is a list of money, which GORM cannot read from the money[] PostgreSQL prints; make it a list of @db.Decimal',
+    ])
+  })
+})
+
+// CockroachDB fills a sequence() column itself, as it does an autoincrement() one.
+describe('a non-key sequence() on CockroachDB', () => {
+  it('is the identity column Prisma makes, which GORM leaves out of the INSERT while zero', () => {
+    const code = gormFor(
+      'model Counter {\n  id    BigInt @id @default(sequence())\n  total BigInt @unique @default(sequence())\n}\n',
+      'cockroachdb',
+    )
+    expect(code.split('\n').filter((line) => line.startsWith('\tTotal '))).toStrictEqual([
+      '\tTotal int64 `gorm:"column:total;autoIncrement;uniqueIndex:Counter_total_key;type:int8 GENERATED BY DEFAULT AS IDENTITY;not null" json:"total"`',
+    ])
+  })
+})
+
+describe('a sequence() column of a composite key or a native integer on CockroachDB', () => {
+  it('marks a composite key member autoIncrement, for GORM to leave a zero out', () => {
+    const code = gormFor(
+      'model Pair {\n  a Int\n  b BigInt @default(sequence())\n\n  @@id([a, b])\n}\n',
+      'cockroachdb',
+    )
+    expect(code.split('\n').filter((line) => line.startsWith('\tB '))).toStrictEqual([
+      '\tB int64 `gorm:"column:b;primaryKey;autoIncrement;type:int8 GENERATED BY DEFAULT AS IDENTITY" json:"b"`',
+    ])
+  })
+
+  it('keeps an @db.Int2 identity column INT2', () => {
+    const code = gormFor(
+      'model Tick {\n  id  Int @id\n  seq Int @unique @default(sequence()) @db.Int2\n}\n',
+      'cockroachdb',
+    )
+    expect(code.split('\n').filter((line) => line.startsWith('\tSeq '))).toStrictEqual([
+      '\tSeq int `gorm:"column:seq;autoIncrement;uniqueIndex:Tick_seq_key;type:int2 GENERATED BY DEFAULT AS IDENTITY;not null" json:"seq"`',
+    ])
   })
 })

@@ -16,6 +16,8 @@ export function seaOrmFiles(
   enums: readonly DMMF.DatamodelEnum[],
   serde: { readonly renameAll?: string } = {},
   provider?: string,
+  views: ReadonlySet<string> = new Set(),
+  relationMaps: ReadonlyMap<string, string> = new Map(),
 ) {
   const useLines = ['use sea_orm::entity::prelude::*;', 'use serde::{Deserialize, Serialize};']
 
@@ -30,7 +32,7 @@ export function seaOrmFiles(
       model,
       fileName: rustModule(model.name).file,
       moduleName: rustModule(model.name).ident,
-      code: generateEntityFile(model, models, enums, serde, provider),
+      code: generateEntityFile(model, models, enums, serde, provider, views, relationMaps),
     }))
     .filter((entry) => entry.code.trim().length > 0)
   const entityFiles = entities.map(({ fileName, moduleName, code }) => ({
@@ -42,7 +44,7 @@ export function seaOrmFiles(
   const m2mFiles = collectM2MPairs(models).map((pair) => ({
     fileName: rustModule(pair.relationName).file,
     moduleName: rustModule(pair.relationName).ident,
-    code: generateM2MEntity(pair.left, pair.right, pair.relationName, models, serde),
+    code: generateM2MEntity(pair.left, pair.right, pair.relationName, models, serde, provider),
   }))
 
   // Only the models written above: a prelude naming a module there is no file for does not build.

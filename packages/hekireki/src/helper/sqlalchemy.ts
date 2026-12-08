@@ -7,13 +7,14 @@ import {
   pythonDocstringLines,
   toPythonString,
 } from '../literal/python.js'
-import { constraintName, makePascalCase, makeSnakeCase } from '../naming/case.js'
+import { constraintName, indexPrefix, makePascalCase, makeSnakeCase } from '../naming/case.js'
 import { allocate } from '../naming/index.js'
 import {
   backRelation,
   cuidDefaultVersion,
   fieldColumn,
   isAutoincrement,
+  isSequenceDefault,
   isFunctionDefault,
   isNowDefault,
   isUlidDefault,
@@ -23,7 +24,12 @@ import {
   relationEnds,
   uuidDefaultVersion,
 } from '../prisma/model.js'
-import { sqlString } from '../prisma/postgres.js'
+import {
+  INDEX_METHODS,
+  operatorClassName,
+  serialSequenceName,
+  sqlString,
+} from '../prisma/postgres.js'
 
 const PRISMA_TO_PYTHON: { [k: string]: string } = {
   String: 'str',
@@ -78,6 +84,7 @@ const MODULE_NAMES = new Set([
   'func',
   'int',
   'list',
+  'literal_column',
   'mapped_column',
   'relationship',
   'str',
@@ -99,6 +106,7 @@ const MODULE_CLASSES = new Set([
   'Boolean',
   'Column',
   'ColumnElement',
+  'CreateColumn',
   'Date',
   'DateTime',
   'DecimalType',
@@ -106,6 +114,7 @@ const MODULE_CLASSES = new Set([
   'Dialect',
   'Double',
   'Enum',
+  'FetchedValue',
   'Float',
   'ForeignKey',
   'ForeignKeyConstraint',
@@ -117,13 +126,16 @@ const MODULE_CLASSES = new Set([
   'MetaData',
   'Numeric',
   'Optional',
+  'PrefixedPrimaryKey',
   'PrimaryKeyConstraint',
+  'Sequence',
   'SmallInteger',
   'String',
   'Table',
   'Text',
   'Time',
   'TypeDecorator',
+  'UniqueConstraint',
   'UtcDateTime',
   'UtcDateTimeTz',
   'UtcTimestamp',
@@ -169,9 +181,104 @@ function className(modelName: string) {
   return MODULE_CLASSES.has(name) ? `${name}_` : name
 }
 
+/**
+ * An index of DMMF, with the condition of a partial one (the `partialIndexes` preview feature) as
+ * the SQL Prisma Migrate writes after its WHERE: DMMF drops it.
+ */
+export type SqlIndex = DMMF.Index & { readonly where?: string }
+
+// The keyword a partial index's condition is given to Index() by, per dialect; MySQL has no
+// partial index.
+function whereKeyword(provider: string) {
+  if (provider === 'sqlite') return 'sqlite_where'
+  if (provider === 'sqlserver') return 'mssql_where'
+  return provider === 'mysql' ? null : 'postgresql_where'
+}
+
+// A partial index's condition as the argument of Index(). literal_column() renders the SQL as it
+// is, where text() would take a `:name` in it for a bind parameter, which DDL cannot render.
+function whereArg(index: SqlIndex, provider: string) {
+  const keyword = whereKeyword(provider)
+  if (index.where === undefined || keyword === null) return null
+  return `${keyword}=literal_column(${toPythonString(index.where)})`
+}
+
+// A column name as the dialect quotes it, the quote a name holds doubled.
+function sqlQuoted(name: string, provider: string) {
+  if (provider === 'mysql') return `\`${name.replaceAll('`', '``')}\``
+  if (provider === 'sqlserver') return `[${name.replaceAll(']', ']]')}]`
+  return `"${name.replaceAll('"', '""')}"`
+}
+
+// Whether the provider is PostgreSQL or CockroachDB, whose dialect in SQLAlchemy is PostgreSQL's.
+function isPostgres(provider: string) {
+  return provider === 'postgresql' || provider === 'cockroachdb'
+}
+
+// The operator class of an index's column (`ops:`) as PostgreSQL names it; null where none is
+// given or the dialect has none.
+function columnOperatorClass(model: DMMF.Model, field: DMMF.IndexField, provider: string) {
+  if (!isPostgres(provider) || field.operatorClass === undefined || field.operatorClass === '') {
+    return null
+  }
+  const nativeType = model.fields.find((mf) => mf.name === field.name)?.nativeType?.[0]
+  return operatorClassName(field.operatorClass, nativeType)
+}
+
+// The prefix MySQL indexes a column of an index by (`note(length: 100)`), as Prisma Migrate writes
+// it, `note`(100); a TEXT or BLOB column cannot be indexed without one. Other dialects take none.
+function columnPrefix(model: DMMF.Model, field: DMMF.IndexField, provider: string) {
+  return provider === 'mysql' ? indexPrefix(model, field) : undefined
+}
+
+// A column of an index as the argument of Index(): its name, or, sorted descending or indexed by a
+// prefix, the quoted column with its prefix, operator class and order, which a name alone cannot
+// carry (postgresql_ops would put the class after DESC, and MySQL's DDL compiler reads
+// mysql_length by `.name`, which a descending column beside it does not have). The index keeps its
+// table from `__table_args__` all the same.
+function indexColumnArg(model: DMMF.Model, field: DMMF.IndexField, provider: string) {
+  const column = fieldColumn(model, field.name)
+  const prefix = columnPrefix(model, field, provider)
+  if (field.sortOrder !== 'desc' && prefix === undefined) return toPythonString(column)
+  const operatorClass = columnOperatorClass(model, field, provider)
+  const sql = `${sqlQuoted(column, provider)}${prefix === undefined ? '' : `(${prefix})`}${operatorClass === null ? '' : ` ${operatorClass}`}`
+  return `literal_column(${toPythonString(sql)})${field.sortOrder === 'desc' ? '.desc()' : ''}`
+}
+
+// The method (`type:`) and the operator classes of the ascending columns of an index on
+// PostgreSQL, as the keywords of Index(): postgresql_ops is keyed by the column's key, which is
+// its name in the database. A B-tree is the default and is left unsaid.
+function postgresIndexArgs(model: DMMF.Model, index: SqlIndex, provider: string) {
+  if (!isPostgres(provider)) return []
+  const method = index.algorithm === undefined ? undefined : INDEX_METHODS[index.algorithm]
+  const ops = index.fields
+    .filter((f) => f.sortOrder !== 'desc')
+    .flatMap((f) => {
+      const operatorClass = columnOperatorClass(model, f, provider)
+      if (operatorClass === null) return []
+      return [`${toPythonString(fieldColumn(model, f.name))}: ${toPythonString(operatorClass)}`]
+    })
+  return [
+    ...(method === undefined ? [] : [`postgresql_using=${toPythonString(method)}`]),
+    ...(ops.length === 0 ? [] : [`postgresql_ops={${ops.join(', ')}}`]),
+  ]
+}
+
+// Whether the indexes of a model read literal_column(): for a partial index's condition, a
+// descending column or a column indexed by a prefix.
+function readsLiteralColumn(model: DMMF.Model, indexes: readonly SqlIndex[], provider: string) {
+  return modelIndexes(model, indexes).some(
+    (idx) =>
+      whereArg(idx, provider) !== null ||
+      idx.fields.some(
+        (f) => f.sortOrder === 'desc' || columnPrefix(model, f, provider) !== undefined,
+      ),
+  )
+}
+
 // The indexes and uniques of a model whose fields are all on it: one that lists an `@ignore`d
 // field, which has no column, is left out.
-function modelIndexes(model: DMMF.Model, indexes: readonly DMMF.Index[]) {
+function modelIndexes(model: DMMF.Model, indexes: readonly SqlIndex[]) {
   const fieldNames = new Set(model.fields.map((mf) => mf.name))
   return indexes.filter(
     (idx) =>
@@ -217,7 +324,10 @@ function annotationMapEntries(models: readonly DMMF.Model[], provider: string) {
   return [
     usesUtcDateTime(models) ? `datetime: ${plainType('DateTime', provider)}` : null,
     uses('String') ? `str: ${plainType('String', provider)}` : null,
-    uses('Float') && provider === 'sqlite' ? 'float: REAL' : null,
+    // SQLAlchemy's Float is a single-precision FLOAT on MySQL, where Prisma makes a DOUBLE.
+    uses('Float') && (provider === 'sqlite' || provider === 'mysql')
+      ? `float: ${plainType('Float', provider)}`
+      : null,
     uses('Decimal') ? `DecimalType: ${plainType('Decimal', provider)}` : null,
     uses('Bytes') && provider === 'mysql' ? 'bytes: LONGBLOB' : null,
   ].filter((entry) => entry !== null)
@@ -527,6 +637,7 @@ const MODULE_LEVEL_NAMES = new Set([
   'date',
   'timezone',
   'text',
+  'literal_column',
   'func',
 ])
 
@@ -574,7 +685,12 @@ export function generateAssociationTable(
     // The index Prisma adds for reading the relation from its B side.
     `    Index("${name('B', 'index')}", "B"),`,
     ...(provider === 'mysql'
-      ? ['    mysql_charset="utf8mb4",', '    mysql_collate="utf8mb4_unicode_ci",']
+      ? [
+          '    mysql_charset="utf8mb4",',
+          '    mysql_collate="utf8mb4_unicode_ci",',
+          '    mariadb_charset="utf8mb4",',
+          '    mariadb_collate="utf8mb4_unicode_ci",',
+        ]
       : []),
     ')',
   ].join('\n')
@@ -875,9 +991,8 @@ function foreignKeyArgs(
   field: DMMF.Field,
   associations: ReturnType<typeof getAssociations>,
   allModels: readonly DMMF.Model[],
-  tableName: string,
   columnName: string,
-  provider: string,
+  foreignKeyName: (relationField: string, columns: readonly string[]) => string,
 ) {
   const assoc = associations.belongsTo.find((a) => a.foreignKey === field.name)
   // A composite FK is expressed as a table-level ForeignKeyConstraint; a
@@ -889,8 +1004,8 @@ function foreignKeyArgs(
   const targetField = targetModelObj?.fields.find((f) => f.name === assoc.references)
   const targetCol = targetField?.dbName ?? assoc.references
   const fkActions = referentialActionArgs(assoc.onDelete, assoc.onUpdate)
-  const fkName = constraintName(tableName, [columnName], 'fkey', provider)
-  return [`ForeignKey("${targetTable}.${targetCol}"${fkActions}, name="${fkName}")`]
+  const fkName = foreignKeyName(assoc.name, [columnName])
+  return [`ForeignKey("${targetTable}.${targetCol}"${fkActions}, name=${toPythonString(fkName)})`]
 }
 
 function referentialActionArgs(onDelete: string, onUpdate: string) {
@@ -915,6 +1030,57 @@ function keyArgs(field: DMMF.Field, isPk: boolean, provider: string) {
       ? ['autoincrement=False']
       : []),
   ]
+}
+
+// The mark on a MySQL column off the key that defaults to autoincrement(), which the module's
+// CreateColumn compiler reads.
+const AUTO_INCREMENT_INFO = 'info={"auto_increment": True}'
+
+// A column that is not the key but defaults to autoincrement() (a @unique one, which Prisma
+// allows; SQLite does not) is the database's to fill, so the ORM leaves it out of the INSERT and
+// reads it back. SQLAlchemy makes only a key SERIAL or AUTO_INCREMENT: on PostgreSQL the column
+// takes the next value of a sequence create_all() makes, as SERIAL's `DEFAULT nextval(...)`
+// does; CockroachDB's is Prisma's `DEFAULT unique_rowid()`. MySQL's is the column's own
+// AUTO_INCREMENT, which the module's CreateColumn compiler writes for a column whose `info` says
+// so, where CREATE TABLE writes a key led by it (`keyed`): MySQL refuses the table otherwise. The
+// sequence create_all() makes is not OWNED BY the column, as SERIAL's is: drop_all()
+// drops it, a DROP TABLE alone does not.
+function autoincrementArgs(
+  field: DMMF.Field,
+  provider: string,
+  table: string,
+  column: string,
+  keyed: boolean,
+) {
+  // CockroachDB's sequence() is an identity column, as Prisma Migrate makes it (GENERATED BY
+  // DEFAULT AS IDENTITY), which Identity() writes in create_all().
+  if (provider === 'cockroachdb' && isSequenceDefault(field)) return ['Identity()']
+  if (!isAutoincrement(field) || provider === 'sqlite') return []
+  // MySQL's AUTO_INCREMENT and SQL Server's IDENTITY are the column's own; SQLAlchemy writes neither
+  // on a column that is not the key.
+  if (provider === 'mysql') {
+    return keyed
+      ? ['server_default=FetchedValue()', AUTO_INCREMENT_INFO]
+      : ['server_default=FetchedValue()']
+  }
+  if (provider === 'sqlserver') return ['server_default=FetchedValue()']
+  if (provider === 'cockroachdb') return ['server_default=text("unique_rowid()")']
+  const sequence = toPythonString(serialSequenceName(table, column))
+  return [`server_default=Sequence(${sequence}, metadata=Base.metadata).next_value()`]
+}
+
+// What a model's non-key autoincrement() and sequence() columns import, as autoincrementArgs
+// writes them.
+function autoincrementSaImports(model: DMMF.Model, provider: string) {
+  const keys = new Set(model.primaryKey?.fields)
+  const fields = model.fields.filter((f) => !f.isId && !keys.has(f.name) && isAutoincrement(f))
+  const sequences = model.fields.filter(
+    (f) => !f.isId && !keys.has(f.name) && provider === 'cockroachdb' && isSequenceDefault(f),
+  )
+  if (sequences.length > 0) return fields.length > 0 ? ['Identity', 'text'] : ['Identity']
+  if (fields.length === 0 || provider === 'sqlite') return []
+  if (provider === 'mysql' || provider === 'sqlserver') return ['FetchedValue']
+  return provider === 'cockroachdb' ? ['text'] : ['Sequence']
 }
 
 // The process's clock in UTC, as the part of it the column keeps.
@@ -1023,10 +1189,12 @@ function generateColumn(
   provider: string,
   model: DMMF.Model,
   isMapperKey: boolean,
+  foreignKeyName: (relationField: string, columns: readonly string[]) => string,
+  isView: boolean,
+  indexes: readonly SqlIndex[],
 ) {
   // The attribute is the field in Python's case; the column is Prisma's, named
   // positionally whenever the two differ.
-  const tableName = model.dbName ?? model.name
   const columnName = field.dbName ?? field.name
   const attrName = attributeName(model, field.name)
   const elemPythonType = field.kind === 'enum' ? 'str' : pythonTypeForNative(field)
@@ -1039,13 +1207,22 @@ function generateColumn(
     // An attribute renamed (`<name>_`, a numbered twin): pin the real column name positionally.
     ...(attrName === columnName ? [] : [`"${columnName}"`]),
     ...columnTypeArgs(field, enumMap, provider),
-    ...(isFk
-      ? foreignKeyArgs(field, associations, allModels, tableName, columnName, provider)
-      : []),
+    ...(isFk ? foreignKeyArgs(field, associations, allModels, columnName, foreignKeyName) : []),
     ...keyArgs(field, isPk, provider),
     // Prisma Migrate leaves a list's column nullable; the model reads it as a list all the same.
     ...(field.isList ? ['nullable=True'] : []),
     ...defaultArgs(field, enumMap, provider),
+    // A key's autoincrement() is keyArgs'. A view's columns are the query's: nothing of a table
+    // is made for them.
+    ...(isPk || isView
+      ? []
+      : autoincrementArgs(
+          field,
+          provider,
+          model.dbName ?? model.name,
+          columnName,
+          isKeyedAutoIncrement(model, field, indexes, provider),
+        )),
     ...updatedAtArgs(field),
   ]
 
@@ -1058,43 +1235,227 @@ function generateColumn(
   return `    ${attrName}: Mapped[${typeHint}] = mapped_column(${colArgs.join(', ')})`
 }
 
+// A mariadb:// URL names the dialect mariadb, whose DDL compiler reads only the mariadb_ table
+// options: the charset and collation go under both names.
 function tableOptions(model: DMMF.Model, provider: string) {
   if (provider === 'mysql') {
-    return '{"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci"}'
+    return '{"mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_unicode_ci", "mariadb_charset": "utf8mb4", "mariadb_collate": "utf8mb4_unicode_ci"}'
   }
   return provider === 'sqlite' && model.fields.some((f) => f.isId && f.type === 'Int')
     ? '{"sqlite_autoincrement": True}'
     : null
 }
 
-function generateTableArgs(
+// A composite @@id whose columns are not in field order: `primary_key=True` on each column makes
+// SQLAlchemy's key the table's column order, so the key is spelled out in Prisma's order. Its
+// name is still the base's `<table>_pkey`.
+function keyOrderConstraint(model: DMMF.Model) {
+  const keyFields = model.primaryKey?.fields ?? []
+  const keySet = new Set(keyFields)
+  const fieldOrder = model.fields.filter((f) => keySet.has(f.name)).map((f) => f.name)
+  if (keyFields.every((name, i) => fieldOrder[i] === name)) return null
+  const columns = keyFields.map((name) => toPythonString(fieldColumn(model, name)))
+  return `PrimaryKeyConstraint(${columns.join(', ')})`
+}
+
+// The prefix MySQL keys each column of a model's @id / @@id on (`@id(length: 100)`), as Prisma
+// Migrate writes it, `key`(100): a TEXT or BLOB key cannot be keyed whole. A length that covers the
+// column is none. A model keyed by a @unique has no table key to give one.
+function keyPrefixes(model: DMMF.Model, indexes: readonly DMMF.Index[], provider: string) {
+  if (provider !== 'mysql') return []
+  const keyIndex = indexes.find((idx) => idx.model === model.name && idx.type === 'id')
+  return (keyIndex?.fields ?? []).flatMap((field) => {
+    const prefix = indexPrefix(model, field)
+    return prefix === undefined ? [] : [{ column: fieldColumn(model, field.name), prefix }]
+  })
+}
+
+// SQLAlchemy's PrimaryKeyConstraint takes plain columns: a key on a prefix is the module's
+// PrefixedPrimaryKey, in Prisma's key order, with the prefix of each such column.
+function prefixedKeyConstraint(
   model: DMMF.Model,
-  allModels: readonly DMMF.Model[],
+  indexes: readonly DMMF.Index[],
+  provider: string,
+) {
+  const prefixes = keyPrefixes(model, indexes, provider)
+  if (prefixes.length === 0) return null
+  const keyFields =
+    model.primaryKey?.fields ?? model.fields.filter((f) => f.isId).map((f) => f.name)
+  const columns = keyFields.map((name) => toPythonString(fieldColumn(model, name)))
+  const lengths = prefixes.map((p) => `${toPythonString(p.column)}: ${p.prefix}`).join(', ')
+  return `PrefixedPrimaryKey(${columns.join(', ')}, mysql_length={${lengths}})`
+}
+
+/** Whether a model of the module keys on a column prefix, which PrefixedPrimaryKey writes. */
+function usesPrefixedKey(
+  models: readonly DMMF.Model[],
   indexes: readonly DMMF.Index[],
   provider: string,
   views: ReadonlySet<string>,
+) {
+  return models.some(
+    (model) => !views.has(model.name) && keyPrefixes(model, indexes, provider).length > 0,
+  )
+}
+
+// MySQL keys a TEXT or BLOB column only on a prefix, which no PrimaryKeyConstraint argument says:
+// the length is registered as a dialect option of a subclass (other keys keep theirs), and the
+// subclass's DDL is written for MySQL and MariaDB with it. Elsewhere it is a plain key.
+const PREFIXED_PRIMARY_KEY = [
+  'class PrefixedPrimaryKey(PrimaryKeyConstraint):',
+  '    """A primary key MySQL keys on a prefix of a column, as Prisma Migrate writes `@id(length: N)`."""',
+  '',
+  '',
+  'PrefixedPrimaryKey.argument_for("mysql", "length", None)',
+  '',
+  '',
+  '@compiles(PrefixedPrimaryKey, "mysql", "mariadb")',
+  'def _prefixed_primary_key(constraint: PrefixedPrimaryKey, compiler: Any, **kw: Any) -> str:',
+  '    lengths = constraint.dialect_options["mysql"]["length"] or {}',
+  '    columns = ", ".join(',
+  '        f"{compiler.preparer.quote(column.name)}({lengths[column.name]})"',
+  '        if column.name in lengths',
+  '        else compiler.preparer.quote(column.name)',
+  '        for column in constraint.columns',
+  '    )',
+  '    return f"PRIMARY KEY ({columns})"',
+  '',
+  '',
+]
+
+// SQLAlchemy writes AUTO_INCREMENT only on the key's autoincrement column; Prisma Migrate writes it
+// on a non-key autoincrement() one too (`INT NOT NULL AUTO_INCREMENT`). The module's compiler adds
+// it, for MySQL and MariaDB, to the columns autoincrementArgs marks.
+const AUTO_INCREMENT_COLUMN = [
+  '@compiles(CreateColumn, "mysql", "mariadb")',
+  'def _auto_increment_column(create: CreateColumn, compiler: Any, **kw: Any) -> str:',
+  '    ddl: str = compiler.visit_create_column(create, **kw)',
+  '    return f"{ddl} AUTO_INCREMENT" if create.element.info.get("auto_increment") else ddl',
+  '',
+  '',
+]
+
+/** Whether a field of a MySQL model is a column off its key that defaults to autoincrement(). */
+function isAutoIncrementColumn(model: DMMF.Model, field: DMMF.Field, provider: string) {
+  return (
+    provider === 'mysql' &&
+    !field.isId &&
+    !(model.primaryKey?.fields ?? []).includes(field.name) &&
+    isAutoincrement(field)
+  )
+}
+
+/**
+ * Whether a MySQL column off the key that defaults to autoincrement() is AUTO_INCREMENT: where a
+ * unique key CREATE TABLE writes (isInlineUnique) is led by it. One covered only by an index made
+ * after the table (`@@index`, a `@@unique` it does not lead) keeps FetchedValue alone: MySQL would
+ * refuse its table with AUTO_INCREMENT.
+ */
+function isKeyedAutoIncrement(
+  model: DMMF.Model,
+  field: DMMF.Field,
+  indexes: readonly SqlIndex[],
+  provider: string,
+) {
+  return (
+    isAutoIncrementColumn(model, field, provider) &&
+    modelIndexes(model, indexes).some(
+      (idx) => idx.fields[0]?.name === field.name && isInlineUnique(model, idx, provider),
+    )
+  )
+}
+
+/** Whether a MySQL table of the module has an AUTO_INCREMENT column off its key. */
+function usesAutoIncrementColumn(
+  models: readonly DMMF.Model[],
+  indexes: readonly SqlIndex[],
+  provider: string,
+  views: ReadonlySet<string>,
+) {
+  return models.some(
+    (model) =>
+      !views.has(model.name) &&
+      model.fields.some((f) => isKeyedAutoIncrement(model, f, indexes, provider)),
+  )
+}
+
+/**
+ * Whether a unique index is written as a UniqueConstraint: MySQL takes an AUTO_INCREMENT column
+ * only on a key CREATE TABLE itself writes, which SQLAlchemy does for a UniqueConstraint (a UNIQUE
+ * key of the same name, as Prisma Migrate's UNIQUE INDEX is) and not for an Index, created after
+ * the table. One led by such a column, on plain columns (a UniqueConstraint takes no order and no
+ * prefix), is a constraint.
+ */
+function isInlineUnique(model: DMMF.Model, index: SqlIndex, provider: string) {
+  const leading = model.fields.find((f) => f.name === index.fields[0]?.name)
+  return (
+    index.type === 'unique' &&
+    leading !== undefined &&
+    isAutoIncrementColumn(model, leading, provider) &&
+    index.fields.every(
+      (f) => f.sortOrder !== 'desc' && columnPrefix(model, f, provider) === undefined,
+    )
+  )
+}
+
+// PrefixedPrimaryKey, written once where a model keys on a column prefix.
+function prefixedKeyLines(
+  models: readonly DMMF.Model[],
+  indexes: readonly DMMF.Index[],
+  provider: string,
+  views: ReadonlySet<string>,
+) {
+  return usesPrefixedKey(models, indexes, provider, views) ? PREFIXED_PRIMARY_KEY : []
+}
+
+function generateTableArgs(
+  model: DMMF.Model,
+  allModels: readonly DMMF.Model[],
+  indexes: readonly SqlIndex[],
+  provider: string,
+  views: ReadonlySet<string>,
+  foreignKeyName: (relationField: string, columns: readonly string[]) => string,
 ) {
   // A view has no index, no foreign key and no table option: its SQL is written by hand.
   if (views.has(model.name)) return []
   const tableName = model.dbName ?? model.name
 
   // Prisma Migrate makes every unique a unique index, named `<table>_<columns>_key`, and every
-  // index `<table>_<columns>_idx`.
+  // index `<table>_<columns>_idx`; a partial one keeps its condition, and one on PostgreSQL its
+  // method and operator classes.
   const indexConstraints = modelIndexes(model, indexes).map((idx) => {
     const columns = idx.fields.map((f) => fieldColumn(model, f.name))
     const unique = idx.type === 'unique'
     const name = idx.dbName ?? constraintName(tableName, columns, unique ? 'key' : 'idx', provider)
-    const cols = columns.map((c) => `"${c}"`).join(', ')
-    return unique ? `Index("${name}", ${cols}, unique=True)` : `Index("${name}", ${cols})`
+    if (isInlineUnique(model, idx, provider)) {
+      const columnArgs = columns.map((c) => toPythonString(c)).join(', ')
+      return `UniqueConstraint(${columnArgs}, name=${toPythonString(name)})`
+    }
+    const where = whereArg(idx, provider)
+    const args = [
+      toPythonString(name),
+      ...idx.fields.map((f) => indexColumnArg(model, f, provider)),
+      ...(unique ? ['unique=True'] : []),
+      ...postgresIndexArgs(model, idx, provider),
+      ...(where === null ? [] : [where]),
+    ]
+    return `Index(${args.join(', ')})`
   })
 
   const modelByName = new Map(allModels.map((m) => [m.name, m]))
+  // A column takes one inline ForeignKey (foreignKeyArgs), the first relation's over it; another
+  // relation over the same single column, with a constraint of its own, is written here.
+  const belongsTo = realForeignKeys(model, getAssociations(model, allModels), views)
+  const isInline = (f: DMMF.Field) =>
+    f.relationFromFields?.length === 1 &&
+    belongsTo.find((a) => a.foreignKey === f.relationFromFields?.[0])?.name === f.name
   const fkConstraints = model.fields
     .filter(
       (f) =>
         f.kind === 'object' &&
         f.relationFromFields !== undefined &&
-        f.relationFromFields.length > 1 &&
+        f.relationFromFields.length > 0 &&
+        !isInline(f) &&
         f.relationToFields !== undefined &&
         !views.has(f.type),
     )
@@ -1108,15 +1469,17 @@ function generateTableArgs(
       )
       const { onDelete, onUpdate } = referentialActions(f)
       const actions = referentialActionArgs(onDelete, onUpdate)
-      const name = constraintName(tableName, localCols, 'fkey', provider)
-      return `ForeignKeyConstraint([${localCols.map((c) => `"${c}"`).join(', ')}], [${targetCols.join(', ')}]${actions}, name="${name}")`
+      const name = foreignKeyName(f.name, localCols)
+      return `ForeignKeyConstraint([${localCols.map((c) => `"${c}"`).join(', ')}], [${targetCols.join(', ')}]${actions}, name=${toPythonString(name)})`
     })
 
   // The options Prisma Migrate gives each table: MySQL's character set and collation, and
   // SQLite's AUTOINCREMENT on a lone Int key, whether or not it defaults to autoincrement() (a
   // BigInt's is no INTEGER key, and goes without).
   const options = tableOptions(model, provider)
+  const keyOrder = prefixedKeyConstraint(model, indexes, provider) ?? keyOrderConstraint(model)
   const allConstraints = [
+    ...(keyOrder === null ? [] : [keyOrder]),
     ...indexConstraints,
     ...fkConstraints,
     ...(options === null ? [] : [options]),
@@ -1182,16 +1545,24 @@ function generateBelongsToRelationships(
       allModels,
       assoc.name,
     )
+    // As strings: a column that only a ForeignKeyConstraint names is a bare annotation, which binds
+    // no name in the class body.
     const fkClause = needsForeignKeysParam(model.name, assoc.targetModel, allModels)
-      ? `foreign_keys=[${assoc.foreignKeys.map((fk) => attributeName(model, fk)).join(', ')}], `
+      ? `foreign_keys=${inverseForeignKeys(model.name, assoc.foreignKeys, allModels)}, `
       : ''
-    // A self-referential many-to-one needs remote_side (the PK side) so the ORM
-    // can tell which end is "one"; without it mapper configuration fails.
+    // A self-referential many-to-one needs remote_side, the columns it references, so the ORM can
+    // tell which end is "one"; without it mapper configuration fails. The key is named as it is
+    // bound in the class body; other columns (a composite unique, a non-key @unique) as strings,
+    // since such a column may be a bare annotation.
     const identity = primaryKeyFields(model)
+    const referenced = assoc.referencesList
+    const isKey =
+      referenced.length === identity.length && referenced.every((name, i) => name === identity[i])
+    const remoteSide = isKey
+      ? `[${identity.map((name) => attributeName(model, name)).join(', ')}]`
+      : inverseForeignKeys(model.name, referenced, allModels)
     const remoteClause =
-      assoc.targetModel === model.name && identity.length > 0
-        ? `remote_side=[${identity.map((name) => attributeName(model, name)).join(', ')}], `
-        : ''
+      assoc.targetModel === model.name && identity.length > 0 ? `remote_side=${remoteSide}, ` : ''
     const target = className(assoc.targetModel)
     const mappedType = assoc.optional ? `Optional["${target}"]` : `"${target}"`
     if (views.has(model.name) || views.has(assoc.targetModel)) {
@@ -1210,8 +1581,9 @@ function generateBelongsToRelationships(
   })
 }
 
-// The foreign key a has-many or has-one joins on, as the string SQLAlchemy evaluates once every
-// class is defined: one column, or the list of a composite key.
+// Columns of a model as the string SQLAlchemy evaluates once every class is defined: one column,
+// or the list of a composite key. The foreign keys of every side of a relation, and the remote side
+// of one on its own model that does not reference the key.
 function inverseForeignKeys(
   targetModelName: string,
   foreignKeys: readonly string[],
@@ -1372,7 +1744,7 @@ export function generateModelBody(
   model: DMMF.Model,
   allModels: readonly DMMF.Model[],
   enums: readonly DMMF.DatamodelEnum[] | undefined,
-  indexes: readonly DMMF.Index[],
+  indexes: readonly SqlIndex[],
   m2mTables: readonly {
     relationName: string
     tableName: string
@@ -1386,6 +1758,7 @@ export function generateModelBody(
   }[],
   provider: string,
   views: ReadonlySet<string> = new Set(),
+  foreignKeyNames: ReadonlyMap<string, string> = new Map(),
 ) {
   const idField = model.fields.find((f) => f.isId)
   const compositePkFieldNames = new Set(model.primaryKey?.fields)
@@ -1402,6 +1775,11 @@ export function generateModelBody(
 
   const tableName = model.dbName ?? model.name
   const scalarFields = model.fields.filter((f) => f.kind !== 'object')
+  // A foreign key is named as its `@relation(map: "...")` says, and otherwise as Prisma Migrate
+  // names one, `<table>_<columns>_fkey`.
+  const foreignKeyName = (relationField: string, columns: readonly string[]) =>
+    foreignKeyNames.get(`${model.name}.${relationField}`) ??
+    constraintName(tableName, columns, 'fkey', provider)
 
   const isKeyless = idField === undefined && model.primaryKey === null
   const identityNames = new Set(identity)
@@ -1415,18 +1793,29 @@ export function generateModelBody(
         field,
         isPk,
         isFk,
-        associations,
+        // The column's ForeignKey is that of a relation the database holds: none to a view.
+        { ...associations, belongsTo: realForeignKeys(model, associations, views) },
         allModels,
         enumMap,
         provider,
         model,
         isMapperKey,
+        foreignKeyName,
+        views.has(model.name),
+        indexes,
       ),
     )
     return lines
   })
 
-  const tableArgsLines = generateTableArgs(model, allModels, indexes, provider, views)
+  const tableArgsLines = generateTableArgs(
+    model,
+    allModels,
+    indexes,
+    provider,
+    views,
+    foreignKeyName,
+  )
   // A table with no key is mapped by its first unique: the mapper is told, the table is not.
   const mapperArgsLines = isKeyless
     ? [
@@ -1565,7 +1954,7 @@ function fieldSaImports(field: DMMF.Field, provider: string) {
 function modelSaImports(
   model: DMMF.Model,
   models: readonly DMMF.Model[],
-  indexes: readonly DMMF.Index[],
+  indexes: readonly SqlIndex[],
   provider: string,
   views: ReadonlySet<string>,
 ) {
@@ -1579,7 +1968,17 @@ function modelSaImports(
     ...columns,
     ...(foreignKeys.length > 0 ? ['ForeignKey'] : []),
     ...(foreignKeys.some((assoc) => assoc.foreignKeys.length > 1) ? ['ForeignKeyConstraint'] : []),
-    ...(modelIndexes(model, indexes).length > 0 ? ['Index'] : []),
+    ...(keyOrderConstraint(model) !== null || keyPrefixes(model, indexes, provider).length > 0
+      ? ['PrimaryKeyConstraint']
+      : []),
+    ...(modelIndexes(model, indexes).some((idx) => !isInlineUnique(model, idx, provider))
+      ? ['Index']
+      : []),
+    ...(modelIndexes(model, indexes).some((idx) => isInlineUnique(model, idx, provider))
+      ? ['UniqueConstraint']
+      : []),
+    ...(readsLiteralColumn(model, indexes, provider) ? ['literal_column'] : []),
+    ...autoincrementSaImports(model, provider),
   ]
 }
 
@@ -1681,7 +2080,7 @@ function pythonImportLines(needs: ImportNeeds) {
 export function collectGlobalImports(
   models: readonly DMMF.Model[],
   _enums: readonly DMMF.DatamodelEnum[] | undefined,
-  indexes: readonly DMMF.Index[],
+  indexes: readonly SqlIndex[],
   m2mTables: readonly {
     tableName: string
     varName: string
@@ -1695,7 +2094,11 @@ export function collectGlobalImports(
   provider: string,
   views: ReadonlySet<string> = new Set(),
 ) {
-  const needs = importNeeds(models, provider)
+  const autoIncrement = usesAutoIncrementColumn(models, indexes, provider, views)
+  const needs =
+    usesPrefixedKey(models, indexes, provider, views) || autoIncrement
+      ? { ...importNeeds(models, provider), compiles: true, any: true }
+      : importNeeds(models, provider)
   const saImports = new Set([
     ...models.flatMap((model) => modelSaImports(model, models, indexes, provider, views)),
     ...joinTableSaImports(m2mTables, provider),
@@ -1719,6 +2122,7 @@ export function collectGlobalImports(
     ...dialectImportLines(saImports, needs, provider),
     ...(needs.compiles ? ['from sqlalchemy.ext.compiler import compiles'] : []),
     `from sqlalchemy.orm import ${ormImports.toSorted().join(', ')}`,
+    ...(autoIncrement ? ['from sqlalchemy.schema import CreateColumn'] : []),
     ...pythonImportLines(needs),
   ]
 }
@@ -1782,7 +2186,12 @@ function utcDateTimeClass(provider: string, needsUtcTimestamp: boolean) {
  * for `now()` and `@updatedAt`. The base names keys as Prisma Migrate does and maps each Python
  * type to the column Prisma Migrate gives it where SQLAlchemy's own is another.
  */
-export function generateBase(models: readonly DMMF.Model[], provider: string) {
+export function generateBase(
+  models: readonly DMMF.Model[],
+  provider: string,
+  indexes: readonly DMMF.Index[],
+  views: ReadonlySet<string>,
+) {
   const needsUtcDateTime = usesUtcDateTime(models)
   const needsUtcTimestamp = provider === 'mysql' && usesNativeType(models, ['Timestamp'])
   const utcDateTime = needsUtcDateTime ? utcDateTimeClass(provider, needsUtcTimestamp) : []
@@ -1861,6 +2270,7 @@ export function generateBase(models: readonly DMMF.Model[], provider: string) {
       ]
     : []
   const annotations = annotationMapEntries(models, provider)
+  const prefixedKeyClass = prefixedKeyLines(models, indexes, provider, views)
   const body = [
     // Prisma Migrate's name for a key, `<table>_pkey`.
     ...(provider === 'mysql' || provider === 'sqlite'
@@ -1875,6 +2285,8 @@ export function generateBase(models: readonly DMMF.Model[], provider: string) {
     ...jsonb,
     ...xml,
     ...utcNow,
+    ...prefixedKeyClass,
+    ...(usesAutoIncrementColumn(models, indexes, provider, views) ? AUTO_INCREMENT_COLUMN : []),
     'class Base(DeclarativeBase):',
     ...(body.length > 0 ? body : ['    pass']),
   ]

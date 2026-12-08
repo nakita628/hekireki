@@ -187,6 +187,23 @@ model WalletOwner {
   @@schema("public")
 }
 
+// A one-to-one that shares an autoincrement key with the principal: EF Core copies the principal's
+// key into it instead of taking the column's own sequence.
+model Locker {
+  id  Int        @id @default(autoincrement())
+  key LockerKey?
+
+  @@schema("public")
+}
+
+model LockerKey {
+  id     Int    @id @default(autoincrement())
+  locker Locker @relation(fields: [id], references: [id], onDelete: Cascade)
+  label  String
+
+  @@schema("public")
+}
+
 // Index methods and operator classes, named and raw, one of them on a column of a multi-column
 // index that keeps the default class.
 model Indexed {
@@ -286,5 +303,41 @@ model Article {
   id     Int     @id
   labels Label[]
 
+  @@schema("public")
+}
+
+// A foreign key of another integer type than its key, which EF Core takes only in the key's type.
+model Grade {
+  id       Int       @id @db.SmallInt
+  students Student[]
+
+  @@schema("public")
+}
+
+model Student {
+  id      Int   @id
+  gradeId Int
+  grade   Grade @relation(fields: [gradeId], references: [id])
+
+  @@schema("public")
+}
+
+// A unique index over a column whose CLR type is not comparable (NpgsqlInet, a scalar list), which
+// EF Core refuses as part of a unique index.
+model Recipient {
+  id        BigInt @id @default(autoincrement())
+  ipAddress String @db.Inet
+  actorId   Int
+
+  @@unique([ipAddress, actorId])
+  @@schema("public")
+}
+
+model Conversation {
+  id                    Int      @id @default(autoincrement())
+  accountId             Int
+  participantAccountIds BigInt[]
+
+  @@unique([accountId, participantAccountIds])
   @@schema("public")
 }

@@ -188,8 +188,8 @@ class Follow(Base):
     following_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE", onupdate="CASCADE", name="follows_following_id_fkey"), primary_key=True)
     since: Mapped[datetime] = mapped_column(default=utc_now, server_default=text("CURRENT_TIMESTAMP"))
 
-    follower: Mapped["User"] = relationship(foreign_keys=[follower_id], back_populates="following")
-    following: Mapped["User"] = relationship(foreign_keys=[following_id], back_populates="followers")
+    follower: Mapped["User"] = relationship(foreign_keys="Follow.follower_id", back_populates="following")
+    following: Mapped["User"] = relationship(foreign_keys="Follow.following_id", back_populates="followers")
 
 class Category(Base):
     """Self-relation (adjacency-list tree) with a composite unique."""

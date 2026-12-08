@@ -26,7 +26,10 @@ model Moment {
   opensAt   DateTime   @map("opens_at") @db.Time(3)
   zonedTime DateTime   @map("zoned_time") @db.Timetz(3)
   moments   DateTime[]
+  stamps    DateTime[] @db.Timestamp(6)
+  stampsTz  DateTime[] @map("stamps_tz") @db.Timestamptz(3)
   days      DateTime[] @db.Date
+  times     DateTime[] @db.Time(3)
   today     DateTime   @default(now()) @db.Date
   launch    DateTime   @default("2024-01-15T00:00:00.000Z") @db.Date
   bell      DateTime   @default("1970-01-01T10:30:00.000Z") @db.Time
@@ -34,4 +37,24 @@ model Moment {
   updatedAt DateTime   @updatedAt @map("updated_at")
 
   @@map("moments")
+}
+
+/// A Decimal in PostgreSQL's money, read through a relation too.
+model Owner {
+  id      Int     @id @default(autoincrement())
+  name    String  @unique
+  purses  Purse[]
+}
+
+model Purse {
+  id      Int       @id @default(autoincrement())
+  name    String    @unique
+  cash    Decimal   @db.Money
+  spare   Decimal?  @db.Money
+  history Decimal[] @db.Money
+  fee     Decimal   @default(1.5) @db.Money
+  ownerId Int       @map("owner_id")
+  owner   Owner     @relation(fields: [ownerId], references: [id])
+
+  @@map("purses")
 }

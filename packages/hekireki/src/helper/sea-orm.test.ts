@@ -1,6 +1,8 @@
 import type { DMMF } from '@prisma/generator-helper'
+import { getDMMF } from '@prisma/get-dmmf'
 import { describe, expect, it } from 'vite-plus/test'
 
+import { prismaBlocks, relationMaps } from '../prisma/schema-text.js'
 import {
   buildSeaOrmAttributes,
   canDeriveEq,
@@ -12,6 +14,11 @@ import {
   resolveSeaOrmColumnType,
   seaOrmAttribute,
 } from './sea-orm.js'
+
+/** The datamodel of a schema `getDMMF` parses without error. */
+function datamodelOf(source: string) {
+  return (getDMMF({ datamodel: [['schema.prisma', source]] }) as DMMF.Document).datamodel
+}
 
 describe('buildSeaOrmAttributes', () => {
   it('generates primary_key + auto_increment = false for uuid PK', () => {
@@ -143,6 +150,292 @@ describe('buildSeaOrmAttributes', () => {
         '        default_value = "{\\"a\\":1,\\"b\\":[true,null,\\"x\\"]}"',
         '    )]',
       ].join('\n'),
+    ])
+  })
+
+  // `metricId Int @unique @default(autoincrement())`: sea-orm's auto_increment is the key's alone
+  // (on another column it would turn the key's on), so PostgreSQL's column is a serial type.
+  const autoincrementField = (type: string, nativeType: DMMF.Field['nativeType']) =>
+    ({
+      name: 'metricId',
+      dbName: 'metric_id',
+      kind: 'scalar' as const,
+      type,
+      isRequired: true,
+      isId: false,
+      isUnique: true,
+      isList: false,
+      isUpdatedAt: false,
+      hasDefaultValue: true,
+      default: { name: 'autoincrement', args: [] },
+      nativeType,
+    }) as any
+
+  it.each([
+    ['Int', null, 'serial'],
+    ['Int', ['Integer', []], 'serial'],
+    ['BigInt', null, 'bigserial'],
+    ['BigInt', ['BigInt', []], 'bigserial'],
+    ['Int', ['SmallInt', []], 'smallserial'],
+  ] as const)(
+    'makes a non-key autoincrement %s (%j) a PostgreSQL %s',
+    (type, nativeType, serial) => {
+      const field = autoincrementField(type, nativeType)
+      expect(buildSeaOrmAttributes(field, false, false, undefined, [], 'postgresql')).toStrictEqual(
+        ['    #[sea_orm(unique)]', `    #[sea_orm(column_type = "custom(\\"${serial}\\")")]`],
+      )
+    },
+  )
+
+  it('makes an autoincrement member of a composite key a PostgreSQL serial', () => {
+    const field = { ...autoincrementField('Int', null), name: 'seq', dbName: null, isUnique: false }
+    expect(buildSeaOrmAttributes(field, true, true, undefined, [], 'postgresql')).toStrictEqual([
+      '    #[sea_orm(primary_key)]',
+      '    #[sea_orm(column_type = "custom(\\"serial\\")")]',
+    ])
+  })
+
+  it('keeps a single autoincrement key to sea-orm auto_increment on PostgreSQL', () => {
+    const field = { ...autoincrementField('Int', null), name: 'id', dbName: null, isId: true }
+    expect(buildSeaOrmAttributes(field, true, false, undefined, [], 'postgresql')).toStrictEqual([
+      '    #[sea_orm(primary_key)]',
+      '    #[sea_orm(unique)]',
+    ])
+  })
+
+  it('gives a non-key autoincrement BigInt on CockroachDB the unique_rowid() DEFAULT Prisma creates', () => {
+    expect(
+      buildSeaOrmAttributes(
+        autoincrementField('BigInt', null),
+        false,
+        false,
+        undefined,
+        [],
+        'cockroachdb',
+      ),
+    ).toStrictEqual([
+      '    #[sea_orm(unique)]',
+      '    #[sea_orm(default_expr = "Expr::cust(\\"unique_rowid()\\")")]',
+    ])
+  })
+
+  it('gives an autoincrement member of a composite key on CockroachDB the unique_rowid() DEFAULT', () => {
+    const field = {
+      ...autoincrementField('BigInt', null),
+      name: 'seq',
+      dbName: null,
+      isUnique: false,
+    }
+    expect(buildSeaOrmAttributes(field, true, true, undefined, [], 'cockroachdb')).toStrictEqual([
+      '    #[sea_orm(primary_key)]',
+      '    #[sea_orm(default_expr = "Expr::cust(\\"unique_rowid()\\")")]',
+    ])
+  })
+
+  it('leaves a single autoincrement key on CockroachDB to sea-orm auto_increment', () => {
+    const field = { ...autoincrementField('BigInt', null), name: 'id', dbName: null, isId: true }
+    expect(buildSeaOrmAttributes(field, true, false, undefined, [], 'cockroachdb')).toStrictEqual([
+      '    #[sea_orm(primary_key)]',
+      '    #[sea_orm(unique)]',
+    ])
+  })
+
+  // Prisma Migrate's `INT NOT NULL AUTO_INCREMENT`: create_table_from_entity writes the custom
+  // type, and an insert leaving the field NotSet takes the next value.
+  it.each([
+    ['Int', null, 'int'],
+    ['BigInt', null, 'bigint'],
+    ['Int', ['Int', []], 'int'],
+    ['Int', ['UnsignedInt', []], 'int unsigned'],
+    ['Int', ['SmallInt', []], 'smallint'],
+    ['Int', ['UnsignedMediumInt', []], 'mediumint unsigned'],
+    ['Int', ['TinyInt', []], 'tinyint'],
+    ['BigInt', ['UnsignedBigInt', []], 'bigint unsigned'],
+  ] as const)(
+    'makes a non-key autoincrement %s (%j) a MySQL %s AUTO_INCREMENT',
+    (type, nativeType, sqlType) => {
+      const field = autoincrementField(type, nativeType)
+      expect(buildSeaOrmAttributes(field, false, false, undefined, [], 'mysql')).toStrictEqual([
+        '    #[sea_orm(unique)]',
+        `    #[sea_orm(column_type = "custom(\\"${sqlType} AUTO_INCREMENT\\")")]`,
+      ])
+    },
+  )
+
+  // MySQL refuses an AUTO_INCREMENT column with no key in CREATE TABLE, where sea-orm writes only
+  // a `#[sea_orm(unique)]` one: a column under an `@@index`, a `@@unique` or a composite key keeps
+  // its type.
+  it.each([
+    ['not @unique', false, false, []],
+    ['a member of a composite key', true, true, ['    #[sea_orm(primary_key)]']],
+  ] as const)(
+    'leaves a MySQL autoincrement column %s as it was',
+    (_, isPk, isCompositePk, expected) => {
+      const field = {
+        ...autoincrementField('Int', null),
+        name: 'seq',
+        dbName: null,
+        isUnique: false,
+      }
+      expect(
+        buildSeaOrmAttributes(field, isPk, isCompositePk, undefined, [], 'mysql'),
+      ).toStrictEqual(expected)
+    },
+  )
+
+  it('keeps a single autoincrement key to sea-orm auto_increment on MySQL', () => {
+    const field = { ...autoincrementField('Int', null), name: 'id', dbName: null, isId: true }
+    expect(buildSeaOrmAttributes(field, true, false, undefined, [], 'mysql')).toStrictEqual([
+      '    #[sea_orm(primary_key)]',
+      '    #[sea_orm(unique)]',
+    ])
+  })
+
+  it('leaves a non-key autoincrement column as it was on sqlite', () => {
+    expect(
+      buildSeaOrmAttributes(autoincrementField('Int', null), false, false, undefined, [], 'sqlite'),
+    ).toStrictEqual(['    #[sea_orm(unique)]'])
+  })
+})
+
+describe('buildSeaOrmAttributes: a default the database fills (#276)', () => {
+  const column = (type: string, def: unknown, nativeType: unknown = null) =>
+    ({
+      name: 'stamp',
+      kind: 'scalar' as const,
+      type,
+      isRequired: true,
+      isId: false,
+      isUnique: false,
+      isList: false,
+      isUpdatedAt: false,
+      hasDefaultValue: true,
+      default: def,
+      nativeType,
+    }) as any
+  const now = { name: 'now', args: [] }
+
+  it('writes now() as the CURRENT_TIMESTAMP of the table sea-orm creates', () => {
+    expect([
+      buildSeaOrmAttributes(column('DateTime', now), false, false, undefined, [], 'postgresql'),
+      buildSeaOrmAttributes(column('DateTime', now), false, false, undefined, [], 'sqlite'),
+    ]).toStrictEqual([
+      [
+        [
+          '    #[sea_orm(',
+          '        column_type = "custom(\\"timestamp(3)\\")",',
+          '        default_expr = "Expr::current_timestamp()"',
+          '    )]',
+        ].join('\n'),
+      ],
+      ['    #[sea_orm(default_expr = "Expr::current_timestamp()")]'],
+    ])
+  })
+
+  it('writes now() at the column precision on MySQL, which refuses the bare form', () => {
+    expect([
+      buildSeaOrmAttributes(column('DateTime', now), false, false, undefined, [], 'mysql').at(-1),
+      buildSeaOrmAttributes(
+        column('DateTime', now, ['Timestamp', ['6']]),
+        false,
+        false,
+        undefined,
+        [],
+        'mysql',
+      ).at(-1),
+      buildSeaOrmAttributes(
+        column('DateTime', now, ['DateTime', ['0']]),
+        false,
+        false,
+        undefined,
+        [],
+        'mysql',
+      ).at(-1),
+    ]).toStrictEqual([
+      [
+        '    #[sea_orm(',
+        '        column_type = "custom(\\"datetime(3)\\")",',
+        '        default_expr = "Expr::cust(\\"CURRENT_TIMESTAMP(3)\\")"',
+        '    )]',
+      ].join('\n'),
+      [
+        '    #[sea_orm(',
+        '        column_type = "custom(\\"timestamp(6)\\")",',
+        '        default_expr = "Expr::cust(\\"CURRENT_TIMESTAMP(6)\\")"',
+        '    )]',
+      ].join('\n'),
+      '    #[sea_orm(default_expr = "Expr::current_timestamp()")]',
+    ])
+  })
+
+  it('writes no DEFAULT for now() on a MySQL DATE or TIME, which refuses CURRENT_TIMESTAMP', () => {
+    expect([
+      buildSeaOrmAttributes(
+        column('DateTime', now, ['Date', []]),
+        false,
+        false,
+        undefined,
+        [],
+        'mysql',
+      ),
+      buildSeaOrmAttributes(
+        column('DateTime', now, ['Time', ['3']]),
+        false,
+        false,
+        undefined,
+        [],
+        'mysql',
+      ),
+    ]).toStrictEqual([['    #[sea_orm(column_type = "Date")]'], [expect.any(String)]])
+    expect(
+      buildSeaOrmAttributes(
+        column('DateTime', now, ['Time', ['3']]),
+        false,
+        false,
+        undefined,
+        [],
+        'mysql',
+      ).join('\n'),
+    ).not.toContain('default_expr')
+  })
+
+  it('writes the SQL of a dbgenerated() default, and nothing for an empty one', () => {
+    expect([
+      buildSeaOrmAttributes(
+        column('String', { name: 'dbgenerated', args: ['gen_random_uuid()::text'] }),
+        false,
+        false,
+        undefined,
+        [],
+        'postgresql',
+      ),
+      buildSeaOrmAttributes(
+        column('Int', { name: 'dbgenerated', args: ['(unixepoch())'] }),
+        false,
+        false,
+        undefined,
+        [],
+        'sqlite',
+      ),
+      buildSeaOrmAttributes(
+        column('String', { name: 'dbgenerated', args: [] }),
+        false,
+        false,
+        undefined,
+        [],
+        'sqlite',
+      ),
+    ]).toStrictEqual([
+      [
+        [
+          '    #[sea_orm(',
+          '        column_type = "Text",',
+          '        default_expr = "Expr::cust(\\"gen_random_uuid()::text\\")"',
+          '    )]',
+        ].join('\n'),
+      ],
+      ['    #[sea_orm(default_expr = "Expr::cust(\\"(unixepoch())\\")")]'],
+      ['    #[sea_orm(column_type = "Text")]'],
     ])
   })
 })
@@ -658,13 +951,15 @@ pub enum Relation {
     #[sea_orm(
         belongs_to = "super::post::Entity",
         from = "Column::PostId",
-        to = "super::post::Column::Id"
+        to = "super::post::Column::Id",
+        fk_name = "_PostToTag_A_fkey"
     )]
     Post,
     #[sea_orm(
         belongs_to = "super::tag::Entity",
         from = "Column::TagId",
-        to = "super::tag::Column::Id"
+        to = "super::tag::Column::Id",
+        fk_name = "_PostToTag_B_fkey"
     )]
     Tag,
 }
@@ -694,13 +989,15 @@ pub enum Relation {
     #[sea_orm(
         belongs_to = "super::files::Entity",
         from = "Column::FilesId",
-        to = "super::files::Column::Id"
+        to = "super::files::Column::Id",
+        fk_name = "_filesTotags_A_fkey"
     )]
     Files,
     #[sea_orm(
         belongs_to = "super::tags::Entity",
         from = "Column::TagsId",
-        to = "super::tags::Column::Id"
+        to = "super::tags::Column::Id",
+        fk_name = "_filesTotags_B_fkey"
     )]
     Tags,
 }
@@ -1010,13 +1307,15 @@ pub enum Relation {
     #[sea_orm(
         belongs_to = "super::extraordinarily_long_model_name_for_testing_rustfmt_width_limits_in_generated_code::Entity",
         from = "Column::ExtraordinarilyLongModelNameForTestingRustfmtWidthLimitsInGeneratedCodeId",
-        to = "super::extraordinarily_long_model_name_for_testing_rustfmt_width_limits_in_generated_code::Column::Id"
+        to = "super::extraordinarily_long_model_name_for_testing_rustfmt_width_limits_in_generated_code::Column::Id",
+        fk_name = "_LongToTag_A_fkey"
     )]
     ExtraordinarilyLongModelNameForTestingRustfmtWidthLimitsInGeneratedCode,
     #[sea_orm(
         belongs_to = "super::tag::Entity",
         from = "Column::TagId",
-        to = "super::tag::Column::Id"
+        to = "super::tag::Column::Id",
+        fk_name = "_LongToTag_B_fkey"
     )]
     Tag,
 }
@@ -1144,42 +1443,99 @@ impl ActiveModelBehavior for ActiveModel {
   })
 })
 
-/** Prisma type, the attribute as written, its DMMF nativeType and the sea-orm ColumnType. */
+/**
+ * The provider, the Prisma type, the attribute as written, its DMMF nativeType and the sea-orm
+ * ColumnType of the column Prisma Migrate creates for it. `null` means the Rust type already says
+ * everything sea-orm needs, so no `column_type` attribute is written at all - which is a different
+ * statement from "unmapped", and the one this table exists to keep honest.
+ */
 const NATIVE_TYPES: readonly (readonly [
+  string,
   string,
   string,
   readonly [string, readonly string[]],
   string | null,
 ])[] = [
-  ['String', '@db.VarChar(255)', ['VarChar', ['255']], 'String(StringLen::N(255))'],
-  ['String', '@db.VarChar', ['VarChar', []], null],
-  ['String', '@db.Char(10)', ['Char', ['10']], 'String(StringLen::N(10))'],
-  ['String', '@db.Char', ['Char', []], null],
-  ['String', '@db.Text', ['Text', []], 'Text'],
-  ['String', '@db.MediumText', ['MediumText', []], 'Text'],
-  ['String', '@db.LongText', ['LongText', []], 'Text'],
-  ['String', '@db.TinyText', ['TinyText', []], 'Text'],
-  ['Int', '@db.SmallInt', ['SmallInt', []], 'SmallInteger'],
-  ['Int', '@db.TinyInt', ['TinyInt', []], 'SmallInteger'],
-  ['Int', '@db.MediumInt', ['MediumInt', []], 'Integer'],
-  ['Float', '@db.DoublePrecision', ['DoublePrecision', []], 'Double'],
-  ['Float', '@db.Double', ['Double', []], 'Double'],
-  ['Float', '@db.Real', ['Real', []], 'Double'],
-  ['Decimal', '@db.Decimal(10, 2)', ['Decimal', ['10', '2']], 'Decimal(Some((10, 2)))'],
-  ['Decimal', '@db.Decimal', ['Decimal', []], 'Decimal(None)'],
-  ['Decimal', '@db.Money(10, 2)', ['Money', ['10', '2']], 'Decimal(Some((10, 2)))'],
-  ['String', '@db.Uuid', ['Uuid', []], null],
-  ['DateTime', '@db.Timestamp', ['Timestamp', []], null],
-  ['DateTime', '@db.Timestamptz', ['Timestamptz', []], 'TimestampWithTimeZone'],
-  ['DateTime', '@db.Date', ['Date', []], 'Date'],
-  ['DateTime', '@db.Time', ['Time', []], 'Time'],
-  ['Json', '@db.JsonB', ['JsonB', []], 'JsonBinary'],
-  ['String', '@db.Xml', ['Xml', []], null],
+  ['postgresql', 'String', '@db.VarChar(255)', ['VarChar', ['255']], 'String(StringLen::N(255))'],
+  ['postgresql', 'String', '@db.VarChar', ['VarChar', []], null],
+  ['postgresql', 'String', '@db.Char(10)', ['Char', ['10']], 'Char(Some(10))'],
+  ['postgresql', 'String', '@db.Char', ['Char', []], 'Char(None)'],
+  ['mysql', 'String', '@db.Char(2)', ['Char', ['2']], 'Char(Some(2))'],
+  ['postgresql', 'String', '@db.Text', ['Text', []], 'Text'],
+  ['mysql', 'String', '@db.TinyText', ['TinyText', []], 'custom("tinytext")'],
+  ['mysql', 'String', '@db.MediumText', ['MediumText', []], 'custom("mediumtext")'],
+  ['mysql', 'String', '@db.LongText', ['LongText', []], 'custom("longtext")'],
+  ['postgresql', 'String', '@db.Citext', ['Citext', []], 'custom("citext")'],
+  ['postgresql', 'String', '@db.Inet', ['Inet', []], 'Inet'],
+  ['postgresql', 'String', '@db.Xml', ['Xml', []], 'custom("xml")'],
+  ['postgresql', 'String', '@db.Bit(3)', ['Bit', ['3']], 'Bit(Some(3))'],
+  ['postgresql', 'String', '@db.Bit', ['Bit', []], 'Bit(None)'],
+  ['postgresql', 'String', '@db.VarBit(5)', ['VarBit', ['5']], 'VarBit(5)'],
+  ['postgresql', 'String', '@db.VarBit', ['VarBit', []], 'custom("varbit")'],
+  ['postgresql', 'String', '@db.Uuid', ['Uuid', []], null],
+  ['postgresql', 'Int', '@db.SmallInt', ['SmallInt', []], null],
+  ['mysql', 'Int', '@db.TinyInt', ['TinyInt', []], null],
+  ['mysql', 'Int', '@db.MediumInt', ['MediumInt', []], 'custom("mediumint")'],
+  [
+    'mysql',
+    'Int',
+    '@db.UnsignedMediumInt',
+    ['UnsignedMediumInt', []],
+    'custom("mediumint unsigned")',
+  ],
+  ['mysql', 'Int', '@db.UnsignedTinyInt', ['UnsignedTinyInt', []], null],
+  ['mysql', 'Int', '@db.UnsignedSmallInt', ['UnsignedSmallInt', []], null],
+  ['mysql', 'Int', '@db.UnsignedInt', ['UnsignedInt', []], null],
+  ['mysql', 'BigInt', '@db.UnsignedBigInt', ['UnsignedBigInt', []], null],
+  ['mysql', 'Int', '@db.Year', ['Year', []], 'Year'],
+  ['postgresql', 'Int', '@db.Oid', ['Oid', []], 'custom("oid")'],
+  ['postgresql', 'Float', '@db.DoublePrecision', ['DoublePrecision', []], 'Double'],
+  ['mysql', 'Float', '@db.Double', ['Double', []], 'Double'],
+  ['mysql', 'Float', '@db.Float', ['Float', []], 'Float'],
+  ['postgresql', 'Float', '@db.Real', ['Real', []], null],
+  [
+    'postgresql',
+    'Decimal',
+    '@db.Decimal(10, 2)',
+    ['Decimal', ['10', '2']],
+    'Decimal(Some((10, 2)))',
+  ],
+  ['postgresql', 'Decimal', '@db.Decimal', ['Decimal', []], 'Decimal(None)'],
+  ['postgresql', 'Decimal', '@db.Money', ['Money', []], 'Money(None)'],
+  ['postgresql', 'DateTime', '@db.Timestamp', ['Timestamp', []], null],
+  ['postgresql', 'DateTime', '@db.Timestamp(6)', ['Timestamp', ['6']], null],
+  ['postgresql', 'DateTime', '@db.Timestamp(0)', ['Timestamp', ['0']], 'custom("timestamp(0)")'],
+  ['postgresql', 'DateTime', '@db.Timestamptz', ['Timestamptz', []], 'TimestampWithTimeZone'],
+  [
+    'postgresql',
+    'DateTime',
+    '@db.Timestamptz(3)',
+    ['Timestamptz', ['3']],
+    'custom("timestamptz(3)")',
+  ],
+  ['postgresql', 'DateTime', '@db.Date', ['Date', []], 'Date'],
+  ['postgresql', 'DateTime', '@db.Time', ['Time', []], 'Time'],
+  ['postgresql', 'DateTime', '@db.Time(3)', ['Time', ['3']], 'custom("time(3)")'],
+  ['mysql', 'DateTime', '@db.DateTime', ['DateTime', []], null],
+  ['mysql', 'DateTime', '@db.DateTime(6)', ['DateTime', ['6']], 'custom("datetime(6)")'],
+  ['mysql', 'DateTime', '@db.Time(3)', ['Time', ['3']], 'custom("time(3)")'],
+  ['mysql', 'DateTime', '@db.Time(0)', ['Time', ['0']], 'Time'],
+  ['mysql', 'DateTime', '@db.Timestamp(3)', ['Timestamp', ['3']], 'custom("timestamp(3)")'],
+  ['mysql', 'DateTime', '@db.Timestamp', ['Timestamp', []], null],
+  ['mysql', 'Bytes', '@db.VarBinary(16)', ['VarBinary', ['16']], 'VarBinary(StringLen::N(16))'],
+  ['mysql', 'Bytes', '@db.Binary(16)', ['Binary', ['16']], 'Binary(16)'],
+  ['mysql', 'Bytes', '@db.Blob', ['Blob', []], 'Blob'],
+  ['mysql', 'Bytes', '@db.TinyBlob', ['TinyBlob', []], 'custom("tinyblob")'],
+  ['mysql', 'Bytes', '@db.MediumBlob', ['MediumBlob', []], 'custom("mediumblob")'],
+  ['mysql', 'Bytes', '@db.LongBlob', ['LongBlob', []], 'custom("longblob")'],
+  ['mysql', 'Bytes', '@db.Bit(8)', ['Bit', ['8']], null],
+  ['mysql', 'Boolean', '@db.Bit(1)', ['Bit', ['1']], 'Bit(Some(1))'],
+  ['mysql', 'Boolean', '@db.TinyInt(1)', ['TinyInt', ['1']], null],
+  ['postgresql', 'Bytes', '@db.ByteA', ['ByteA', []], null],
+  ['postgresql', 'Json', '@db.JsonB', ['JsonB', []], 'JsonBinary'],
+  ['postgresql', 'Json', '@db.Json', ['Json', []], null],
 ]
 
-// `@db.*` is the only way a Prisma schema pins a column type. `null` means the Rust type already
-// says everything sea-orm needs, so no `column_type` attribute is written at all - which is a
-// different statement from "unmapped", and the one this table exists to keep honest.
 describe('DateTime defaults and @updatedAt', () => {
   const field = (overrides: Partial<DMMF.Field> & { name: string; type: string }): DMMF.Field => ({
     kind: 'scalar',
@@ -1236,9 +1592,16 @@ use serde::{Deserialize, Serialize};
 pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i32,
+    #[sea_orm(column_type = "custom(\\"timestamp(3)\\")")]
     pub at: DateTime,
+    #[sea_orm(
+        column_type = "custom(\\"timestamp(3)\\")",
+        default_expr = "Expr::current_timestamp()"
+    )]
     pub created: DateTime,
+    #[sea_orm(column_type = "custom(\\"timestamp(3)\\")")]
     pub literal: DateTime,
+    #[sea_orm(column_type = "custom(\\"timestamp(3)\\")")]
     pub updated: Option<DateTime>,
 }
 
@@ -1281,6 +1644,7 @@ pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i32,
     pub at: PrismaDateTime,
+    #[sea_orm(default_expr = "Expr::current_timestamp()")]
     pub created: PrismaDateTime,
     pub literal: PrismaDateTime,
     pub updated: Option<PrismaDateTime>,
@@ -1313,39 +1677,88 @@ impl ActiveModelBehavior for ActiveModel {
 })
 
 describe('resolveSeaOrmColumnType', () => {
-  it.each(NATIVE_TYPES)('maps %s `%s`', (type, _attribute, nativeType, columnType) => {
-    const field: DMMF.Field = {
-      name: 'value',
-      type,
-      nativeType,
-      kind: 'scalar',
-      isList: false,
-      isRequired: true,
-      isUnique: false,
-      isId: false,
-      isReadOnly: false,
-      isGenerated: false,
-      isUpdatedAt: false,
-      hasDefaultValue: false,
-    }
-    expect(resolveSeaOrmColumnType(field)).toBe(columnType)
+  const field = (overrides: Partial<DMMF.Field> & { type: string }): DMMF.Field => ({
+    name: 'value',
+    kind: 'scalar',
+    isList: false,
+    isRequired: true,
+    isUnique: false,
+    isId: false,
+    isReadOnly: false,
+    isGenerated: false,
+    isUpdatedAt: false,
+    hasDefaultValue: false,
+    ...overrides,
   })
 
-  it('writes no column type for a field the schema left unqualified', () => {
-    const field: DMMF.Field = {
-      name: 'value',
-      type: 'String',
-      kind: 'scalar',
-      isList: false,
-      isRequired: true,
-      isUnique: false,
-      isId: false,
-      isReadOnly: false,
-      isGenerated: false,
-      isUpdatedAt: false,
-      hasDefaultValue: false,
-    }
-    expect(resolveSeaOrmColumnType(field)).toBeNull()
+  it.each(NATIVE_TYPES)(
+    'maps a %s %s `%s`',
+    (provider, type, _attribute, nativeType, columnType) => {
+      expect(resolveSeaOrmColumnType(field({ type, nativeType }), provider)).toBe(columnType)
+    },
+  )
+
+  // Prisma Migrate's column of each scalar without a native type, where it is not the one sea-orm
+  // derives from the Rust type.
+  it.each([
+    ['mysql', 'String', 'String(StringLen::N(191))'],
+    ['mysql', 'Decimal', 'Decimal(Some((65, 30)))'],
+    ['mysql', 'DateTime', 'custom("datetime(3)")'],
+    ['mysql', 'Bytes', 'custom("longblob")'],
+    ['mysql', 'Json', null],
+    ['mysql', 'Int', null],
+    ['mysql', 'Float', null],
+    ['postgresql', 'String', 'Text'],
+    ['postgresql', 'Decimal', 'Decimal(Some((65, 30)))'],
+    ['postgresql', 'DateTime', 'custom("timestamp(3)")'],
+    ['postgresql', 'Json', 'JsonBinary'],
+    ['postgresql', 'Bytes', null],
+    ['postgresql', 'BigInt', null],
+    ['sqlite', 'String', 'Text'],
+    ['sqlite', 'Bytes', 'Blob'],
+    ['sqlite', 'DateTime', null],
+    ['sqlite', 'Decimal', null],
+  ])('maps a %s %s without a native type', (provider, type, columnType) => {
+    expect(resolveSeaOrmColumnType(field({ type }), provider)).toBe(columnType)
+  })
+
+  it('makes a list an array of the type', () => {
+    expect(
+      ['String', 'Decimal', 'DateTime', 'Json', 'Int'].map((type) =>
+        resolveSeaOrmColumnType(field({ type, isList: true }), 'postgresql'),
+      ),
+    ).toStrictEqual([
+      'Array(RcOrArc::new(ColumnType::Text))',
+      'Array(RcOrArc::new(ColumnType::Decimal(Some((65, 30)))))',
+      'Array(RcOrArc::new(ColumnType::custom("timestamp(3)")))',
+      'Array(RcOrArc::new(ColumnType::JsonBinary))',
+      null,
+    ])
+    expect(
+      resolveSeaOrmColumnType(
+        field({ type: 'String', isList: true, nativeType: ['VarChar', ['10']] }),
+        'postgresql',
+      ),
+    ).toBe('Array(RcOrArc::new(ColumnType::String(StringLen::N(10))))')
+  })
+
+  it('gives CockroachDB the PostgreSQL column types, and a native type with no arguments', () => {
+    expect(resolveSeaOrmColumnType(field({ type: 'String' }), 'cockroachdb')).toBe('Text')
+    expect(resolveSeaOrmColumnType(field({ type: 'Json' }), 'cockroachdb')).toBe('JsonBinary')
+    expect(
+      resolveSeaOrmColumnType(
+        field({ type: 'String', nativeType: ['Inet', null as unknown as string[]] }),
+        'postgresql',
+      ),
+    ).toBe('Inet')
+  })
+
+  it('writes no column type for an enum', () => {
+    expect(resolveSeaOrmColumnType(field({ type: 'Role', kind: 'enum' }), 'mysql')).toBeNull()
+  })
+
+  it('writes no column type for a field the schema left unqualified, without a provider', () => {
+    expect(resolveSeaOrmColumnType(field({ type: 'String' }))).toBeNull()
   })
 })
 
@@ -1511,6 +1924,7 @@ use serde::{Deserialize, Serialize};
 #[sea_orm(table_name = "Item")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(default_expr = "Expr::cust(\\"gen_random_uuid()\\")")]
     pub id: Uuid,
     #[sea_orm(column_name = "ownerId")]
     pub owner_id: Uuid,
@@ -1518,6 +1932,7 @@ pub struct Model {
     pub reviewer_id: Option<Uuid>,
     pub refs: Vec<Uuid>,
     pub trace: Option<Uuid>,
+    #[sea_orm(column_type = "Text")]
     pub token: String,
 }
 
@@ -1526,7 +1941,10 @@ pub enum Relation {
     #[sea_orm(
         belongs_to = "super::owner::Entity",
         from = "Column::OwnerId",
-        to = "super::owner::Column::Id"
+        to = "super::owner::Column::Id",
+        on_update = "Cascade",
+        on_delete = "Restrict",
+        fk_name = "Item_ownerId_fkey"
     )]
     Owner,
 }
@@ -1664,6 +2082,779 @@ pub enum Relation {
         to = "super::tag::Column::Id"
     )]
     Tag,
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
+  })
+})
+
+// The join column of an implicit many-to-many holds the key, so it takes the key's Rust type as the
+// key's entity declares it: sqlx-postgres decodes no `timestamptz` or `date` into a NaiveDateTime.
+// (#298)
+describe('the join column of a date-time key', () => {
+  const key = (name: string, nativeType: unknown): any => ({
+    name,
+    dbName: null,
+    primaryKey: null,
+    uniqueFields: [],
+    uniqueIndexes: [],
+    fields: [
+      {
+        name: 'at',
+        kind: 'scalar',
+        type: 'DateTime',
+        isList: false,
+        isRequired: true,
+        isUnique: false,
+        isId: true,
+        isReadOnly: false,
+        isGenerated: false,
+        isUpdatedAt: false,
+        hasDefaultValue: false,
+        nativeType,
+      },
+    ],
+  })
+  const fieldsOf = (code: string) => code.split('\n').filter((line) => line.startsWith('    pub '))
+
+  it('declares the Rust type of the key on each side, as its entity does', () => {
+    const moment = key('Moment', ['Timestamptz', ['3']])
+    const day = key('Day', ['Date', []])
+    expect(
+      fieldsOf(generateM2MEntity('Day', 'Moment', 'DayToMoment', [day, moment], {}, 'postgresql')),
+    ).toStrictEqual(['    pub day_id: Date,', '    pub moment_id: DateTimeWithTimeZone,'])
+    const stamp = key('Stamp', ['Timestamp', ['3']])
+    expect(
+      fieldsOf(generateM2MEntity('Day', 'Stamp', 'DayToStamp', [day, stamp], {}, 'mysql')),
+    ).toStrictEqual(['    pub day_id: Date,', '    pub stamp_id: DateTimeUtc,'])
+  })
+
+  it('declares a SQLite date-time key PrismaDateTime, and imports it', () => {
+    const plain = key('Moment', null)
+    const day = key('Day', null)
+    const code = generateM2MEntity('Day', 'Moment', 'DayToMoment', [day, plain], {}, 'sqlite')
+    expect(code.split('\n')[0]).toBe('use super::prisma_date_time::PrismaDateTime;')
+    expect(fieldsOf(code)).toStrictEqual([
+      '    pub day_id: PrismaDateTime,',
+      '    pub moment_id: PrismaDateTime,',
+    ])
+  })
+})
+
+// sqlx-postgres decodes a `smallint` only into an i16, and sqlx-mysql a `TINYINT` only into an i8.
+describe('@db.SmallInt and @db.TinyInt', () => {
+  const field = (o: Record<string, unknown>): any => ({
+    kind: 'scalar',
+    type: 'Int',
+    isList: false,
+    isRequired: true,
+    isUnique: false,
+    isId: false,
+    isReadOnly: false,
+    isGenerated: false,
+    isUpdatedAt: false,
+    hasDefaultValue: false,
+    ...o,
+  })
+  const model: any = {
+    name: 'Log',
+    dbName: null,
+    primaryKey: null,
+    uniqueFields: [],
+    uniqueIndexes: [],
+    fields: [
+      field({
+        name: 'id',
+        isId: true,
+        hasDefaultValue: true,
+        default: { name: 'autoincrement', args: [] },
+      }),
+      field({ name: 'action_flag', nativeType: ['SmallInt', []] }),
+      field({ name: 'max_width', isRequired: false, nativeType: ['SmallInt', []] }),
+      field({ name: 'level', nativeType: ['TinyInt', []] }),
+      field({ name: 'rank', isRequired: false, nativeType: ['TinyInt', []] }),
+    ],
+  }
+
+  it('declares a smallint column i16 and a TINYINT column i8', () => {
+    expect(generateEntityFile(model, [model], [], {}, 'mysql'))
+      .toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "Log")]
+pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: i32,
+    pub action_flag: i16,
+    pub max_width: Option<i16>,
+    pub level: i8,
+    pub rank: Option<i8>,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
+  })
+
+  it('leaves a Boolean @db.TinyInt(1) a bool', () => {
+    const flag = {
+      ...model,
+      fields: [
+        model.fields[0],
+        field({ name: 'active', type: 'Boolean', nativeType: ['TinyInt', ['1']] }),
+      ],
+    }
+    expect(generateEntityFile(flag, [flag], [], {}, 'mysql')).toContain('    pub active: bool,\n')
+  })
+
+  it('gives the join table of an implicit many-to-many the i16 of a @db.SmallInt key', () => {
+    const tag: any = {
+      ...model,
+      name: 'Tag',
+      fields: [field({ name: 'id', isId: true, nativeType: ['SmallInt', []] })],
+    }
+    expect(generateM2MEntity('Log', 'Tag', 'LogToTag', [model, tag])).toContain(`pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false, column_name = "A")]
+    pub log_id: i32,
+    #[sea_orm(primary_key, auto_increment = false, column_name = "B")]
+    pub tag_id: i16,
+}
+`)
+  })
+})
+
+// `Schema::create_table_from_entity` creates the column Prisma Migrate creates: the column type
+// where sea-orm would derive another from the Rust type, and the Rust type sqlx decodes the
+// column into.
+describe('the column Prisma Migrate creates', () => {
+  const field = (o: Record<string, unknown>): any => ({
+    kind: 'scalar',
+    type: 'String',
+    isList: false,
+    isRequired: true,
+    isUnique: false,
+    isId: false,
+    isReadOnly: false,
+    isGenerated: false,
+    isUpdatedAt: false,
+    hasDefaultValue: false,
+    ...o,
+  })
+  const model = (name: string, fields: readonly unknown[]): any => ({
+    name,
+    dbName: null,
+    primaryKey: null,
+    uniqueFields: [],
+    uniqueIndexes: [],
+    fields,
+  })
+  const native = (name: string, ...args: string[]) => ({ nativeType: [name, args] })
+  const id = (o: Record<string, unknown> = {}) =>
+    field({
+      name: 'id',
+      type: 'Int',
+      isId: true,
+      hasDefaultValue: true,
+      default: { name: 'autoincrement', args: [] },
+      ...o,
+    })
+
+  it('gives a MySQL column the type, the precision and the width Prisma gives it', () => {
+    const item = model('Item', [
+      id(native('UnsignedInt')),
+      field({ name: 'name' }),
+      field({ name: 'code', ...native('Char', '2') }),
+      field({ name: 'note', isRequired: false, ...native('TinyText') }),
+      field({ name: 'summary', ...native('MediumText') }),
+      field({ name: 'body', ...native('LongText') }),
+      field({ name: 'price', type: 'Decimal' }),
+      field({ name: 'at', type: 'DateTime', isRequired: false }),
+      field({ name: 'clock', type: 'DateTime', ...native('Time', '3') }),
+      field({ name: 'stamp', type: 'DateTime', ...native('Timestamp', '3') }),
+      field({ name: 'data', type: 'Bytes' }),
+      field({ name: 'digest', type: 'Bytes', ...native('Binary', '16') }),
+      field({ name: 'key', type: 'Bytes', ...native('VarBinary', '16') }),
+      field({ name: 'blob', type: 'Bytes', ...native('Blob') }),
+      field({ name: 'thumb', type: 'Bytes', ...native('TinyBlob') }),
+      field({ name: 'image', type: 'Bytes', ...native('MediumBlob') }),
+      field({ name: 'rank', type: 'Int', ...native('MediumInt') }),
+      field({ name: 'stock', type: 'Int', ...native('UnsignedMediumInt') }),
+      field({ name: 'level', type: 'Int', ...native('UnsignedTinyInt') }),
+      field({ name: 'port', type: 'Int', ...native('UnsignedSmallInt') }),
+      field({
+        name: 'views',
+        type: 'Int',
+        isRequired: false,
+        hasDefaultValue: true,
+        default: 0,
+        ...native('UnsignedInt'),
+      }),
+      field({ name: 'bytes', type: 'BigInt', ...native('UnsignedBigInt') }),
+      field({ name: 'year', type: 'Int', ...native('Year') }),
+      field({ name: 'ratio', type: 'Float', ...native('Float') }),
+      field({ name: 'active', type: 'Boolean', ...native('Bit', '1') }),
+    ])
+    expect(generateEntityFile(item, [item], [], {}, 'mysql')).toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "Item")]
+pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: u32,
+    #[sea_orm(column_type = "String(StringLen::N(191))")]
+    pub name: String,
+    #[sea_orm(column_type = "Char(Some(2))")]
+    pub code: String,
+    #[sea_orm(column_type = "custom(\\"tinytext\\")")]
+    pub note: Option<String>,
+    #[sea_orm(column_type = "custom(\\"mediumtext\\")")]
+    pub summary: String,
+    #[sea_orm(column_type = "custom(\\"longtext\\")")]
+    pub body: String,
+    #[sea_orm(column_type = "Decimal(Some((65, 30)))")]
+    pub price: Decimal,
+    #[sea_orm(column_type = "custom(\\"datetime(3)\\")")]
+    pub at: Option<DateTime>,
+    #[sea_orm(column_type = "custom(\\"time(3)\\")")]
+    pub clock: Time,
+    #[sea_orm(column_type = "custom(\\"timestamp(3)\\")")]
+    pub stamp: DateTimeUtc,
+    #[sea_orm(column_type = "custom(\\"longblob\\")")]
+    pub data: Vec<u8>,
+    #[sea_orm(column_type = "Binary(16)")]
+    pub digest: Vec<u8>,
+    #[sea_orm(column_type = "VarBinary(StringLen::N(16))")]
+    pub key: Vec<u8>,
+    #[sea_orm(column_type = "Blob")]
+    pub blob: Vec<u8>,
+    #[sea_orm(column_type = "custom(\\"tinyblob\\")")]
+    pub thumb: Vec<u8>,
+    #[sea_orm(column_type = "custom(\\"mediumblob\\")")]
+    pub image: Vec<u8>,
+    #[sea_orm(column_type = "custom(\\"mediumint\\")")]
+    pub rank: i32,
+    #[sea_orm(column_type = "custom(\\"mediumint unsigned\\")")]
+    pub stock: u32,
+    pub level: u8,
+    pub port: u16,
+    #[sea_orm(default_value = 0)]
+    pub views: Option<u32>,
+    pub bytes: u64,
+    #[sea_orm(column_type = "Year")]
+    pub year: u16,
+    #[sea_orm(column_type = "Float")]
+    pub ratio: f64,
+    #[sea_orm(column_type = "Bit(Some(1))")]
+    pub active: bool,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
+  })
+
+  it('gives a PostgreSQL column its type, and casts a String column sqlx cannot bind or decode', () => {
+    const host = model('Host', [
+      id(),
+      field({ name: 'name' }),
+      field({ name: 'aliases', isList: true }),
+      field({ name: 'code', ...native('Char', '2') }),
+      field({ name: 'address', ...native('Inet') }),
+      field({ name: 'peers', isList: true, ...native('Inet') }),
+      field({ name: 'config', ...native('Xml') }),
+      field({ name: 'flags', ...native('Bit', '3') }),
+      field({ name: 'mask', isRequired: false, ...native('VarBit') }),
+      field({ name: 'meta', type: 'Json' }),
+      field({ name: 'price', type: 'Decimal' }),
+      field({ name: 'fee', type: 'Decimal', ...native('Money') }),
+      field({ name: 'load', type: 'Float', ...native('Real') }),
+      field({ name: 'owner', type: 'Int', ...native('Oid') }),
+      field({ name: 'seen', type: 'DateTime' }),
+    ])
+    expect(generateEntityFile(host, [host], [], {}, 'postgresql'))
+      .toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "Host")]
+pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: i32,
+    #[sea_orm(column_type = "Text")]
+    pub name: String,
+    #[sea_orm(column_type = "Array(RcOrArc::new(ColumnType::Text))")]
+    pub aliases: Vec<String>,
+    #[sea_orm(column_type = "Char(Some(2))")]
+    pub code: String,
+    #[sea_orm(column_type = "Inet", select_as = "name", save_as = "inet")]
+    pub address: String,
+    #[sea_orm(
+        column_type = "Array(RcOrArc::new(ColumnType::Inet))",
+        select_as = "name[]",
+        save_as = "inet[]"
+    )]
+    pub peers: Vec<String>,
+    #[sea_orm(column_type = "custom(\\"xml\\")", select_as = "text", save_as = "xml")]
+    pub config: String,
+    #[sea_orm(column_type = "Bit(Some(3))", select_as = "text", save_as = "bit(3)")]
+    pub flags: String,
+    #[sea_orm(
+        column_type = "custom(\\"varbit\\")",
+        select_as = "text",
+        save_as = "varbit"
+    )]
+    pub mask: Option<String>,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub meta: Json,
+    #[sea_orm(column_type = "Decimal(Some((65, 30)))")]
+    pub price: Decimal,
+    #[sea_orm(column_type = "Money(None)", select_as = "numeric", save_as = "money")]
+    pub fee: Decimal,
+    pub load: f32,
+    #[sea_orm(column_type = "custom(\\"oid\\")")]
+    pub owner: u32,
+    #[sea_orm(column_type = "custom(\\"timestamp(3)\\")")]
+    pub seen: DateTime,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
+  })
+
+  it('names a SQLite String TEXT and a Bytes BLOB, as Prisma does', () => {
+    const file = model('File', [
+      id(),
+      field({ name: 'name' }),
+      field({ name: 'data', type: 'Bytes' }),
+    ])
+    expect(generateEntityFile(file, [file], [], {}, 'sqlite')).toContain(`pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: i32,
+    #[sea_orm(column_type = "Text")]
+    pub name: String,
+    #[sea_orm(column_type = "Blob")]
+    pub data: Vec<u8>,
+}
+`)
+  })
+
+  it('casts the join column of an inet key as the key is cast on its entity', () => {
+    const host = model('Host', [id({ ...native('Inet'), type: 'String', default: undefined })])
+    const tag = model('Tag', [field({ name: 'id', isId: true })])
+    expect(generateM2MEntity('Host', 'Tag', 'HostToTag', [host, tag], {}, 'postgresql')).toContain(
+      'select_as = "name",\n        save_as = "inet"',
+    )
+  })
+
+  it("gives the join table of an implicit many-to-many each key's column", () => {
+    const post = model('Post', [id(native('UnsignedInt'))])
+    const tag = model('Tag', [field({ name: 'id', isId: true })])
+    expect(generateM2MEntity('Post', 'Tag', 'PostToTag', [post, tag], {}, 'mysql'))
+      .toContain(`pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false, column_name = "A")]
+    pub post_id: u32,
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        column_name = "B",
+        column_type = "String(StringLen::N(191))"
+    )]
+    pub tag_id: String,
+}
+`)
+    expect(generateM2MEntity('Post', 'Tag', 'PostToTag', [post, tag], {}, 'postgresql'))
+      .toContain(`    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        column_name = "B",
+        column_type = "Text"
+    )]
+    pub tag_id: String,
+`)
+  })
+})
+
+describe('foreign key names', () => {
+  const source = `datasource db {
+  provider = "postgresql"
+}
+
+model auth_group {
+  id          Int                      @id @default(autoincrement())
+  permissions auth_group_permissions[]
+  members     auth_membership[]
+}
+
+model auth_group_permissions {
+  id       Int        @id @default(autoincrement())
+  group_id Int
+  group    auth_group @relation(fields: [group_id], references: [id], map: "auth_group_permissions_group_id_b120cbf9_fk_auth_group_id")
+}
+
+model auth_membership {
+  id      Int        @id @default(autoincrement())
+  groupId Int        @map("group_id")
+  group   auth_group @relation(fields: [groupId], references: [id])
+
+  @@map("auth_memberships")
+}
+`
+  const datamodel = datamodelOf(source)
+  const maps = relationMaps(prismaBlocks(source))
+  const entity = (name: string) =>
+    datamodel.models
+      .filter((model) => model.name === name)
+      .map((model) =>
+        generateEntityFile(model, datamodel.models, [], {}, 'postgresql', new Set(), maps),
+      )
+      .join('')
+
+  it('names a foreign key with the name @relation(map:) gives it', () => {
+    expect(entity('auth_group_permissions')).toContain(`    #[sea_orm(
+        belongs_to = "super::auth_group::Entity",
+        from = "Column::GroupId",
+        to = "super::auth_group::Column::Id",
+        on_update = "Cascade",
+        on_delete = "Restrict",
+        fk_name = "auth_group_permissions_group_id_b120cbf9_fk_auth_group_id"
+    )]
+    Group,`)
+  })
+
+  it('names a foreign key the schema does not name as Prisma does: <table>_<columns>_fkey', () => {
+    expect(entity('auth_membership')).toContain(`    #[sea_orm(
+        belongs_to = "super::auth_group::Entity",
+        from = "Column::GroupId",
+        to = "super::auth_group::Column::Id",
+        on_update = "Cascade",
+        on_delete = "Restrict",
+        fk_name = "auth_memberships_group_id_fkey"
+    )]
+    Group,`)
+  })
+})
+
+// The name is written as a Rust string: a quote or a backslash in it is escaped.
+describe('foreign key name escaping', () => {
+  it('escapes a @relation(map:) name for Rust', () => {
+    const source = `datasource db {
+  provider = "postgresql"
+}
+
+model a {
+  id Int @id
+  bs b[]
+}
+
+model b {
+  id   Int @id
+  a_id Int
+  a    a   @relation(fields: [a_id], references: [id], map: "fk_\\"q\\\\b'")
+}
+`
+    const datamodel = datamodelOf(source)
+    const maps = relationMaps(prismaBlocks(source))
+    const code = datamodel.models
+      .filter((model) => model.name === 'b')
+      .map((model) =>
+        generateEntityFile(model, datamodel.models, [], {}, 'postgresql', new Set(), maps),
+      )
+      .join('')
+    expect(code).toContain(`fk_name = "fk_\\"q\\\\b'"`)
+  })
+})
+
+// `Schema::create_table_from_entity` gives a foreign key the actions its belongs_to names, and NO
+// ACTION without them: each relation names the ones the table Prisma Migrate makes holds.
+describe('referential actions', () => {
+  const entity = (source: string, name: string, provider: string) => {
+    const datamodel = datamodelOf(source)
+    return datamodel.models
+      .filter((model) => model.name === name)
+      .map((model) => generateEntityFile(model, datamodel.models, [], {}, provider))
+      .join('')
+  }
+
+  it("writes Prisma's actions for a relation that states none: Restrict or SetNull on delete, Cascade on update", () => {
+    const source = `datasource db {
+  provider = "postgresql"
+}
+
+model Role {
+  id       String     @id
+  required Required[]
+  optional Optional[]
+  explicit Explicit[]
+}
+
+model Required {
+  id     String @id
+  roleId String
+  role   Role   @relation(fields: [roleId], references: [id])
+}
+
+model Optional {
+  id     String  @id
+  roleId String?
+  role   Role?   @relation(fields: [roleId], references: [id])
+}
+
+model Explicit {
+  id     String @id
+  roleId String
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+`
+    expect(entity(source, 'Required', 'postgresql')).toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "Required")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(column_type = "Text")]
+    pub id: String,
+    #[sea_orm(column_name = "roleId", column_type = "Text")]
+    pub role_id: String,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::role::Entity",
+        from = "Column::RoleId",
+        to = "super::role::Column::Id",
+        on_update = "Cascade",
+        on_delete = "Restrict",
+        fk_name = "Required_roleId_fkey"
+    )]
+    Role,
+}
+
+impl Related<super::role::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Role.def()
+    }
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
+    expect(entity(source, 'Optional', 'postgresql')).toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "Optional")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(column_type = "Text")]
+    pub id: String,
+    #[sea_orm(column_name = "roleId", column_type = "Text")]
+    pub role_id: Option<String>,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::role::Entity",
+        from = "Column::RoleId",
+        to = "super::role::Column::Id",
+        on_update = "Cascade",
+        on_delete = "SetNull",
+        fk_name = "Optional_roleId_fkey"
+    )]
+    Role,
+}
+
+impl Related<super::role::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Role.def()
+    }
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
+    expect(entity(source, 'Explicit', 'postgresql')).toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "Explicit")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(column_type = "Text")]
+    pub id: String,
+    #[sea_orm(column_name = "roleId", column_type = "Text")]
+    pub role_id: String,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::role::Entity",
+        from = "Column::RoleId",
+        to = "super::role::Column::Id",
+        on_update = "NoAction",
+        on_delete = "Cascade",
+        fk_name = "Explicit_roleId_fkey"
+    )]
+    Role,
+}
+
+impl Related<super::role::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Role.def()
+    }
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
+  })
+
+  // Prisma reads the columns of the key: SetNull only when every one of them is nullable.
+  it('writes Restrict for an optional relation over a required column, as Prisma Migrate does', () => {
+    const source = `datasource db {
+  provider = "postgresql"
+}
+
+model Role {
+  id     String  @id
+  a      String
+  b      String
+  grants Grant[]
+  pairs  Grant[] @relation("pair")
+  opens  Grant[] @relation("open")
+
+  @@unique([a, b])
+}
+
+model Grant {
+  id     String  @id
+  roleId String
+  role   Role?   @relation(fields: [roleId], references: [id])
+  ra     String
+  rb     String?
+  pair   Role?   @relation("pair", fields: [ra, rb], references: [a, b])
+  oa     String?
+  ob     String?
+  open   Role?   @relation("open", fields: [oa, ob], references: [a, b])
+}
+`
+    expect(entity(source, 'Grant', 'postgresql')).toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "Grant")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    #[sea_orm(column_type = "Text")]
+    pub id: String,
+    #[sea_orm(column_name = "roleId", column_type = "Text")]
+    pub role_id: String,
+    #[sea_orm(column_type = "Text")]
+    pub ra: String,
+    #[sea_orm(column_type = "Text")]
+    pub rb: Option<String>,
+    #[sea_orm(column_type = "Text")]
+    pub oa: Option<String>,
+    #[sea_orm(column_type = "Text")]
+    pub ob: Option<String>,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::role::Entity",
+        from = "Column::RoleId",
+        to = "super::role::Column::Id",
+        on_update = "Cascade",
+        on_delete = "Restrict",
+        fk_name = "Grant_roleId_fkey"
+    )]
+    Role,
+    #[sea_orm(
+        belongs_to = "super::role::Entity",
+        from = "(Column::Ra, Column::Rb)",
+        to = "(super::role::Column::A, super::role::Column::B)",
+        on_update = "Cascade",
+        on_delete = "Restrict",
+        fk_name = "Grant_ra_rb_fkey"
+    )]
+    Pair,
+    #[sea_orm(
+        belongs_to = "super::role::Entity",
+        from = "(Column::Oa, Column::Ob)",
+        to = "(super::role::Column::A, super::role::Column::B)",
+        on_update = "Cascade",
+        on_delete = "SetNull",
+        fk_name = "Grant_oa_ob_fkey"
+    )]
+    Open,
+}
+
+impl Related<super::role::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Role.def()
+    }
+}
+
+impl ActiveModelBehavior for ActiveModel {}
+`)
+  })
+
+  it('writes NoAction for a required relation on SQL Server, which has no RESTRICT', () => {
+    const source = `datasource db {
+  provider = "sqlserver"
+}
+
+model Role {
+  id       String     @id
+  required Required[]
+}
+
+model Required {
+  id     String @id
+  roleId String
+  role   Role   @relation(fields: [roleId], references: [id])
+}
+`
+    expect(entity(source, 'Required', 'sqlserver')).toBe(`use sea_orm::entity::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
+#[sea_orm(table_name = "Required")]
+pub struct Model {
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: String,
+    #[sea_orm(column_name = "roleId")]
+    pub role_id: String,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::role::Entity",
+        from = "Column::RoleId",
+        to = "super::role::Column::Id",
+        on_update = "Cascade",
+        on_delete = "NoAction",
+        fk_name = "Required_roleId_fkey"
+    )]
+    Role,
+}
+
+impl Related<super::role::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Role.def()
+    }
 }
 
 impl ActiveModelBehavior for ActiveModel {}

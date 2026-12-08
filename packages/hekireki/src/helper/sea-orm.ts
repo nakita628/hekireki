@@ -1,7 +1,7 @@
 import type { DMMF } from '@prisma/generator-helper'
 
 import { stripAnnotations } from '../annotation/index.js'
-import { makePascalCase, makeSnakeCase } from '../naming/case.js'
+import { constraintName, makePascalCase, makeSnakeCase } from '../naming/case.js'
 import { allocate } from '../naming/index.js'
 import {
   isAutoincrement,
@@ -24,20 +24,49 @@ const PRISMA_TO_RUST: { [k: string]: string } = {
   Bytes: 'Vec<u8>',
 }
 
+function lookup(table: { readonly [key: string]: string }, key: string) {
+  return Object.hasOwn(table, key) ? table[key] : undefined
+}
+
+// The Rust type of a native type, under the Prisma type and the native type where it is the Rust
+// type of that Prisma type alone.
+const NATIVE_RUST_TYPES: { readonly [nativeType: string]: string } = {
+  Uuid: 'Uuid',
+  'Int SmallInt': 'i16',
+  'Int TinyInt': 'i8',
+  UnsignedTinyInt: 'u8',
+  UnsignedSmallInt: 'u16',
+  UnsignedMediumInt: 'u32',
+  UnsignedInt: 'u32',
+  UnsignedBigInt: 'u64',
+  Year: 'u16',
+  Oid: 'u32',
+  'Float Real': 'f32',
+  Timestamptz: 'DateTimeWithTimeZone',
+  Date: 'Date',
+  Time: 'Time',
+}
+
 // The Rust type of a DateTime column where it is not the Prisma-scalar default. On SQLite the
 // instant is text that is compared as text, and Prisma writes it with exactly three decimals
 // (`2030-01-02T03:04:05.000+00:00`); sqlx writes DateTimeUtc with none on a whole second and
 // DateTime as `2030-01-02 03:04:05.678`, so the column is a PrismaDateTime (prisma_date_time.rs)
 // that writes Prisma's text. sqlx reads a MySQL TIMESTAMP only as DateTime<Utc>. A `String
 // @db.Uuid` is a `uuid` column, which sqlx-postgres neither binds a String to (PostgreSQL does not
-// cast a `text` parameter to `uuid`) nor decodes into one: it is a Uuid.
+// cast a `text` parameter to `uuid`) nor decodes into one: it is a Uuid. sqlx decodes a `smallint`
+// only into an i16 and a MySQL `TINYINT` only into an i8, which sea-orm reads as SmallInteger and
+// TinyInteger. sqlx-mysql decodes an `UNSIGNED` integer or a `YEAR` only into an unsigned Rust
+// integer as wide as the column, and sqlx-postgres a `real` only into an f32 and an `oid` only
+// into a u32 (which sea-orm reads through sqlx's Oid).
 function rustTypeForNative(field: DMMF.Field, provider?: string) {
   const nativeName = field.nativeType?.[0]
-  if (nativeName === 'Uuid') return 'Uuid'
-  if (nativeName === 'Timestamptz') return 'DateTimeWithTimeZone'
   if (nativeName === 'Timestamp' && provider === 'mysql') return 'DateTimeUtc'
-  if (nativeName === 'Date') return 'Date'
-  if (nativeName === 'Time') return 'Time'
+  if (nativeName !== undefined) {
+    const native =
+      lookup(NATIVE_RUST_TYPES, `${field.type} ${nativeName}`) ??
+      lookup(NATIVE_RUST_TYPES, nativeName)
+    if (native !== undefined) return native
+  }
   if (field.type === 'DateTime' && provider === 'sqlite') return 'PrismaDateTime'
   return null
 }
@@ -228,38 +257,190 @@ function viaBody(path: string) {
   return inner.includes('\n') ? `        Some(\n${inner}\n        )` : line
 }
 
-// The sea-orm column type of a native type that takes no arguments of its own; one not here
-// (`Timestamp` among them) is left to the Rust type. `Uuid` is: the Rust type is a Uuid, which
-// sea-orm reads as the column type `Uuid` and, in a Vec, as an array of it.
+// The sea-orm column type of a native type whose column is the same for every argument; one not
+// here (`Timestamp` among them) is left to the Rust type. `Uuid`, `SmallInt`, `TinyInt`, the
+// unsigned integers and `Real` are: the Rust type is a Uuid, an i16, an i8, a u8 to u64 or an f32,
+// which sea-orm reads as the column type `Uuid`, `SmallInteger`, `TinyInteger`, `TinyUnsigned` to
+// `BigUnsigned` or `Float` (`real` on PostgreSQL).
 const NATIVE_COLUMN_TYPES: { readonly [nativeType: string]: string } = {
   Text: 'Text',
-  MediumText: 'Text',
-  LongText: 'Text',
-  TinyText: 'Text',
-  SmallInt: 'SmallInteger',
-  TinyInt: 'SmallInteger',
-  MediumInt: 'Integer',
   DoublePrecision: 'Double',
   Double: 'Double',
-  Real: 'Double',
+  Float: 'Float',
+  Year: 'Year',
   Timestamptz: 'TimestampWithTimeZone',
   Date: 'Date',
   Time: 'Time',
   JsonB: 'JsonBinary',
+  Blob: 'Blob',
+  Inet: 'Inet',
+  Money: 'Money(None)',
 }
 
-export function resolveSeaOrmColumnType(field: DMMF.Field) {
-  if (field.nativeType === undefined || field.nativeType === null) return null
+// The native types sea-query has no column type for, as the database names them.
+const CUSTOM_NATIVE_TYPES: { readonly [nativeType: string]: string } = {
+  TinyText: 'tinytext',
+  MediumText: 'mediumtext',
+  LongText: 'longtext',
+  TinyBlob: 'tinyblob',
+  MediumBlob: 'mediumblob',
+  LongBlob: 'longblob',
+  MediumInt: 'mediumint',
+  UnsignedMediumInt: 'mediumint unsigned',
+  Xml: 'xml',
+  Citext: 'citext',
+  Oid: 'oid',
+}
 
+// The date-time native types that take a precision, as the database names them. sea-query writes
+// none, so a column of another precision than the database gives one without (none on MySQL, six
+// digits on PostgreSQL) is a custom type.
+const FRACTIONAL_NATIVE_TYPES: { readonly [nativeType: string]: string } = {
+  DateTime: 'datetime',
+  Timestamp: 'timestamp',
+  Timestamptz: 'timestamptz',
+  Time: 'time',
+}
+
+// The column Prisma Migrate creates for a field without a native type, where sea-orm would derive
+// another from the Rust type: on MySQL `varchar(191)`, `decimal(65,30)`, `datetime(3)` and
+// `longblob` (not `varchar(255)`, `decimal`, `datetime` and `varbinary(255)`); on PostgreSQL
+// `text`, `numeric(65,30)`, `timestamp(3)` and `jsonb` (not `varchar`, `numeric`, `timestamp` and
+// `json`); on SQLite `TEXT` and `BLOB` (not `varchar` and `varbinary_blob`).
+const SCALAR_COLUMN_TYPES: {
+  readonly [provider: string]: { readonly [prismaType: string]: string }
+} = {
+  mysql: {
+    String: 'String(StringLen::N(191))',
+    Decimal: 'Decimal(Some((65, 30)))',
+    DateTime: 'custom("datetime(3)")',
+    Bytes: 'custom("longblob")',
+  },
+  postgresql: {
+    String: 'Text',
+    Decimal: 'Decimal(Some((65, 30)))',
+    DateTime: 'custom("timestamp(3)")',
+    Json: 'JsonBinary',
+  },
+  sqlite: {
+    String: 'Text',
+    Bytes: 'Blob',
+  },
+}
+
+function optionalLength(length: string | undefined) {
+  return length === undefined ? 'None' : `Some(${length})`
+}
+
+// The column type of a native type whose arguments are its size, or undefined for another.
+function sizedColumnType(
+  type: string,
+  nativeName: string,
+  first: string | undefined,
+  second: string | undefined,
+) {
+  switch (nativeName) {
+    case 'VarChar':
+      return first === undefined ? null : `String(StringLen::N(${first}))`
+    case 'Char':
+      return `Char(${optionalLength(first)})`
+    case 'Decimal':
+      return second === undefined ? 'Decimal(None)' : `Decimal(Some((${first}, ${second})))`
+    case 'VarBinary':
+      return first === undefined ? null : `VarBinary(StringLen::N(${first}))`
+    case 'Binary':
+      return `Binary(${first ?? 1})`
+    // sqlx decodes no Vec<u8> from a MySQL BIT, so a `Bytes @db.Bit` keeps the column it had.
+    case 'Bit':
+      return type === 'Bytes' ? null : `Bit(${optionalLength(first)})`
+    case 'VarBit':
+      return first === undefined ? 'custom("varbit")' : `VarBit(${first})`
+    default:
+      return undefined
+  }
+}
+
+function nativeColumnType(field: DMMF.Field, provider: string | undefined) {
+  const [nativeName, args] = field.nativeType ?? ['', []]
+  const [first, second] = args ?? []
+  const fractional = lookup(FRACTIONAL_NATIVE_TYPES, nativeName)
+  const defaultPrecision = provider === 'mysql' ? 0 : 6
+  if (fractional !== undefined && first !== undefined && Number(first) !== defaultPrecision) {
+    return `custom("${fractional}(${first})")`
+  }
+  const sized = sizedColumnType(field.type, nativeName, first, second)
+  if (sized !== undefined) return sized
+  const custom = lookup(CUSTOM_NATIVE_TYPES, nativeName)
+  if (custom !== undefined) return `custom("${custom}")`
+  return lookup(NATIVE_COLUMN_TYPES, nativeName) ?? null
+}
+
+// CockroachDB takes PostgreSQL's types and the pgsql driver, as Prisma's connector does.
+function columnDialect(provider: string | undefined) {
+  return provider === 'cockroachdb' ? 'postgresql' : provider
+}
+
+/**
+ * The sea-orm column type (a `ColumnType` variant or constructor) of the column Prisma Migrate
+ * creates for a field, where it is not the one sea-orm derives from the Rust type; a list is an
+ * array of it.
+ *
+ * @example
+ * ```rust
+ * #[sea_orm(column_type = "Decimal(Some((65, 30)))")]
+ * #[sea_orm(column_type = "custom(\"longblob\")")]
+ * #[sea_orm(column_type = "Array(RcOrArc::new(ColumnType::Text))")]
+ * ```
+ */
+export function resolveSeaOrmColumnType(field: DMMF.Field, provider?: string) {
+  if (field.kind !== 'scalar') return null
+  const dialect = columnDialect(provider)
+  const columnType = field.nativeType
+    ? nativeColumnType(field, dialect)
+    : (lookup(SCALAR_COLUMN_TYPES[dialect ?? ''] ?? {}, field.type) ?? null)
+  if (columnType === null || !field.isList) return columnType
+  return `Array(RcOrArc::new(ColumnType::${columnType}))`
+}
+
+// The PostgreSQL types sqlx binds no String to and decodes none from, and the type each is read
+// back as. An `inet` is read as a `name`: its cast to text writes the netmask of a host
+// (`10.0.0.1/32`), while there is no cast to name, so PostgreSQL writes it as it prints it
+// (`10.0.0.1`, what Prisma Client reads), which sqlx decodes into a String as it does a text.
+const TEXT_NATIVE_TYPES: { readonly [nativeType: string]: string } = {
+  Inet: 'name',
+  Xml: 'text',
+  Bit: 'text',
+  VarBit: 'text',
+}
+
+/**
+ * The casts a PostgreSQL column takes on its way out of the database and into it, as `select_as`
+ * and `save_as`. An `inet`, `xml`, `bit` or `varbit` column is read as text (an `inet` as a
+ * `name`) and written from it (`CAST($1 AS inet)`: PostgreSQL does not cast a `text` parameter to
+ * one of these of itself), and a `money` column, which sqlx decodes no Decimal from, is read as
+ * `numeric`.
+ *
+ * @example
+ * ```rust
+ * #[sea_orm(column_type = "Inet", select_as = "name", save_as = "inet")]
+ * ```
+ */
+function seaOrmCasts(field: DMMF.Field, provider?: string) {
+  if (columnDialect(provider) !== 'postgresql' || field.kind !== 'scalar' || !field.nativeType) {
+    return null
+  }
   const [nativeName, args] = field.nativeType
-
-  if (nativeName === 'VarChar' || nativeName === 'Char') {
-    return args.length > 0 ? `String(StringLen::N(${args[0]}))` : null
+  const [first] = args ?? []
+  const list = field.isList ? '[]' : ''
+  const readAs = lookup(TEXT_NATIVE_TYPES, nativeName)
+  if (field.type === 'String' && readAs !== undefined) {
+    const sqlType = `${nativeName.toLowerCase()}${first === undefined ? '' : `(${first})`}`
+    return { selectAs: `${readAs}${list}`, saveAs: `${sqlType}${list}` }
   }
-  if (nativeName === 'Decimal' || nativeName === 'Money') {
-    return args.length >= 2 ? `Decimal(Some((${args[0]}, ${args[1]})))` : 'Decimal(None)'
+  if (field.type === 'Decimal' && nativeName === 'Money') {
+    return { selectAs: `numeric${list}`, saveAs: `money${list}` }
   }
-  return NATIVE_COLUMN_TYPES[nativeName] ?? null
+  return null
 }
 
 function generatedIdExpr(field: DMMF.Field) {
@@ -280,15 +461,17 @@ function formatRustDefault(def: DMMF.Field['default']) {
   if (def === undefined) return null
   if (typeof def === 'boolean') return def ? 'true' : 'false'
   if (typeof def === 'number') return String(def)
-  if (typeof def === 'string') {
-    const escaped = def
-      .replaceAll('\\', '\\\\')
-      .replaceAll('"', '\\"')
-      .replaceAll('\n', '\\n')
-      .replaceAll('\r', '\\r')
-    return `"${escaped}"`
-  }
-  return null
+  return typeof def === 'string' ? rustString(def) : null
+}
+
+/** A Rust string literal: a backslash, a quote and a line break are escaped. */
+function rustString(value: string) {
+  const escaped = value
+    .replaceAll('\\', '\\\\')
+    .replaceAll('"', '\\"')
+    .replaceAll('\n', '\\n')
+    .replaceAll('\r', '\\r')
+  return `"${escaped}"`
 }
 
 // The columns rustfmt counts for a character: two for a wide one (CJK, most emoji), none for a
@@ -383,12 +566,57 @@ function enumMappedDefault(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum
   )
 }
 
+// The `column_type` argument of a column type, its quotes escaped in the Rust string.
+function columnTypePart(columnType: string) {
+  return `column_type = "${columnType.replaceAll('"', '\\"')}"`
+}
+
+// The integer native types MySQL takes AUTO_INCREMENT on, `UnsignedInt` as `int unsigned`.
+const MYSQL_INTEGER_NATIVE_TYPE = /^(Unsigned)?(TinyInt|SmallInt|MediumInt|Int|BigInt)$/u
+
+// The MySQL type of an autoincrement column, as `create_table_from_entity` writes it for the Rust
+// type: `int` for an Int and `bigint` for a BigInt, or the native type (`int unsigned`).
+function mysqlIntegerType(field: DMMF.Field) {
+  const nativeName = field.nativeType?.[0]
+  if (nativeName === undefined) return field.type === 'BigInt' ? 'bigint' : 'int'
+  const match = MYSQL_INTEGER_NATIVE_TYPE.exec(nativeName)
+  if (match === null) return null
+  const [, unsigned, name] = match
+  return `${name?.toLowerCase()}${unsigned === undefined ? '' : ' unsigned'}`
+}
+
+// The serial type of an autoincrement column sea-orm does not make auto_increment itself: one off
+// the key (a `@unique` one) or in a composite key. sea-orm's `auto_increment` is one flag of the
+// entity's primary key, which `create_table_from_entity` gives only a single key column, so
+// PostgreSQL's column is a custom `serial` (`bigserial` for a BigInt, `smallserial` for a
+// `@db.SmallInt`) and MySQL's a custom `<type> AUTO_INCREMENT` (`int unsigned AUTO_INCREMENT`),
+// as Prisma Migrate creates them. MySQL takes AUTO_INCREMENT only on a column keyed in CREATE
+// TABLE itself, which sea-orm writes for a `#[sea_orm(unique)]` one alone (an index comes after
+// the table), so a MySQL column without `@unique` keeps its type, as does a CockroachDB one.
+function serialColumnType(
+  field: DMMF.Field,
+  isPk: boolean,
+  isCompositePk: boolean,
+  provider: string | undefined,
+) {
+  if ((isPk && !isCompositePk) || !isAutoincrement(field)) return null
+  if (provider === 'mysql') {
+    if (!field.isUnique) return null
+    const type = mysqlIntegerType(field)
+    return type === null ? null : `custom("${type} AUTO_INCREMENT")`
+  }
+  if (provider !== 'postgresql') return null
+  if (field.type === 'BigInt') return 'custom("bigserial")'
+  return field.nativeType?.[0] === 'SmallInt' ? 'custom("smallserial")' : 'custom("serial")'
+}
+
 function columnAttributeParts(
   field: DMMF.Field,
   isPk: boolean,
   isCompositePk: boolean,
   derivedColumn: string | undefined,
   enums: readonly DMMF.DatamodelEnum[] | undefined,
+  provider: string | undefined,
 ) {
   const columnParts: string[] = []
 
@@ -400,9 +628,15 @@ function columnAttributeParts(
     columnParts.push(`column_name = "${columnName}"`)
   }
 
-  const colType = resolveSeaOrmColumnType(field)
+  const colType =
+    serialColumnType(field, isPk, isCompositePk, provider) ??
+    resolveSeaOrmColumnType(field, provider)
   if (colType !== null) {
-    columnParts.push(`column_type = "${colType}"`)
+    columnParts.push(columnTypePart(colType))
+  }
+  const casts = seaOrmCasts(field, provider)
+  if (casts !== null) {
+    columnParts.push(`select_as = "${casts.selectAs}"`, `save_as = "${casts.saveAs}"`)
   }
 
   // A DateTime default (now() or a literal) is filled in by ActiveModelBehavior, as Prisma Client
@@ -413,7 +647,64 @@ function columnAttributeParts(
       columnParts.push(`default_value = ${defaultVal}`)
     }
   }
+  const defaultExpr =
+    databaseDefaultExpr(field, provider) ?? rowidDefaultExpr(field, isPk, isCompositePk, provider)
+  if (defaultExpr !== null) {
+    columnParts.push(`default_expr = ${rustString(defaultExpr)}`)
+  }
   return columnParts
+}
+
+/**
+ * The `default_expr` of a default the database fills: `now()` and `dbgenerated("...")`. sea-orm
+ * leaves it out of an insert's values either way, but `Schema::create_table_from_entity` writes it
+ * as the column's DEFAULT, the one Prisma Migrate writes, so a row inserted past the entity has
+ * these columns filled. A literal DateTime default and a literal default on a single-column key
+ * still have none.
+ *
+ * @example
+ * ```rust
+ * #[sea_orm(default_expr = "Expr::current_timestamp()")]
+ * #[sea_orm(default_expr = "Expr::cust(\"gen_random_uuid()::text\")")]
+ * ```
+ */
+function databaseDefaultExpr(field: DMMF.Field, provider: string | undefined) {
+  if (!isFunctionDefault(field.default)) return null
+  if (field.default.name === 'now') {
+    const now = nowSql(field, provider)
+    if (now === null) return null
+    return now === 'CURRENT_TIMESTAMP' ? 'Expr::current_timestamp()' : `Expr::cust("${now}")`
+  }
+  const [sql] = field.default.args
+  if (field.default.name !== 'dbgenerated' || typeof sql !== 'string' || sql === '') return null
+  return `Expr::cust(${rustString(sql)})`
+}
+
+// CockroachDB's DEFAULT for an autoincrement column off the single key (a `@unique` one, or one of a
+// composite key), as Prisma Migrate creates it: sea-orm's `auto_increment` makes only a single key
+// column the database's to fill, and `create_table_from_entity` would leave this one with none.
+function rowidDefaultExpr(
+  field: DMMF.Field,
+  isPk: boolean,
+  isCompositePk: boolean,
+  provider: string | undefined,
+) {
+  if (provider !== 'cockroachdb' || (isPk && !isCompositePk) || !isAutoincrement(field)) return null
+  return 'Expr::cust("unique_rowid()")'
+}
+
+// The DEFAULT Prisma Migrate writes for now(). MySQL takes CURRENT_TIMESTAMP as the default of a
+// DATETIME(n) or TIMESTAMP(n) column only at the column's own precision (3 for a DateTime with no
+// native type), and refuses the bare form for any n but 0; on a DATE or a TIME it refuses it
+// outright, so that column gets none (before_save fills it).
+function nowSql(field: DMMF.Field, provider: string | undefined) {
+  if (provider !== 'mysql') return 'CURRENT_TIMESTAMP'
+  const nativeName = field.nativeType?.[0]
+  if (nativeName === undefined) return 'CURRENT_TIMESTAMP(3)'
+  if (nativeName !== 'DateTime' && nativeName !== 'Timestamp') return null
+  const precision = field.nativeType?.[1]?.[0] ?? '0'
+  if (!/^\d+$/u.test(precision)) return null
+  return precision === '0' ? 'CURRENT_TIMESTAMP' : `CURRENT_TIMESTAMP(${precision})`
 }
 
 export function buildSeaOrmAttributes(
@@ -422,6 +713,7 @@ export function buildSeaOrmAttributes(
   isCompositePk: boolean,
   derivedColumn?: string,
   enums?: readonly DMMF.DatamodelEnum[],
+  provider?: string,
 ) {
   const attrs: string[] = []
 
@@ -437,7 +729,14 @@ export function buildSeaOrmAttributes(
     attrs.push('    #[sea_orm(unique)]')
   }
 
-  const columnParts = columnAttributeParts(field, isPk, isCompositePk, derivedColumn, enums)
+  const columnParts = columnAttributeParts(
+    field,
+    isPk,
+    isCompositePk,
+    derivedColumn,
+    enums,
+    provider,
+  )
   if (columnParts.length > 0) {
     attrs.push(seaOrmAttribute('    ', columnParts))
   }
@@ -445,7 +744,38 @@ export function buildSeaOrmAttributes(
   return attrs
 }
 
-function getAssociations(model: DMMF.Model, allModels: readonly DMMF.Model[]) {
+/**
+ * The referential actions of the foreign key `field` holds, as `ForeignKeyAction` variants (Prisma
+ * names them alike): the ones its `@relation` states, else Prisma's defaults — `Cascade` on update,
+ * and on delete `SetNull` when every column of the key is nullable, else `Restrict`. Prisma reads
+ * the columns, not the relation field: an optional relation over a required column is `Restrict`.
+ * SQL Server has no RESTRICT: Prisma Migrate makes such a key `NoAction` there, and so is the one
+ * SeaORM 1.1 creates for every `belongs_to` under `relationMode = "prisma"`, where Prisma makes none
+ * and Prisma Client emulates `Restrict`.
+ *
+ * @example
+ * ```rust
+ * #[sea_orm(
+ *     belongs_to = "super::role::Entity",
+ *     from = "Column::RoleId",
+ *     to = "super::role::Column::Id",
+ *     on_update = "Cascade",
+ *     on_delete = "SetNull",
+ *     fk_name = "Optional_roleId_fkey"
+ * )]
+ * ```
+ */
+function foreignKeyActions(model: DMMF.Model, field: DMMF.Field, provider: string | undefined) {
+  const keyFields = new Set(field.relationFromFields)
+  const nullable = model.fields.every((f) => !keyFields.has(f.name) || !f.isRequired)
+  const required = provider === 'sqlserver' ? 'NoAction' : 'Restrict'
+  return {
+    onDelete: field.relationOnDelete ?? (nullable ? 'SetNull' : required),
+    onUpdate: field.relationOnUpdate ?? 'Cascade',
+  }
+}
+
+function getAssociations(model: DMMF.Model, allModels: readonly DMMF.Model[], provider?: string) {
   const belongsTo: {
     name: string
     targetModel: string
@@ -453,8 +783,8 @@ function getAssociations(model: DMMF.Model, allModels: readonly DMMF.Model[]) {
     references: string
     foreignKeys: readonly string[]
     referencesList: readonly string[]
-    onDelete?: string | undefined
-    onUpdate?: string | undefined
+    onDelete: string
+    onUpdate: string
   }[] = []
   const hasMany: {
     name: string
@@ -488,8 +818,7 @@ function getAssociations(model: DMMF.Model, allModels: readonly DMMF.Model[]) {
         references: field.relationToFields?.[0] ?? 'id',
         foreignKeys,
         referencesList: field.relationToFields ?? ['id'],
-        onDelete: field.relationOnDelete,
-        onUpdate: field.relationOnUpdate,
+        ...foreignKeyActions(model, field, provider),
       })
       continue
     }
@@ -580,14 +909,44 @@ export function generateEnum(e: DMMF.DatamodelEnum, serde: { readonly renameAll?
   ].join('\n')
 }
 
-function referentialAction(option: string, action: string | undefined) {
-  return action === undefined || action === '' ? null : `${option} = "${action}"`
+/**
+ * The name of the foreign key `model` holds in `fieldNames`: the `@relation(map: "...")` one, or
+ * the `<table>_<columns>_fkey` Prisma Migrate gives it. Without `fk_name`, SeaORM's
+ * `create_table_from_entity` names it `fk-<table>-<column>`.
+ *
+ * @example
+ * ```rust
+ * #[sea_orm(
+ *     belongs_to = "super::user::Entity",
+ *     from = "Column::AuthorId",
+ *     to = "super::user::Column::Id",
+ *     on_update = "Cascade",
+ *     on_delete = "Cascade",
+ *     fk_name = "posts_author_id_fkey"
+ * )]
+ * ```
+ */
+function foreignKeyName(
+  model: DMMF.Model,
+  relationField: string,
+  fieldNames: readonly string[],
+  relationMaps: ReadonlyMap<string, string>,
+  provider: string | undefined,
+) {
+  const columnOf = new Map(model.fields.map((f) => [f.name, f.dbName ?? f.name]))
+  const columns = fieldNames.map((name) => columnOf.get(name) ?? name)
+  return (
+    relationMaps.get(`${model.name}.${relationField}`) ??
+    constraintName(model.dbName ?? model.name, columns, 'fkey', provider ?? '')
+  )
 }
 
 function generateRelationEnum(
   model: DMMF.Model,
   associations: ReturnType<typeof getAssociations>,
   allModels: readonly DMMF.Model[],
+  provider: string | undefined,
+  relationMaps: ReadonlyMap<string, string>,
 ) {
   const hasAny =
     associations.belongsTo.length > 0 ||
@@ -631,16 +990,13 @@ function generateRelationEnum(
       assoc.referencesList.length > 1
         ? `(${assoc.referencesList.map(target).join(', ')})`
         : target(assoc.references)
-    // Prisma action names match sea-orm's ForeignKeyAction variants verbatim.
-    const actions = [
-      referentialAction('on_update', assoc.onUpdate),
-      referentialAction('on_delete', assoc.onDelete),
-    ].filter((l) => l !== null)
     const attribute = seaOrmAttribute('    ', [
       `belongs_to = "super::${targetModule}::Entity"`,
       `from = "${fromCol}"`,
       `to = "${toCol}"`,
-      ...actions,
+      `on_update = "${assoc.onUpdate}"`,
+      `on_delete = "${assoc.onDelete}"`,
+      `fk_name = ${rustString(foreignKeyName(model, assoc.name, assoc.foreignKeys, relationMaps, provider))}`,
     ])
     variants.push(`${attribute}\n    ${variantName},`)
   }
@@ -939,20 +1295,75 @@ function behaviorImpl(
   ].join('\n')
 }
 
+/**
+ * What an entity says of a view: Prisma Migrate never creates one (its SQL is written by hand),
+ * and SeaORM has no notion of one, so `Schema::create_table_from_entity` would create a table of
+ * the view's name, and write a foreign key for every `belongs_to` (SeaORM 1.1 has no way for a
+ * relation to opt out), which the database refuses for one that references a view.
+ */
+function viewDocLines(
+  model: DMMF.Model,
+  belongsTo: readonly { readonly targetModel: string }[],
+  views: ReadonlySet<string>,
+  hasDoc: boolean,
+) {
+  const separator = hasDoc ? ['///'] : []
+  if (views.has(model.name)) {
+    return [
+      ...separator,
+      '/// A database view: read it, do not write to it, and do not pass it to',
+      '/// `Schema::create_table_from_entity`, which would create a table of that name.',
+    ]
+  }
+  const targets = [...new Set(belongsTo.map((assoc) => assoc.targetModel))].filter((target) =>
+    views.has(target),
+  )
+  if (targets.length === 0) return []
+  return [
+    ...separator,
+    `/// It points at the Prisma ${targets.length > 1 ? 'views' : 'view'} ${targets.map((target) => `\`${target}\``).join(', ')}, which no foreign key can reference.`,
+    '/// Do not create its table with `Schema::create_table_from_entity`, which would write one.',
+  ]
+}
+
+/**
+ * The columns with the key's in the order of its `@@id`, at the place of the first of them, when
+ * that order is not the fields' own; every other column stays where it is. DeriveEntityModel
+ * makes the `PrimaryKey` enum, the tuple of its `ValueType` (what `find_by_id` takes) and the key
+ * `Schema::create_table_from_entity` writes of the fields in their order, so `@@id([b, a])` over
+ * `a` and `b` would otherwise be `PRIMARY KEY (a, b)`.
+ */
+function inKeyOrder<T extends { readonly field: DMMF.Field }>(
+  columns: readonly T[],
+  keyFields: readonly string[],
+) {
+  const byName = new Map(columns.map((c) => [c.field.name, c]))
+  const keyColumns = keyFields.flatMap((name) => byName.get(name) ?? [])
+  const isKey = new Set(keyColumns)
+  const inFieldOrder = columns.filter((c) => isKey.has(c))
+  if (keyColumns.every((c, i) => c === inFieldOrder[i])) return columns
+  const first = columns.findIndex((c) => isKey.has(c))
+  const rest = columns.filter((c) => !isKey.has(c))
+  return [...rest.slice(0, first), ...keyColumns, ...rest.slice(first)]
+}
+
 export function generateEntityFile(
   model: DMMF.Model,
   allModels: readonly DMMF.Model[],
   enums: readonly DMMF.DatamodelEnum[],
   serde: { readonly renameAll?: string } = {},
   provider?: string,
+  views: ReadonlySet<string> = new Set(),
+  relationMaps: ReadonlyMap<string, string> = new Map(),
 ) {
-  const primaryKey = new Set(primaryKeyFields(model))
+  const keyFields = primaryKeyFields(model)
+  const primaryKey = new Set(keyFields)
   const isCompositePk = primaryKey.size > 1
 
   if (primaryKey.size === 0) return ''
 
   const tableName = model.dbName ?? model.name
-  const associations = getAssociations(model, allModels)
+  const associations = getAssociations(model, allModels, provider)
   const enumNames = new Set(enums.map((e) => e.name))
   const fieldNames = seaOrmFieldNames(model)
   const identOf = (field: DMMF.Field) =>
@@ -962,7 +1373,7 @@ export function generateEntityFile(
   const columns = scalarFields.map((field) => {
     const isPk = primaryKey.has(field.name)
     const { ident, derivedColumn } = identOf(field)
-    const attrs = buildSeaOrmAttributes(field, isPk, isCompositePk, derivedColumn, enums)
+    const attrs = buildSeaOrmAttributes(field, isPk, isCompositePk, derivedColumn, enums, provider)
     const { elemType, rustType } = fieldRustType(field, enumNames, provider)
     return {
       field,
@@ -975,7 +1386,7 @@ export function generateEntityFile(
       stamp: stampValue(field, elemType),
     }
   })
-  const fieldLines = columns.flatMap((c) => c.lines)
+  const fieldLines = inKeyOrder(columns, keyFields).flatMap((c) => c.lines)
   // What before_save sets, as Prisma Client does: an @updatedAt on every save the caller left it
   // out of, a now() or literal default on insert.
   const stamped = columns.flatMap(({ field, ident, stamp }) =>
@@ -985,7 +1396,7 @@ export function generateEntityFile(
   const stampsNow = stamped.some(({ value }) => value.startsWith('now'))
   const stampsOnInsert = stamped.some(({ field }) => field.isUpdatedAt !== true)
 
-  const relationEnum = generateRelationEnum(model, associations, allModels)
+  const relationEnum = generateRelationEnum(model, associations, allModels, provider, relationMaps)
   const relatedImpls = generateRelatedImpls(model, associations)
 
   const superImports = [
@@ -1027,10 +1438,14 @@ export function generateEntityFile(
 
   const serdeAttrs = buildSerdeAttributes(serde)
 
+  const doc = rustDocLines(stripAnnotations(model.documentation), '')
+  const viewDoc = viewDocLines(model, associations.belongsTo, views, doc.length > 0)
+
   const lines = [
     ...useLines,
     '',
-    ...rustDocLines(stripAnnotations(model.documentation), ''),
+    ...doc,
+    ...viewDoc,
     deriveModel,
     ...serdeAttrs,
     seaOrmAttribute('', [`table_name = "${tableName}"`]),
@@ -1048,11 +1463,45 @@ export function generateEntityFile(
   return lines.join('\n')
 }
 
-// The join table's column is of its model's key: a `uuid` for a `@db.Uuid` key.
-function pkRustType(modelName: string, models: readonly DMMF.Model[]) {
+// The join table's column is of its model's key: a `uuid` for a `@db.Uuid` key, a `smallint` for
+// a `@db.SmallInt` one, an `int unsigned` for a `@db.UnsignedInt` one, a `varchar(191)` for a
+// MySQL String.
+function joinColumn(
+  modelName: string,
+  models: readonly DMMF.Model[],
+  column: 'A' | 'B',
+  provider: string | undefined,
+) {
   const pkField = models.find((m) => m.name === modelName)?.fields.find((f) => f.isId)
-  if (pkField === undefined) return 'String'
-  return rustTypeForNative(pkField) === 'Uuid' ? 'Uuid' : prismaTypeToRustType(pkField.type, true)
+  // The key's own Rust type, as its entity declares it: a date-time key keeps its form
+  // (DateTimeWithTimeZone, Date, DateTimeUtc on a MySQL TIMESTAMP, PrismaDateTime on SQLite).
+  const native = pkField ? rustTypeForNative(pkField, provider) : null
+  const rustType = native ?? prismaTypeToRustType(pkField?.type ?? 'String', true)
+  const columnType = pkField
+    ? resolveSeaOrmColumnType({ ...pkField, isList: false }, provider)
+    : null
+  // A key of a type sqlx binds no String to (an `inet`) is cast as on the model's entity.
+  const casts = pkField ? seaOrmCasts({ ...pkField, isList: false }, provider) : null
+  const attribute = seaOrmAttribute('    ', [
+    'primary_key',
+    'auto_increment = false',
+    `column_name = "${column}"`,
+    ...(columnType === null ? [] : [columnTypePart(columnType)]),
+    ...(casts === null ? [] : [`select_as = "${casts.selectAs}"`, `save_as = "${casts.saveAs}"`]),
+  ])
+  return { rustType, attribute }
+}
+
+// The `use` lines of a join entity: PrismaDateTime, a SQLite date-time key's type, is imported
+// from its module beside the entities. rustfmt puts `super` first.
+function joinEntityUses(rustTypes: readonly string[]) {
+  return [
+    ...(rustTypes.includes('PrismaDateTime')
+      ? ['use super::prisma_date_time::PrismaDateTime;']
+      : []),
+    'use sea_orm::entity::prelude::*;',
+    'use serde::{Deserialize, Serialize};',
+  ]
 }
 
 export function generateM2MEntity(
@@ -1061,6 +1510,7 @@ export function generateM2MEntity(
   relationName: string,
   allModels: readonly DMMF.Model[],
   serde: { readonly renameAll?: string } = {},
+  provider?: string,
 ) {
   const [sortedLeft, sortedRight] =
     leftModel < rightModel ? [leftModel, rightModel] : [rightModel, leftModel]
@@ -1078,8 +1528,8 @@ export function generateM2MEntity(
   const rightCol = isSelf ? 'B' : makePascalCase(`${makeSnakeCase(sortedRight)}Id`)
   const leftVariant = isSelf ? 'A' : makePascalCase(sortedLeft)
   const rightVariant = isSelf ? 'B' : makePascalCase(sortedRight)
-  const leftType = pkRustType(sortedLeft, allModels)
-  const rightType = pkRustType(sortedRight, allModels)
+  const left = joinColumn(sortedLeft, allModels, 'A', provider)
+  const right = joinColumn(sortedRight, allModels, 'B', provider)
   // The column each side's key is, as its entity names it: `Column::Id` only when the key is `id`.
   const leftKey = makePascalCase(
     allModels.find((m) => m.name === sortedLeft)?.fields.find((f) => f.isId)?.name ?? 'id',
@@ -1087,8 +1537,10 @@ export function generateM2MEntity(
   const rightKey = makePascalCase(
     allModels.find((m) => m.name === sortedRight)?.fields.find((f) => f.isId)?.name ?? 'id',
   )
+  // Prisma names the join table's foreign keys `_<relation>_A_fkey` and `_<relation>_B_fkey`.
+  const fkName = (column: string) => constraintName(tableName, [column], 'fkey', provider ?? '')
 
-  const useLines = ['use sea_orm::entity::prelude::*;', 'use serde::{Deserialize, Serialize};']
+  const useLines = joinEntityUses([left.rustType, right.rustType])
 
   const deriveModel =
     '#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]'
@@ -1104,10 +1556,10 @@ export function generateM2MEntity(
     'pub struct Model {',
     // Prisma's implicit join table stores its FKs in columns "A"/"B" (models
     // in alphabetical order), not <model>_id.
-    '    #[sea_orm(primary_key, auto_increment = false, column_name = "A")]',
-    rustField(leftFk, leftType),
-    '    #[sea_orm(primary_key, auto_increment = false, column_name = "B")]',
-    rustField(rightFk, rightType),
+    left.attribute,
+    rustField(leftFk, left.rustType),
+    right.attribute,
+    rustField(rightFk, right.rustType),
     '}',
     '',
     '#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]',
@@ -1115,13 +1567,15 @@ export function generateM2MEntity(
     '    #[sea_orm(',
     `        belongs_to = "super::${leftModule}::Entity",`,
     `        from = "Column::${leftCol}",`,
-    `        to = "super::${leftModule}::Column::${leftKey}"`,
+    `        to = "super::${leftModule}::Column::${leftKey}",`,
+    `        fk_name = ${rustString(fkName('A'))}`,
     '    )]',
     `    ${leftVariant},`,
     '    #[sea_orm(',
     `        belongs_to = "super::${rightModule}::Entity",`,
     `        from = "Column::${rightCol}",`,
-    `        to = "super::${rightModule}::Column::${rightKey}"`,
+    `        to = "super::${rightModule}::Column::${rightKey}",`,
+    `        fk_name = ${rustString(fkName('B'))}`,
     '    )]',
     `    ${rightVariant},`,
     '}',

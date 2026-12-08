@@ -9,6 +9,7 @@ import {
   eloquentDateListCast,
   eloquentDatesTrait,
   eloquentDecimalCast,
+  eloquentKeyBuilder,
   eloquentQueryBuilder,
   eloquentTimeCast,
   eloquentEnum,
@@ -1108,6 +1109,261 @@ class Document extends Model
 }`)
   })
 
+  it('reads back a key the database makes where the insert returns it', () => {
+    const blob = makeModel({
+      name: 'Blob',
+      fields: [
+        makeField({
+          name: 'id',
+          type: 'String',
+          isId: true,
+          hasDefaultValue: true,
+          default: { name: 'dbgenerated', args: ['gen_random_uuid()'] },
+          nativeType: ['Uuid', []],
+        }),
+        makeField({ name: 'filename', type: 'String' }),
+      ],
+    })
+
+    expect(eloquentModels([blob], 'App\\Models', undefined, undefined, { provider: 'postgresql' }))
+      .toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Blob extends Model
+{
+    protected $table = 'Blob';
+
+    protected $keyType = 'string';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+        'filename',
+    ];
+}`)
+    expect(eloquentModels([blob], 'App\\Models', undefined, undefined, { provider: 'cockroachdb' }))
+      .toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Blob extends Model
+{
+    protected $table = 'Blob';
+
+    protected $keyType = 'string';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+        'filename',
+    ];
+}`)
+    expect(eloquentModels([blob], 'App\\Models', undefined, undefined, { provider: 'mysql' }))
+      .toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Blob extends Model
+{
+    protected $table = 'Blob';
+
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+        'filename',
+    ];
+}`)
+  })
+
+  it('reads back an Int key the database makes where the insert returns it', () => {
+    const counter = makeModel({
+      name: 'Counter',
+      fields: [
+        makeField({
+          name: 'id',
+          type: 'Int',
+          isId: true,
+          hasDefaultValue: true,
+          default: { name: 'dbgenerated', args: ["nextval('counter_seq'::regclass)"] },
+        }),
+      ],
+    })
+
+    expect(
+      eloquentModels([counter], 'App\\Models', undefined, undefined, { provider: 'postgresql' }),
+    ).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Counter extends Model
+{
+    protected $table = 'Counter';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+    ];
+}`)
+    expect(eloquentModels([counter], 'App\\Models', undefined, undefined, { provider: 'mysql' }))
+      .toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Counter extends Model
+{
+    protected $table = 'Counter';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+    ];
+}`)
+  })
+
+  it('reads back a sequence() key on CockroachDB, which the insert returns', () => {
+    const counter = makeModel({
+      name: 'Counter',
+      fields: [
+        makeField({
+          name: 'id',
+          type: 'BigInt',
+          isId: true,
+          hasDefaultValue: true,
+          default: { name: 'sequence', args: [] },
+        }),
+      ],
+    })
+
+    expect(
+      eloquentModels([counter], 'App\\Models', undefined, undefined, { provider: 'cockroachdb' }),
+    ).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Counter extends Model
+{
+    protected $table = 'Counter';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+    ];
+}`)
+    expect(
+      eloquentModels([counter], 'App\\Models', undefined, undefined, { provider: 'postgresql' }),
+    ).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Counter extends Model
+{
+    protected $table = 'Counter';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+    ];
+}`)
+  })
+
+  // PostgresProcessor::processInsertGetId() makes a returned key that reads as a number an
+  // integer ('00000042' → 42): a text key is read back by the model's own insertAndSetId().
+  it.each([
+    ["lpad(nextval('ticket_seq')::text, 8, '0')"],
+    ['gen_random_uuid()'],
+    ["'w-' || gen_random_uuid()::text"],
+  ])('reads back a text key the database makes (%s) without the integer cast', (expression) => {
+    const ticket = makeModel({
+      name: 'Ticket',
+      fields: [
+        makeField({
+          name: 'id',
+          type: 'String',
+          isId: true,
+          hasDefaultValue: true,
+          default: { name: 'dbgenerated', args: [expression] },
+        }),
+      ],
+    })
+
+    const expected = `<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Builder;
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Ticket extends Model
+{
+    protected $table = 'Ticket';
+
+    protected $keyType = 'string';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+    ];
+
+    protected function insertAndSetId(Builder $query, $attributes)
+    {
+        $base = $query->getQuery();
+        $base->applyBeforeQueryCallbacks();
+        $connection = $base->getConnection();
+        $connection->recordsHaveBeenModified();
+        $keyName = $this->getKeyName();
+        $row = $connection->selectFromWriteConnection(
+            $base->getGrammar()->compileInsertGetId($base, $attributes, $keyName),
+            $base->cleanBindings($attributes),
+        )[0];
+        $this->setAttribute($keyName, is_object($row) ? $row->{$keyName} : $row[$keyName]);
+    }
+}`
+    expect(
+      eloquentModels([ticket], 'App\\Models', undefined, undefined, { provider: 'postgresql' }),
+    ).toBe(expected)
+    expect(
+      eloquentModels([ticket], 'App\\Models', undefined, undefined, { provider: 'cockroachdb' }),
+    ).toBe(expected)
+    // MySQL, SQLite and SQL Server have no `returning`: the key stays the caller's.
+    expect(
+      eloquentModels([ticket], 'App\\Models', undefined, undefined, { provider: 'mysql' }),
+    ).toContain('    public $incrementing = false;\n')
+    expect(
+      eloquentModels([ticket], 'App\\Models', undefined, undefined, { provider: 'mysql' }),
+    ).not.toContain('insertAndSetId')
+  })
+
   it('keeps incrementing false for a non-autoincrement Int primary key', () => {
     const counter = makeModel({
       name: 'Counter',
@@ -1140,6 +1396,325 @@ class Counter extends Model
         'value' => 'integer',
     ];
 }`)
+  })
+
+  // Eloquent eager loads with whereIntegerInRaw, casting each key with (int), unless the key type
+  // is 'string': `(int) 'ADMIN'` is 0, so no users of a role keyed by an enum would load. With
+  // 'string', whereKey() casts the key with (string), which a backed enum refuses, so the model
+  // queries through PrismaKeyBuilder.
+  it('declares an enum key a string and queries it through PrismaKeyBuilder', () => {
+    const role = makeModel({
+      name: 'Role',
+      fields: [makeField({ name: 'code', type: 'RoleCode', kind: 'enum', isId: true })],
+    })
+    const enums = [{ name: 'RoleCode', values: [{ name: 'ADMIN', dbName: null }], dbName: null }]
+    expect(eloquentModels([role], 'App\\Models', [role], enums)).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class Role extends Model
+{
+    protected $table = 'Role';
+
+    protected $primaryKey = 'code';
+
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'code',
+    ];
+
+    public function newEloquentBuilder($query)
+    {
+        return new PrismaKeyBuilder($query);
+    }
+}`)
+    expect(eloquentSupportFiles([role], 'App\\Models')).toStrictEqual([
+      { fileName: 'PrismaKeyBuilder.php', code: eloquentKeyBuilder('App\\Models') },
+    ])
+    expect(eloquentKeyBuilder('App\\Models')).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Contracts\\Support\\Arrayable;
+use Illuminate\\Database\\Eloquent\\Builder;
+use Illuminate\\Database\\Eloquent\\Model;
+
+class PrismaKeyBuilder extends Builder
+{
+    public function findOrFail($id, $columns = ['*'])
+    {
+        return parent::findOrFail($this->keyValue($id), $columns);
+    }
+
+    public function whereKey($id)
+    {
+        return parent::whereKey($this->keyValue($id));
+    }
+
+    public function whereKeyNot($id)
+    {
+        return parent::whereKeyNot($this->keyValue($id));
+    }
+
+    protected function keyValue(mixed $id): mixed
+    {
+        $id = $id instanceof Model ? $id->getKey() : $id;
+        $id = $id instanceof Arrayable ? $id->toArray() : $id;
+
+        return is_array($id) ? array_map($this->query->castBinding(...), $id) : $this->query->castBinding($id);
+    }
+}`)
+  })
+
+  // A DateTime key is 'string', so that eager loading binds it as it is rather than through (int),
+  // and cast as the foreign key that names it is, so that the two match: with no cast, the key is
+  // the text the driver hands over, and the foreign key a Carbon. getKey() is the date as the model
+  // writes it, and whereKey() binds a date as PrismaQueryBuilder does, through PrismaKeyBuilder,
+  // where Eloquent's would cast it with (string) to `Y-m-d H:i:s` in its own time zone.
+  // A DateTime key of a model with a many-to-many is left to Eloquent, as is a @db.Date or @db.Time
+  // one: a join table hands the key over in each driver's own form, and a date or a time of day is
+  // no instant to write in Prisma's form.
+  it.each([
+    [
+      'of a model with a many-to-many',
+      makeField({ name: 'at', type: 'DateTime', isId: true }),
+      [
+        makeField({
+          name: 'tags',
+          type: 'Tag',
+          kind: 'object',
+          isList: true,
+          relationName: 'SlotToTag',
+        }),
+      ],
+    ],
+    [
+      'on a @db.Date',
+      makeField({ name: 'at', type: 'DateTime', isId: true, nativeType: ['Date', []] }),
+      [],
+    ],
+    [
+      'on a @db.Time',
+      makeField({ name: 'at', type: 'DateTime', isId: true, nativeType: ['Time', ['3']] }),
+      [],
+    ],
+  ])('leaves a DateTime key %s to Eloquent', (_, key, relations) => {
+    const slot = makeModel({ name: 'Slot', fields: [key, ...relations] })
+    const tag = makeModel({
+      name: 'Tag',
+      fields: [
+        makeField({ name: 'id', type: 'Int', isId: true }),
+        makeField({
+          name: 'slots',
+          type: 'Slot',
+          kind: 'object',
+          isList: true,
+          relationName: 'SlotToTag',
+        }),
+      ],
+    })
+    const code = eloquentModels([slot, tag], 'App\\Models')
+    expect(code).not.toContain("protected $keyType = 'string';")
+    expect(code).not.toContain('getRouteKey')
+    expect(code).not.toContain('PrismaKeyBuilder')
+    expect(code).not.toContain("'at' => 'datetime'")
+  })
+
+  it('declares a DateTime key a string, casts it, and queries it through PrismaKeyBuilder', () => {
+    const event = makeModel({
+      name: 'Event',
+      fields: [
+        makeField({ name: 'at', type: 'DateTime', isId: true }),
+        makeField({
+          name: 'tickets',
+          type: 'Ticket',
+          kind: 'object',
+          isList: true,
+          relationName: 'EventToTicket',
+        }),
+      ],
+    })
+    const ticket = makeModel({
+      name: 'Ticket',
+      fields: [
+        makeField({
+          name: 'id',
+          type: 'Int',
+          isId: true,
+          hasDefaultValue: true,
+          default: { name: 'autoincrement', args: [] },
+        }),
+        makeField({ name: 'eventAt', type: 'DateTime' }),
+        makeField({
+          name: 'event',
+          type: 'Event',
+          kind: 'object',
+          relationName: 'EventToTicket',
+          relationFromFields: ['eventAt'],
+          relationToFields: ['at'],
+        }),
+      ],
+    })
+    expect(eloquentModels([event, ticket], 'App\\Models')).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Database\\Eloquent\\Relations\\HasMany;
+
+class Event extends Model
+{
+    use PrismaDates;
+
+    protected $table = 'Event';
+
+    protected $primaryKey = 'at';
+
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'at',
+    ];
+
+    protected $casts = [
+        'at' => 'datetime',
+    ];
+
+    public function getKey()
+    {
+        return $this->fromDateTime(parent::getKey());
+    }
+
+    public function getRouteKey()
+    {
+        return $this->getRouteKeyName() === $this->getKeyName() ? $this->getKey() : parent::getRouteKey();
+    }
+
+    public function newEloquentBuilder($query)
+    {
+        return new PrismaKeyBuilder($query);
+    }
+
+    public function tickets(): HasMany
+    {
+        return $this->hasMany(Ticket::class, 'eventAt');
+    }
+}
+
+<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+use Illuminate\\Database\\Eloquent\\Relations\\BelongsTo;
+
+class Ticket extends Model
+{
+    use PrismaDates;
+
+    protected $table = 'Ticket';
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'eventAt',
+    ];
+
+    protected $casts = [
+        'eventAt' => 'datetime',
+    ];
+
+    public function event(): BelongsTo
+    {
+        return $this->belongsTo(Event::class, 'eventAt');
+    }
+}`)
+    expect(
+      eloquentSupportFiles([event, ticket], 'App\\Models').map((file) => file.fileName),
+    ).toStrictEqual(['PrismaDates.php', 'PrismaQueryBuilder.php', 'PrismaKeyBuilder.php'])
+  })
+
+  // A Decimal key is 'string' and cast as the foreign key that names it is, as a DateTime key is:
+  // with no cast, SQLite hands a decimal over as a float, PostgreSQL and MySQL as text padded to its
+  // scale, and none of them is the string AsDecimal reads. Eloquent's whereKey() casts a decimal
+  // with (string), the text PDO binds it as, so the model needs no builder of its own.
+  it.each([['Decimal', 'AsDecimal::class', ['AsDecimal.php']]])(
+    'declares a %s key a string and casts it',
+    (type, cast, support) => {
+      const model = makeModel({ name: 'K', fields: [makeField({ name: 'id', type, isId: true })] })
+      expect(eloquentModels([model], 'App\\Models')).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class K extends Model
+{
+    protected $table = 'K';
+
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+    ];
+
+    protected $casts = [
+        'id' => ${cast},
+    ];
+}`)
+      expect(
+        eloquentSupportFiles([model], 'App\\Models').map((file) => file.fileName),
+      ).toStrictEqual(support)
+    },
+  )
+
+  // An Int or BigInt key keeps Eloquent's 'int'. A Bytes key does too: eager loading binds it in
+  // the related model's query, as text, which SQLite never finds equal to a BLOB. So does a Float
+  // key: Eloquent's collections key their models by getKey(), and PHP makes a float an int as an
+  // array key, so a collection would hold one of the models keyed 1.25 and 1.5.
+  it.each([
+    ['Int', []],
+    ['BigInt', []],
+    ['Bytes', ['AsBytes.php']],
+    ['Float', []],
+  ])('leaves the key type of a %s key to Eloquent', (type, support) => {
+    const model = makeModel({ name: 'K', fields: [makeField({ name: 'id', type, isId: true })] })
+    expect(eloquentModels([model], 'App\\Models')).toBe(`<?php
+
+namespace App\\Models;
+
+use Illuminate\\Database\\Eloquent\\Model;
+
+class K extends Model
+{
+    protected $table = 'K';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    protected $fillable = [
+        'id',
+    ];
+}`)
+    expect(eloquentSupportFiles([model], 'App\\Models').map((file) => file.fileName)).toStrictEqual(
+      support,
+    )
   })
 
   it('generates hasOne for a one-to-one relation', () => {
@@ -1659,6 +2234,7 @@ class AsBytes implements CastsAttributes, SerializesCastableAttributes
       eloquentDecimalCast('App\\Models'),
       eloquentCompositeKeyBuilder('App\\Models'),
       eloquentCompositeKeyCollection('App\\Models'),
+      eloquentKeyBuilder('App\\Models'),
       eloquentDatesTrait('App\\Models', 'postgresql'),
       eloquentQueryBuilder('App\\Models', 'postgresql'),
       eloquentDateCast('App\\Models'),

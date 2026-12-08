@@ -9,8 +9,8 @@ import { getDMMF } from '@prisma/get-dmmf'
 // Regenerates test/harness/* from test/prisma/schema.prisma with the built generators
 // before the language checks run. One prisma run emits every target, so
 // running a single language's file still starts from fresh output. Further runs
-// cover test/prisma/efcore.prisma and test/prisma/exposed.prisma, the hazards
-// particular to C# and EF Core and to Kotlin and Exposed.
+// cover test/prisma/efcore.prisma, test/prisma/exposed.prisma and test/prisma/drizzle.prisma, the
+// hazards particular to C# and EF Core, to Kotlin and Exposed, and to drizzle's export names.
 //
 // The generators whose output turns most on the database — column types, keys, defaults — are
 // run again on SQLite and on MySQL: the same schema with the provider changed and the lines Prisma
@@ -45,13 +45,17 @@ const STALE_OUTPUT = [
   'gorm/model/models.go',
   'sea-orm/src/entities',
   'sqlalchemy/models.py',
+  'sqlalchemy/edge',
   'pydantic/models.py',
   'django/app/models.py',
   'ecto/lib',
   'drizzle/schema.ts',
+  'drizzle/edge',
   'kysely/types.ts',
   'activerecord/models',
   'eloquent/models',
+  'eloquent/enum-key',
+  'eloquent/keys',
   'atlas/schema.hcl',
   'efcore/Models',
   'efcore/Edge',
@@ -68,6 +72,7 @@ const VARIANT_TARGETS = [
   ['sqlalchemy', (provider: string) => `sqlalchemy/variants/${provider}`],
   ['drizzle', (provider: string) => `drizzle/variants/${provider}/schema.ts`],
   ['kysely', (provider: string) => `kysely/variants/${provider}/types.ts`],
+  ['django', (provider: string) => `django/variants/${provider}`],
 ] as const
 
 const VARIANT_OUTPUT = [
@@ -77,6 +82,8 @@ const VARIANT_OUTPUT = [
   'sqlalchemy/variants',
   'drizzle/variants',
   'kysely/variants',
+  'django/variants/sqlite/models.py',
+  'django/variants/mysql/models.py',
 ]
 
 /**
@@ -146,7 +153,14 @@ export default function setup() {
     }
   }
 
-  for (const schema of ['schema.prisma', 'efcore.prisma', 'exposed.prisma']) {
+  for (const schema of [
+    'schema.prisma',
+    'efcore.prisma',
+    'exposed.prisma',
+    'drizzle.prisma',
+    'sqlalchemy.prisma',
+    'eloquent.prisma',
+  ]) {
     execFileSync(
       join(root, 'packages/hekireki/node_modules/.bin/prisma'),
       ['generate', '--schema', join(root, 'test/prisma', schema)],

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i32,
+    #[sea_orm(column_type = "Text")]
     pub name: String,
     pub parent_id: Option<i32>,
 }
@@ -17,7 +18,10 @@ pub enum Relation {
     #[sea_orm(
         belongs_to = "super::category::Entity",
         from = "Column::ParentId",
-        to = "super::category::Column::Id"
+        to = "super::category::Column::Id",
+        on_update = "Cascade",
+        on_delete = "SetNull",
+        fk_name = "Category_parent_id_fkey"
     )]
     Parent,
     #[sea_orm(

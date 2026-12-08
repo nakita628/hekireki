@@ -2,25 +2,25 @@ defmodule Shop.Product do
   @moduledoc """
   A random primary key made by the client, not the database: Ecto has to generate it. Its
   author is an account with an integer key, the case where a module-wide
-  `@foreign_key_type :binary_id` must not reach the `belongs_to`.
+  `@foreign_key_type :string` must not reach the `belongs_to`.
   """
 
   use Ecto.Schema
 
-  @primary_key {:id, :binary_id, autogenerate: true}
-  @foreign_key_type :binary_id
+  @primary_key {:id, :string, autogenerate: {Ecto.UUID, :generate, []}}
+  @foreign_key_type :string
   @timestamps_opts [type: Shop.PrismaDateTime, autogenerate: {Shop.PrismaDateTime, :autogenerate, []}]
 
   @type t :: %__MODULE__{
-          id: Ecto.UUID.t(),
+          id: String.t(),
           sku: String.t(),
           name: String.t(),
           price: Decimal.t(),
           weight: float(),
           barcode: integer() | nil,
           stock: integer(),
-          attributes: map(),
-          dimensions: map() | nil,
+          attributes: map() | list() | String.t() | number() | boolean(),
+          dimensions: map() | list() | String.t() | number() | boolean() | nil,
           label: String.t(),
           released_at: DateTime.t(),
           inserted_at: DateTime.t(),
@@ -44,8 +44,8 @@ defmodule Shop.Product do
     field(:stock, :integer, default: -1)
     # Json, a JSONB column in SQLite. No default: `prisma db push` writes a Json default on SQLite
     # unquoted, and SQLite refuses the table.
-    field(:attributes, :map)
-    field(:dimensions, :map)
+    field(:attributes, Shop.PrismaJson)
+    field(:dimensions, Shop.PrismaJson)
     # A string default Elixir would interpolate if it were not escaped.
     field(:label, :string, default: "\#{name} \"quoted\" \\ back")
     # A DateTime literal written with an offset: the instant is 2020-01-01T00:00:00Z.

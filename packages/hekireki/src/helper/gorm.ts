@@ -1,15 +1,18 @@
 import type { DMMF } from '@prisma/generator-helper'
 
 import { stripAnnotations } from '../annotation/index.js'
-import { constraintName } from '../naming/case.js'
+import { isSameList } from '../list/index.js'
+import { constraintName, indexPrefix } from '../naming/case.js'
 import { allocate } from '../naming/index.js'
 import {
   implicitJoinTables,
   isAutoincrement,
+  isSequenceDefault,
   isFunctionDefault,
   primaryKeyFields,
   relationEnds,
 } from '../prisma/model.js'
+import { INDEX_METHODS, operatorClassName } from '../prisma/postgres.js'
 
 const PRISMA_TO_GO: { [k: string]: string } = {
   String: 'string',
@@ -52,14 +55,74 @@ const GORM_NATIVE_FIXED: { [k: string]: string } = {
 // one without a zone, and a (0) into the dialect's default.
 const GORM_NATIVE_TEMPORAL = new Set(['Timestamp', 'Timestamptz', 'DateTime', 'Time', 'Timetz'])
 
-function resolveNativeType(field: DMMF.Field) {
-  if (field.nativeType === undefined || field.nativeType === null) return null
+// The column Prisma Migrate makes for a native type on MySQL, PostgreSQL or CockroachDB where the table above
+// gives another, its arguments after it (`char(2)`, `bit(3)`). A Go int holds every unsigned
+// integer column but a bigint unsigned past int64, which Prisma's BigInt does not hold either.
+const POSTGRES_COMPATIBLE_NATIVE_TYPES = {
+  Char: 'char',
+  Uuid: 'uuid',
+  Inet: 'inet',
+  Bit: 'bit',
+  VarBit: 'varbit',
+  Oid: 'oid',
+}
+
+const PROVIDER_NATIVE_TYPES: {
+  readonly [provider: string]: { readonly [name: string]: string } | undefined
+} = {
+  mysql: {
+    Char: 'char',
+    TinyText: 'tinytext',
+    MediumText: 'mediumtext',
+    LongText: 'longtext',
+    TinyInt: 'tinyint',
+    UnsignedTinyInt: 'tinyint unsigned',
+    UnsignedSmallInt: 'smallint unsigned',
+    UnsignedMediumInt: 'mediumint unsigned',
+    UnsignedInt: 'int unsigned',
+    UnsignedBigInt: 'bigint unsigned',
+    Year: 'year',
+    Binary: 'binary',
+    VarBinary: 'varbinary',
+    TinyBlob: 'tinyblob',
+    Blob: 'blob',
+    MediumBlob: 'mediumblob',
+  },
+  postgresql: {
+    ...POSTGRES_COMPATIBLE_NATIVE_TYPES,
+    VarChar: 'varchar',
+    Real: 'real',
+  },
+  cockroachdb: POSTGRES_COMPATIBLE_NATIVE_TYPES,
+}
+
+/** The column of a native type that PROVIDER_NATIVE_TYPES names, or undefined where it names none. */
+function providerNativeType(field: DMMF.Field, provider: string | undefined) {
+  if (!field.nativeType) return undefined
+  const [nativeName, nativeArgs] = field.nativeType
+  // A MySQL Boolean is given no type but for a @db.Bit(1): GORM makes a bool BOOLEAN, which is what
+  // Prisma Migrate makes of @db.TinyInt, and a @db.Bit(1) is BIT(1) there, held in a BitBool.
+  if (provider === 'mysql' && field.type === 'Boolean') {
+    return isBitBool(field, provider) ? 'bit(1)' : null
+  }
+  const type = PROVIDER_NATIVE_TYPES[provider ?? '']?.[nativeName]
+  if (type === undefined) return undefined
+  const args = nativeArgs ?? []
+  return args.length > 0 ? `${type}(${args.join(',')})` : type
+}
+
+function resolveNativeType(field: DMMF.Field, provider: string | undefined) {
+  if (!field.nativeType) return null
+  const providerType = providerNativeType(field, provider)
+  if (providerType !== undefined) return providerType
 
   const [nativeName, args] = field.nativeType
 
   if (nativeName === 'VarChar' || nativeName === 'Char') {
     return args.length > 0 ? `varchar(${args[0]})` : null
   }
+  // A PostgreSQL money column is held in Money, which names it to AutoMigrate as well.
+  if (isMoney(field, provider)) return 'money'
   if (nativeName === 'Decimal' || nativeName === 'Money') {
     return args.length >= 2 ? `decimal(${args[0]},${args[1]})` : 'decimal'
   }
@@ -148,23 +211,28 @@ function formatGoDefault(def: DMMF.Field['default'], type: string, kind: DMMF.Fi
   // BigInt and Decimal literals reach the DMMF as strings; GORM parses an
   // integer or float column's default with strconv, which a quote fails.
   if (type === 'BigInt' || type === 'Decimal') return def
-  // The value lives inside a backtick struct tag, so `"` and `\` are written
-  // as the two-character sequences \" and \\ (reflect.StructTag unquotes
-  // them), and a `;` as \\; (GORM's tag parser rejoins what it escapes).
-  // Quoted, so `default:USER` is not read as the identifier USER. A string
-  // column's default is a value to GORM: it trims the quotes and writes the
-  // rest into the row, so a `'` inside is not doubled. Every other default,
-  // and a string with parentheses, is an SQL expression GORM puts into DDL as
-  // it is, where the SQL quote doubles.
+  // The value lives inside the struct tag (escapeTagValue). Quoted, so
+  // `default:USER` is not read as the identifier USER. A string column's
+  // default is a value to GORM: it trims the quotes and writes the rest into
+  // the row, so a `'` inside is not doubled. Every other default, and a string
+  // with parentheses, is an SQL expression GORM puts into DDL as it is, where
+  // the SQL quote doubles.
   const isValue =
     (type === 'String' || kind === 'enum') && !(def.includes('(') && def.includes(')'))
-  const escaped = (isValue ? def : def.replaceAll("'", "''"))
+  return `'${escapeTagValue(isValue ? def : def.replaceAll("'", "''"))}'`
+}
+
+// A value inside the struct tag: `"` and `\` are written as the two-character sequences \" and
+// \\ (reflect.StructTag unquotes them), a `;` as \\; (GORM's tag parser rejoins what it
+// escapes), and a line break or tab as \n, \r, \t, which keeps the tag on one line.
+function escapeTagValue(value: string) {
+  return value
     .replaceAll('\\', '\\\\')
     .replaceAll('"', '\\"')
     .replaceAll(';', '\\\\;')
     .replaceAll('\n', '\\n')
     .replaceAll('\r', '\\r')
-  return `'${escaped}'`
+    .replaceAll('\t', '\\t')
 }
 
 /** Whether a field is one DateTime, held by one of the time types written beside the models. */
@@ -202,13 +270,117 @@ function enumMappedDefault(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum
   return formatGoDefault(value?.dbName ?? field.default, field.type, field.kind)
 }
 
-// dbgenerated() is a raw DDL expression, valid on any column including the PK.
-function dbGeneratedDefault(field: DMMF.Field) {
-  return isFunctionDefault(field.default) &&
-    field.default.name === 'dbgenerated' &&
-    typeof field.default.args[0] === 'string'
-    ? field.default.args[0]
-    : null
+// dbgenerated() is a raw DDL expression, valid on any column including the PK. GORM reads a
+// `default:` without both `(` and `)` as a value it fills in on create: on a string or enum field
+// it trims the `'` and `"` at either end, and on a number or bool field it parses it with strconv;
+// on any other field it puts it into the DDL as it is. So only a literal GORM fills in as the
+// database would is written bare: a single-quoted string, a number, TRUE/FALSE, or NULL (which
+// GORM writes as SQL). Everything else is SQL and is written in parentheses unless it already is
+// in one pair, so GORM puts it into the DDL as it is. One that holds both parentheses already is
+// SQL to GORM and is left as it is, except on MySQL, which needs the parentheses around any
+// expression default (`DEFAULT uuid()` is a syntax error there); elsewhere the database reports
+// such a default without them, and AutoMigrate would alter the column on every run to put them
+// back. An empty expression writes no default, as a bare dbgenerated() does. The result is escaped for the tag (escapeTagValue), so an
+// expression that spans lines stays readable.
+function dbGeneratedDefault(field: DMMF.Field, provider?: string) {
+  const raw =
+    isFunctionDefault(field.default) && field.default.name === 'dbgenerated'
+      ? field.default.args[0]
+      : undefined
+  if (typeof raw !== 'string') return null
+  const expression = raw.trim()
+  if (expression === '') return null
+  return escapeTagValue(
+    dbGeneratedLiteral(expression, field, provider) ?? dbGeneratedSql(expression, provider),
+  )
+}
+
+// What strconv.ParseInt (base 0, so no leading 0), ParseFloat and ParseBool read.
+const INTEGER_LITERAL = /^[+-]?(?:0|[1-9]\d*)$/u
+const NUMBER_LITERAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u
+const BOOLEAN_LITERAL = /^(?:true|TRUE|True|false|FALSE|False)$/u
+// A number the database writes into a text column as it is spelled (no `+`, exponent or trailing 0).
+const PLAIN_NUMBER = /^(?!-0$)-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/u
+const QUOTED_LITERAL = /^'((?:[^']|'')*)'$/u
+
+/** How GORM reads a field's `default:` without both parentheses (see dbGeneratedDefault). */
+function defaultValueKind(field: DMMF.Field) {
+  if (field.isList) return 'sql'
+  if (field.type === 'String' || field.kind === 'enum') return 'string'
+  if (field.type === 'Int' || field.type === 'BigInt') return 'int'
+  if (field.type === 'Float' || field.type === 'Decimal') return 'float'
+  return field.type === 'Boolean' ? 'bool' : 'sql'
+}
+
+// The literals GORM parses for a number or bool field.
+const PARSED_LITERALS = { int: INTEGER_LITERAL, float: NUMBER_LITERAL, bool: BOOLEAN_LITERAL }
+
+/** A dbgenerated() expression that is a literal, as the tag writes it; null for one that is SQL. */
+function dbGeneratedLiteral(expression: string, field: DMMF.Field, provider: string | undefined) {
+  if (expression.toLowerCase() === 'null') return expression
+  const kind = defaultValueKind(field)
+  if (kind === 'string') return stringLiteral(expression, provider)
+  if (kind !== 'sql') return PARSED_LITERALS[kind].test(expression) ? expression : null
+  const isLiteral =
+    QUOTED_LITERAL.test(expression) ||
+    NUMBER_LITERAL.test(expression) ||
+    BOOLEAN_LITERAL.test(expression)
+  return isLiteral ? expression : null
+}
+
+/** A literal on a string or enum field, as GORM fills it in; null for one it would not fill in so. */
+function stringLiteral(expression: string, provider: string | undefined) {
+  // The database writes TRUE as 'true' or '1', and 1e3 as '1000'.
+  if (PLAIN_NUMBER.test(expression)) return expression
+  const quoted = QUOTED_LITERAL.exec(expression)?.[1]
+  // MySQL reads a `\` in a string literal as an escape, which GORM's value would keep.
+  if (quoted === undefined || (provider === 'mysql' && quoted.includes('\\'))) return null
+  const value = quoted.replaceAll("''", "'")
+  // GORM's trim would also take a `'` or `"` at the value's own ends, so that is left to the SQL.
+  if (/^['"]|['"]$/u.test(value)) return null
+  // With both parentheses GORM puts the default into the DDL as it is, where the SQL quote doubles.
+  return value.includes('(') && value.includes(')') ? expression : `'${value}'`
+}
+
+/**
+ * A dbgenerated() expression that is SQL, in parentheses where GORM or MySQL needs them (see
+ * dbGeneratedDefault). One that ends in a comment is always put in them, with the `)` on a line of
+ * its own: GORM trims the line break, and the comment would take in the rest of the column's DDL.
+ */
+function dbGeneratedSql(expression: string, provider: string | undefined) {
+  const isMysql = provider === 'mysql'
+  const lastLine = expression.slice(expression.lastIndexOf('\n') + 1)
+  if (hasComment(lastLine, isMysql)) return `(${expression}\n)`
+  const isSqlToGorm = expression.includes('(') && expression.includes(')')
+  if ((isSqlToGorm && !isMysql) || isFullyParenthesized(expression, isMysql)) return expression
+  return `(${expression})`
+}
+
+// `--` and `/* */` start a comment, and on MySQL a `#` too.
+function hasComment(sql: string, isMysql: boolean) {
+  return /--|\/\*/u.test(sql) || (isMysql && sql.includes('#'))
+}
+
+// Parentheses inside a quoted string or identifier ('…', "…", `…`) are not counted. An expression
+// with a comment, which may hold a quote or a parenthesis of its own, is taken as not in one pair.
+function isFullyParenthesized(expression: string, isMysql: boolean) {
+  if (!expression.startsWith('(') || hasComment(expression, isMysql)) return false
+  let depth = 0
+  let quote: string | null = null
+  for (let i = 0; i < expression.length; i += 1) {
+    const c = expression[i]
+    if (quote !== null) {
+      if (c === quote) quote = null
+    } else if (c === "'" || c === '"' || c === '`') {
+      quote = c
+    } else if (c === '(') {
+      depth += 1
+    } else if (c === ')') {
+      depth -= 1
+      if (depth === 0) return i === expression.length - 1
+    }
+  }
+  return false
 }
 
 // A DateTime literal is written as the model writes the value (BeforeCreate fills it, so this
@@ -230,6 +402,34 @@ function isPostgresFamily(provider: string | undefined) {
   return provider === 'postgresql' || provider === 'cockroachdb'
 }
 
+/** A PostgreSQL `Decimal @db.Money` that is not a list: held in the Money type beside the models. */
+function isMoney(field: DMMF.Field, provider: string | undefined) {
+  return (
+    provider === 'postgresql' &&
+    field.type === 'Decimal' &&
+    field.nativeType?.[0] === 'Money' &&
+    !field.isList
+  )
+}
+
+/** A PostgreSQL `Json @db.Json` that is not a list: held in the PlainJSON type beside the models. */
+function isPlainJson(field: DMMF.Field, provider: string | undefined) {
+  return (
+    provider === 'postgresql' &&
+    field.type === 'Json' &&
+    field.nativeType?.[0] === 'Json' &&
+    !field.isList
+  )
+}
+
+function usesMoney(models: readonly DMMF.Model[], provider: string | undefined) {
+  return models.some((m) => m.fields.some((f) => isMoney(f, provider)))
+}
+
+function usesPlainJson(models: readonly DMMF.Model[], provider: string | undefined) {
+  return models.some((m) => m.fields.some((f) => isPlainJson(f, provider)))
+}
+
 function gormDefault(
   field: DMMF.Field,
   isPk: boolean,
@@ -241,26 +441,93 @@ function gormDefault(
     field.type === 'DateTime' && isFunctionDefault(field.default) && field.default.name === 'now'
   // Prisma Migrate writes now() as DEFAULT CURRENT_TIMESTAMP; the hook fills the value all the same.
   const nowDefault = isNowDefault && isPostgresFamily(provider) ? 'CURRENT_TIMESTAMP' : null
-  return (
-    dbGeneratedDefault(field) ??
+  const value =
+    dbGeneratedDefault(field, provider) ??
     dateTimeDefault(field, provider) ??
     nowDefault ??
-    ((!isPk || isCompositePk) && !isNowDefault && field.isUpdatedAt !== true
+    (keepsLiteralDefault(field, isPk, isCompositePk) && !isNowDefault && field.isUpdatedAt !== true
       ? (enumMappedDefault(field, enums) ?? formatGoDefault(field.default, field.type, field.kind))
       : null)
-  )
+  return value !== null && isMoney(field, provider) ? moneyDefault(value) : value
 }
 
-function primaryKeyTags(field: DMMF.Field, isPk: boolean, provider: string | undefined) {
-  if (!isPk) return []
+// A single key's literal default is left out, except an integer key's: that key says
+// autoIncrement:false (isImplicitAutoIncrement), and GORM puts the default: tag's literal in place
+// of a zero one, as the column's DEFAULT would.
+function keepsLiteralDefault(field: DMMF.Field, isPk: boolean, isCompositePk: boolean) {
+  if (!isPk || isCompositePk) return true
+  return ['Int', 'BigInt'].includes(field.type) && !isFunctionDefault(field.default)
+}
+
+// GORM parses a number default into a float64 and inserts it bare where the field is zero, past
+// Money's numeric cast; in parentheses it is not parsed, and the column is left to its DEFAULT.
+function moneyDefault(value: string) {
+  return NUMBER_LITERAL.test(value) ? `(${value})` : value
+}
+
+// GORM makes an integer key auto-increment unless its tag says autoIncrement either way: a key
+// with no autoincrement() would take a sequence default on PostgreSQL (a bigint one where the
+// native type is @db.SmallInt) and AUTO_INCREMENT on MySQL, where Prisma makes a plain integer
+// column. With autoIncrement:false GORM writes the field in an INSERT even when it is zero, as
+// such a key's value comes from the caller (or the row it belongs to).
+// A key the database fills with no `default:` tag (autoincrement(), CockroachDB's sequence()) stays
+// one GORM leaves out of the INSERT when zero and reads back. A dbgenerated() key carries its
+// `default:` tag, which does the same; were GORM to make it auto-increment as well, AutoMigrate
+// would write a serial type beside the DEFAULT, which PostgreSQL refuses ("multiple default values").
+// A bare dbgenerated(), whose expression the schema does not say, has no `default:` tag, so it is
+// left to GORM as autoincrement() is.
+const DATABASE_FILLED_DEFAULTS = new Set(['autoincrement', 'sequence'])
+
+function isImplicitAutoIncrement(field: DMMF.Field, gormPicksKey: boolean) {
+  const isInteger =
+    field.kind === 'scalar' && !field.isList && ['Int', 'BigInt'].includes(field.type)
+  const isDatabaseFilled =
+    isFunctionDefault(field.default) &&
+    (DATABASE_FILLED_DEFAULTS.has(field.default.name) ||
+      (field.default.name === 'dbgenerated' && dbGeneratedDefault(field) === null))
+  return gormPicksKey && isInteger && !isDatabaseFilled
+}
+
+// A column the database counts up: autoincrement(), or CockroachDB's sequence().
+function isCountedByDatabase(field: DMMF.Field) {
+  return isAutoincrement(field) || isSequenceDefault(field)
+}
+
+function primaryKeyTags(
+  field: DMMF.Field,
+  isPk: boolean,
+  isCompositePk: boolean,
+  provider: string | undefined,
+  gormPicksKey: boolean | undefined,
+) {
+  // Prisma allows autoincrement() on a @unique field that is not the key (a serial column on
+  // PostgreSQL, AUTO_INCREMENT on MySQL). GORM gives such a column its default only when the tag
+  // says autoIncrement, and leaves the field out of an INSERT while it is zero; without it GORM
+  // makes a plain column and writes 0. On SQL Server and MySQL the column is written on create only
+  // (where GORM leaves it out while it is zero): SQL Server refuses to update an IDENTITY, which
+  // GORM's driver leaves out of an UPDATE only for the key it picks, and on MySQL, which has no
+  // RETURNING, the field stays 0 after a create, which a Save would otherwise write over the
+  // database's value. Elsewhere it is read back on create and can be updated, as with Prisma.
+  if (!isPk) {
+    if (!isCountedByDatabase(field)) return []
+    return provider === 'sqlserver' || provider === 'mysql'
+      ? ['autoIncrement', '<-:create']
+      : ['autoIncrement']
+  }
   const defaultName = isFunctionDefault(field.default) ? field.default.name : undefined
   // A native type wins (columnTypeTag); on MySQL such a key is a String like any other,
   // VARCHAR(191) (isMysqlDefaultString), and on PostgreSQL text, as Prisma Migrate makes it.
   const fixedType =
-    provider !== 'mysql' && !isPostgresFamily(provider) && resolveNativeType(field) === null
+    provider !== 'mysql' &&
+    !isPostgresFamily(provider) &&
+    resolveNativeType(field, provider) === null
   return [
     'primaryKey',
-    ...(isAutoincrement(field) ? ['autoIncrement'] : []),
+    ...(isCountedByDatabase(field) ? ['autoIncrement'] : []),
+    // Unless the caller says which key field GORM picks, a single-field key is the one.
+    ...(isImplicitAutoIncrement(field, gormPicksKey ?? !isCompositePk)
+      ? ['autoIncrement:false']
+      : []),
     ...(fixedType && defaultName === 'uuid' ? ['type:char(36)'] : []),
     ...(fixedType && defaultName === 'ulid' ? ['type:char(26)'] : []),
   ]
@@ -280,6 +547,16 @@ const POSTGRES_DEFAULT_TYPES: { readonly [type: string]: string } = {
   Float: 'double precision',
   Decimal: 'decimal(65,30)',
   DateTime: 'timestamp(3)',
+}
+
+// The column Prisma Migrate makes of a type with no native type, by provider: on MySQL GORM makes
+// a float64 Decimal a `double`.
+const DEFAULT_TYPES: {
+  readonly [provider: string]: { readonly [type: string]: string } | undefined
+} = {
+  postgresql: POSTGRES_DEFAULT_TYPES,
+  cockroachdb: POSTGRES_DEFAULT_TYPES,
+  mysql: { Decimal: 'decimal(65,30)' },
 }
 
 // The element type of the array column Prisma Migrate makes for a scalar list on PostgreSQL.
@@ -337,32 +614,74 @@ function usesScalarList(models: readonly DMMF.Model[], provider: string | undefi
   return models.some((m) => m.fields.some((f) => isScalarList(f, provider)))
 }
 
+// GORM's PostgreSQL and SQL Server drivers make an autoIncrement column serial or IDENTITY only
+// from their own integer types; a `type:` they do not know is written as given, without a default.
+// An autoincrement column with a native integer type (@db.SmallInt or @db.TinyInt, which write
+// `type:smallint`) is therefore given its serial or IDENTITY form: SMALLSERIAL on PostgreSQL,
+// `smallint IDENTITY(1,1)` on SQL Server (where Prisma Migrate makes a @db.TinyInt TINYINT, as
+// GORM_NATIVE_FIXED does not). MySQL's driver adds AUTO_INCREMENT only to its own integer types as
+// well, so there any native type (`smallint`, `mediumint`, `int unsigned`, ...) carries it.
+function serialType(field: DMMF.Field, nativeType: string, provider: string | undefined) {
+  if (!isAutoincrement(field)) return undefined
+  if (provider === 'mysql') return `${nativeType} AUTO_INCREMENT`
+  if (nativeType !== 'smallint') return undefined
+  if (provider === 'postgresql') return 'smallserial'
+  return provider === 'sqlserver' ? 'smallint IDENTITY(1,1)' : undefined
+}
+
+// The column type a native type or a database-filled default asks for. CockroachDB's sequence() is
+// an identity column, as Prisma Migrate makes it.
+function nativeColumnType(
+  field: DMMF.Field,
+  nativeType: string | null,
+  provider: string | undefined,
+) {
+  if (provider === 'cockroachdb' && isSequenceDefault(field) && !field.isId) {
+    const native = field.nativeType?.[0]?.toLowerCase()
+    const fallback = field.type === 'BigInt' ? 'int8' : 'int4'
+    const integer =
+      nativeType ?? (native !== undefined && /^int[248]$/u.test(native) ? native : fallback)
+    return `${integer} GENERATED BY DEFAULT AS IDENTITY`
+  }
+  return nativeType === null ? undefined : (serialType(field, nativeType, provider) ?? nativeType)
+}
+
 function columnTypeTag(field: DMMF.Field, provider?: string) {
   if (isScalarList(field, provider)) return `type:${scalarListColumnType(field, provider)}`
-  const nativeType = resolveNativeType(field)
+  const nativeType = resolveNativeType(field, provider)
   // A DateTime[] is a PostgreSQL array, `timestamp(3)[]` unless the native type says otherwise,
   // which the list type writes and reads as Prisma Client does.
   if (isDateTimeList(field)) return `type:${nativeType ?? 'timestamp(3)'}[]`
   if (isMysqlDefaultString(field, provider)) return 'type:varchar(191)'
-  if (nativeType !== null) return `type:${nativeType}`
-  const postgresType =
-    isPostgresFamily(provider) && field.kind === 'scalar' && !field.isList
-      ? POSTGRES_DEFAULT_TYPES[field.type]
+  const native = nativeColumnType(field, nativeType, provider)
+  if (native !== undefined) return `type:${native}`
+  const defaultType =
+    field.kind === 'scalar' && !field.isList
+      ? DEFAULT_TYPES[provider ?? '']?.[field.type]
       : undefined
-  return postgresType === undefined ? null : `type:${postgresType}`
+  return defaultType === undefined ? null : `type:${defaultType}`
 }
 
 // A Go int is 64 bits, which GORM makes a bigint (bigserial with autoIncrement); Prisma's Int is
-// 32 bits, `integer` (`serial`) on PostgreSQL and INT on MySQL. CockroachDB reads `integer` as
-// INT8 whatever the size, so it is left as it was.
+// 32 bits, `integer` (`serial`) on PostgreSQL and INT on MySQL, as is an Int @db.Int on MySQL or
+// SQL Server or @db.Integer on PostgreSQL. CockroachDB reads `integer` as INT8 whatever the size, so it is left
+// as it was. A MySQL @db.Float is a FLOAT, which GORM makes of a float64 32 bits wide (it reads
+// `type:float` as its own float type, a double for a float64).
+const INT32_NATIVE_NAMES: { readonly [provider: string]: string | undefined } = {
+  mysql: 'Int',
+  postgresql: 'Integer',
+  sqlserver: 'Int',
+}
+
 function sizeTag(field: DMMF.Field, provider: string | undefined) {
-  return provider !== 'cockroachdb' &&
-    field.kind === 'scalar' &&
+  if (field.kind !== 'scalar' || field.isList) return null
+  const nativeName = field.nativeType?.[0]
+  const isInt32 =
     field.type === 'Int' &&
-    !field.isList &&
-    (field.nativeType === undefined || field.nativeType === null)
-    ? 'size:32'
-    : null
+    provider !== 'cockroachdb' &&
+    (nativeName === undefined || nativeName === INT32_NATIVE_NAMES[provider ?? ''])
+  const isMysqlFloat = provider === 'mysql' && field.type === 'Float' && nativeName === 'Float'
+  return isInt32 || isMysqlFloat ? 'size:32' : null
 }
 
 // GORM fills a field named CreatedAt or UpdatedAt on its own, a time with the application's
@@ -377,6 +696,14 @@ function trackedTimeTags(field: DMMF.Field, fieldName: string) {
   ]
 }
 
+// SQLite does not make a key column NOT NULL (an INTEGER PRIMARY KEY puts a new rowid in place of a
+// NULL; any other key column takes it), so every key column is marked, as Prisma Migrate marks it,
+// apart from an autoincrementing one, which GORM makes the rowid itself. PostgreSQL and MySQL make
+// every key column NOT NULL.
+function keyNeedsNotNull(field: DMMF.Field, provider: string | undefined) {
+  return provider === 'sqlite' && !isAutoincrement(field)
+}
+
 export function buildGormTags(
   field: DMMF.Field,
   isPk: boolean,
@@ -385,13 +712,14 @@ export function buildGormTags(
   enums?: readonly DMMF.DatamodelEnum[],
   provider?: string,
   fieldName = goFieldName(field.name),
+  gormPicksKey?: boolean,
 ) {
   const columnName = field.dbName ?? field.name
   const defaultVal = gormDefault(field, isPk, isCompositePk, enums, provider)
 
   const parts = [
-    `column:${columnName}`,
-    ...primaryKeyTags(field, isPk, provider),
+    `column:${escapeTagValue(columnName)}`,
+    ...primaryKeyTags(field, isPk, isCompositePk, provider, gormPicksKey),
     // A model's own unique fields come named in compositeIndexTags.
     field.isUnique && !compositeIndexTags.some((tag) => tag.startsWith('uniqueIndex:'))
       ? 'uniqueIndex'
@@ -407,26 +735,188 @@ export function buildGormTags(
     !isScalarList(field, provider)
       ? 'serializer:json'
       : null,
-    defaultVal !== null ? `default:${defaultVal}` : null,
+    defaultVal === null ? null : `default:${defaultVal}`,
     ...trackedTimeTags(field, fieldName),
     // A scalar list is a nullable array column in the table Prisma makes.
-    field.isRequired && !isPk && !field.isList ? 'not null' : null,
+    field.isRequired && !field.isList && (!isPk || keyNeedsNotNull(field, provider))
+      ? 'not null'
+      : null,
   ].filter((p) => p !== null)
 
-  return `\`gorm:"${parts.join(';')}" json:"${columnName}"\``
+  return goTagLiteral(
+    `gorm:"${parts.join(';')}" json:"${escapeTagValue(jsonTagName(columnName, fieldName))}"`,
+  )
 }
 
-// A name the schema gives an index, unless the struct tag cannot hold it: GORM reads past a `,` as
-// settings and splits at a `;`, and a `"` or a backtick ends the tag. Such a name is left for
-// Prisma's default.
-function readableTagName(name: string | undefined) {
-  return name !== undefined && !/[,;"`]/u.test(name) ? name : undefined
+// The json name of a column: a lone `-` means "leave the field out" to encoding/json, so it is
+// written `-,`, and a name encoding/json cannot take as a key (isValidTag: letters, digits and
+// !#$%&()*+-./:;<=>?@[]^_{|}~ and a space; a `,` would start the options) is left for the field's
+// own, which is the key encoding/json gives it anyway.
+function jsonTagName(columnName: string, fieldName: string) {
+  if (columnName === '-') return '-,'
+  return /^[\p{L}\p{Nd}!#$%&()*+\-./:;<=>?@[\]^_{|}~ ]+$/u.test(columnName) ? columnName : fieldName
 }
+
+// A struct tag as Go source: a raw string, unless the tag holds a backtick (a MySQL identifier in
+// a dbgenerated() default, or a mapped name), which would end it; such a tag is written as an
+// interpreted string literal, which Go reads as the same tag.
+function goTagLiteral(tag: string) {
+  return tag.includes('`')
+    ? `"${tag.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
+    : `\`${tag}\``
+}
+
+// What keeps GORM from writing an index under a name, or undefined: in the tag, GORM reads past a
+// `,` as settings and splits at a `;`, and a `\` at the end joins the setting with the next one;
+// in CREATE INDEX, the name goes through the dialector's QuoteTo (quoteFlaw).
+function nameFlaw(name: string, provider: string | undefined) {
+  const mark = name.match(/[,;.]/u)?.[0]
+  if (mark !== undefined) return `a "${mark}"`
+  if (name.endsWith('\\')) return 'a \\ at its end'
+  return quoteFlaw(name, provider)
+}
+
+// What keeps the dialector's QuoteTo from writing a name as one identifier, or undefined: it
+// splits a name at a `.` into schema and name, takes its quote (a backtick on MySQL and SQLite, a
+// `"` elsewhere) at the start as a quote of its own, and makes two of it in a row one; SQL
+// Server's does not escape a `"` at all. Table, column and index names all go through it.
+function quoteFlaw(name: string, provider: string | undefined) {
+  if (name.includes('.')) return 'a "."'
+  // SQL Server's QuoteTo writes a `"` inside a name as it is, which ends the quoted name.
+  if (provider === 'sqlserver' && name.includes('"')) return 'a double quote'
+  const quote = provider === 'mysql' || provider === 'sqlite' ? '`' : '"'
+  if (name.startsWith(quote)) return 'a quote at its start'
+  return name.includes(quote + quote) ? 'two quotes in a row' : undefined
+}
+
+// A name the schema gives an index, unless GORM cannot write it (nameFlaw); such a name is
+// reported by gormProblems.
+function readableTagName(name: string | null | undefined, provider: string | undefined) {
+  return name !== undefined && name !== null && nameFlaw(name, provider) === undefined
+    ? name
+    : undefined
+}
+
+// The name a unique or plain index takes in the tag: the one the schema gives it (`map:`, or an
+// index's `name:`), or Prisma's own where it gives none (`Post_authorId_idx`, `User_email_key`), so
+// AutoMigrate and the migration agree. A given name GORM cannot write (readableTagName) is
+// reported by gormProblems before any tag is written.
+function indexTagName(
+  model: DMMF.Model,
+  idx: Pick<DMMF.Index, 'type' | 'dbName' | 'name' | 'fields'>,
+  provider: string | undefined,
+) {
+  const columnOf = new Map(model.fields.map((mf) => [mf.name, mf.dbName ?? mf.name]))
+  const columns = idx.fields.map((f) => columnOf.get(f.name) ?? f.name)
+  const unique = idx.type === 'unique'
+  return (
+    readableTagName(idx.dbName, provider) ??
+    (unique ? undefined : readableTagName(idx.name, provider)) ??
+    constraintName(model.dbName ?? model.name, columns, unique ? 'key' : 'idx', provider ?? '')
+  )
+}
+
+// A partial index's condition (the SQL Prisma Migrate writes after WHERE) as the value of GORM's
+// `where:` index setting, escaped for the struct tag, or null where GORM cannot read it back: GORM
+// splits the gorm tag at every `;` before it reads an index, with no escape. It splits the index's
+// settings at a `,` unless a `\` comes before it (and drops that `\`), and turns a `\"` into `"`;
+// both are escaped here. The condition always ends in `)`, so no `\` comes before the `;` that
+// follows it in the tag.
+function indexWhereSetting(sql: string) {
+  if (sql.includes(';')) return null
+  return escapeTagValue(sql.replaceAll('\\"', '\\\\"').replaceAll(',', '\\,'))
+}
+
+// GORM's `sort:desc` index setting for a field the index keeps descending (`sort: Desc`), which the
+// migrator writes after the column in CREATE INDEX; GORM reads `sort:` per field, so each field of
+// one named index carries its own. `sort: Asc` is the default and stays plain.
+function sortSetting(idx: Pick<DMMF.Index, 'fields'> | undefined, field: string) {
+  return idx?.fields.find((f) => f.name === field)?.sortOrder === 'desc' ? ',sort:desc' : ''
+}
+
+// GORM's `length:` index setting for a field MySQL indexes by a prefix (`note(length: 100)`), which
+// the migrator writes after the column as Prisma Migrate does, `note`(100); a TEXT or BLOB column
+// cannot be indexed without one. The other databases take no prefix.
+function lengthSetting(
+  model: DMMF.Model,
+  idx: Pick<DMMF.Index, 'fields'> | undefined,
+  field: string,
+  provider: string | undefined,
+) {
+  const indexField = idx?.fields.find((f) => f.name === field)
+  const prefix =
+    provider === 'mysql' && indexField !== undefined ? indexPrefix(model, indexField) : undefined
+  return prefix === undefined ? '' : `,length:${prefix}`
+}
+
+// GORM's `priority:` index setting for a field of a composite index: GORM orders an index's columns
+// by priority (10 where none is given) and otherwise by struct field order, so each field carries
+// its 1-based position in the schema's field list, `@@index([c, b])` giving `(c, b)` as Prisma
+// does. A single-column index needs none.
+function prioritySetting(fields: readonly string[], field: string) {
+  return fields.length > 1 ? `,priority:${fields.indexOf(field) + 1}` : ''
+}
+
+// GORM's `type:` index setting for the method an index uses on PostgreSQL and CockroachDB
+// (`type: Gin`), which the migrator writes as `USING gin` in CREATE INDEX. GORM keeps the first
+// type it reads among an index's fields, so each field carries it. BTree is the default and stays
+// plain.
+function indexTypeSetting(idx: Pick<DMMF.Index, 'algorithm'>, provider: string | undefined) {
+  const method =
+    isPostgresFamily(provider) && idx.algorithm !== undefined
+      ? INDEX_METHODS[idx.algorithm]
+      : undefined
+  return method === undefined ? '' : `,type:${method}`
+}
+
+// GORM's `expression:` index setting for a field the index reads with an operator class
+// (`ops: JsonbPathOps`, `ops: raw("gin_trgm_ops")`) on PostgreSQL and CockroachDB: the migrator
+// writes an expression in place of the quoted column in CREATE INDEX, and the sort after it, so
+// `"data" jsonb_path_ops` gives the column as Prisma Migrate writes it. It is escaped as a
+// condition is (indexWhereSetting), and is null where GORM cannot read it back.
+function operatorClassSetting(
+  field: DMMF.Field | undefined,
+  indexField: DMMF.IndexField,
+  provider: string | undefined,
+) {
+  const { operatorClass } = indexField
+  if (!isPostgresFamily(provider) || operatorClass === undefined || operatorClass === '') return ''
+  const column = (field?.dbName ?? indexField.name).replaceAll('"', '""')
+  const expression = indexWhereSetting(
+    `"${column}" ${operatorClassName(operatorClass, field?.nativeType?.[0])}`,
+  )
+  return expression === null ? null : `,expression:${expression}`
+}
+
+/**
+ * Whether an index is left out of the tags, with a note in its place: a partial index whose
+ * condition, or an index whose operator class, GORM cannot read back (indexWhereSetting,
+ * operatorClassSetting). A unique index that holds every row is always written.
+ */
+function leavesOutIndex(
+  model: DMMF.Model,
+  idx: DMMF.Index,
+  provider: string | undefined,
+  indexWhere: IndexWhere,
+) {
+  const where = indexWhere(model, idx)
+  if (where !== undefined && indexWhereSetting(where) === null) return true
+  if (idx.type === 'unique' && where === undefined) return false
+  const fieldByName = new Map(model.fields.map((mf) => [mf.name, mf]))
+  return idx.fields.some((f) => operatorClassSetting(fieldByName.get(f.name), f, provider) === null)
+}
+
+/** The condition of a partial index, as `partialIndexWhere` gives it. */
+type IndexWhere = (
+  model: DMMF.Model,
+  index: Pick<DMMF.Index, 'type' | 'dbName' | 'fields'>,
+) => string | undefined
 
 function collectCompositeIndexTags(
   model: DMMF.Model,
   indexes: readonly DMMF.Index[],
   provider: string | undefined,
+  indexWhere: IndexWhere,
 ) {
   // An index Prisma left unnamed is named as Prisma Migrate names it
   // (`Post_authorId_idx`, `User_email_key`), so AutoMigrate and the migration
@@ -436,20 +926,35 @@ function collectCompositeIndexTags(
 
   const columnsOf = (fields: readonly string[]) =>
     fields.map((f) => fieldByName.get(f)?.dbName ?? f)
-  // A @unique(map: "...") or @@unique(map: "...") keeps the name the schema gives it, unless the
-  // struct tag cannot hold it (readableTagName).
+  const ownIndexes = indexes.filter((idx) => idx.model === model.name)
+  // A partial unique index (one with a `where`) holds only some rows unique: DMMF leaves it out of
+  // isUnique and uniqueFields, so it keys nothing, and it is written below with its condition.
+  const uniques = ownIndexes.filter((idx) => idx.type === 'unique')
+  const partialUniques = uniques.filter((idx) => indexWhere(model, idx) !== undefined)
+  const plainUniques = uniques.filter((idx) => indexWhere(model, idx) === undefined)
+  // A @unique(map: "...") or @@unique(map: "...") keeps the name the schema gives it; one GORM
+  // cannot write (readableTagName) is reported by gormProblems.
   const mappedUniques = new Map(
-    indexes
-      .filter((idx) => idx.model === model.name && idx.type === 'unique')
-      .map((idx) => [idx.fields.map((f) => f.name).join(','), readableTagName(idx.dbName)]),
+    plainUniques.map((idx) => [
+      idx.fields.map((f) => f.name).join(','),
+      readableTagName(idx.dbName, provider),
+    ]),
+  )
+  // DMMF leaves isUnique off a field whose @unique has a partial unique index beside it on the same
+  // field, so a field is also unique by an index that holds every row.
+  const uniqueByIndex = new Set(
+    plainUniques.filter((idx) => idx.fields.length === 1).map((idx) => idx.fields[0]?.name),
+  )
+  const plainUniqueOf = new Map(
+    plainUniques.map((idx) => [idx.fields.map((f) => f.name).join(','), idx]),
   )
   const singleUniqueTags = model.fields
-    .filter((f) => f.isUnique)
+    .filter((f) => f.isUnique || uniqueByIndex.has(f.name))
     .map((f): [string, string] => {
       const named = mappedUniques.get(f.name)
       return [
         f.name,
-        `uniqueIndex:${named ?? constraintName(tableName, [f.dbName ?? f.name], 'key', provider ?? '')}`,
+        `uniqueIndex:${escapeTagValue(named ?? constraintName(tableName, [f.dbName ?? f.name], 'key', provider ?? ''))}${lengthSetting(model, plainUniqueOf.get(f.name), f.name, provider)}${sortSetting(plainUniqueOf.get(f.name), f.name)}`,
       ]
     })
 
@@ -459,27 +964,70 @@ function collectCompositeIndexTags(
       const idxName =
         mappedUniques.get(fields.join(',')) ??
         constraintName(tableName, columnsOf(fields), 'key', provider ?? '')
-      return fields.map((f): [string, string] => [f, `uniqueIndex:${idxName}`])
+      const idx = plainUniqueOf.get(fields.join(','))
+      return fields.map((f): [string, string] => [
+        f,
+        `uniqueIndex:${escapeTagValue(idxName)}${prioritySetting(fields, f)}${lengthSetting(model, idx, f, provider)}${sortSetting(idx, f)}`,
+      ])
     })
 
-  const indexTags = indexes
-    .filter((idx) => idx.model === model.name && (idx.type === 'normal' || idx.type === 'fulltext'))
-    .flatMap((idx) => {
-      const idxName =
-        readableTagName(idx.dbName) ??
-        readableTagName(idx.name) ??
-        constraintName(tableName, columnsOf(idx.fields.map((f) => f.name)), 'idx', provider ?? '')
-      return idx.fields.map((f): [string, string] => [f.name, `index:${idxName}`])
-    })
+  // A partial index's tag carries its condition in `where:`; one GORM cannot read back
+  // (indexWhereSetting) is left out, so AutoMigrate makes no index that holds every row, and a
+  // comment on its first field says so. Its method goes in `type:` (indexTypeSetting) and an
+  // operator class in `expression:` (operatorClassSetting); an index whose operator class GORM
+  // cannot read back is left out the same way, with a comment naming the operator class, so
+  // AutoMigrate makes no index without it.
+  const notes: [string, string][] = []
+  const tagsOf = (idx: DMMF.Index, setting: 'index' | 'uniqueIndex', name: string) => {
+    const where = indexWhere(model, idx)
+    const condition = where === undefined ? '' : indexWhereSetting(where)
+    if (condition === null) {
+      notes.push([
+        idx.fields[0]?.name ?? '',
+        `The partial ${setting === 'uniqueIndex' ? 'unique ' : ''}index ${JSON.stringify(idx.dbName ?? name)} is left out: its condition holds a ";", at which GORM splits the tag.`,
+      ])
+      return []
+    }
+    const expressions = idx.fields.map((f) =>
+      operatorClassSetting(fieldByName.get(f.name), f, provider),
+    )
+    const unreadable = idx.fields.find((_, i) => expressions[i] === null)
+    if (unreadable !== undefined) {
+      notes.push([
+        idx.fields[0]?.name ?? '',
+        // The column and the operator class are quoted, so a line break in either stays in the comment.
+        `The index ${JSON.stringify(idx.dbName ?? name)} is left out: the expression of its column ${JSON.stringify(unreadable.name)} with the operator class ${JSON.stringify(unreadable.operatorClass)} holds a ";", at which GORM splits the tag.`,
+      ])
+      return []
+    }
+    const whereSetting = condition === '' ? '' : `,where:${condition}`
+    const typeSetting = indexTypeSetting(idx, provider)
+    const fieldNames = idx.fields.map((f) => f.name)
+    return fieldNames.map((f, i): [string, string] => [
+      f,
+      `${setting}:${escapeTagValue(name)}${typeSetting}${expressions[i] ?? ''}${prioritySetting(fieldNames, f)}${lengthSetting(model, idx, f, provider)}${sortSetting(idx, f)}${whereSetting}`,
+    ])
+  }
 
-  return [...singleUniqueTags, ...uniqueTags, ...indexTags].reduce<Map<string, string[]>>(
-    (map, [fieldName, tag]) => {
-      const existing = map.get(fieldName) ?? []
-      map.set(fieldName, [...existing, tag])
-      return map
-    },
-    new Map(),
+  const partialUniqueTags = partialUniques.flatMap((idx) =>
+    tagsOf(idx, 'uniqueIndex', indexTagName(model, idx, provider)),
   )
+
+  const indexTags = ownIndexes
+    .filter((idx) => idx.type === 'normal' || idx.type === 'fulltext')
+    .flatMap((idx) => tagsOf(idx, 'index', indexTagName(model, idx, provider)))
+
+  return {
+    tags: groupByField([...singleUniqueTags, ...uniqueTags, ...partialUniqueTags, ...indexTags]),
+    notes: groupByField(notes),
+  }
+}
+
+function groupByField(entries: readonly (readonly [string, string])[]) {
+  return entries.reduce<Map<string, string[]>>((map, [fieldName, value]) => {
+    map.set(fieldName, [...(map.get(fieldName) ?? []), value])
+    return map
+  }, new Map())
 }
 
 // Go initialisms that should be ALL CAPS per https://go.dev/wiki/CodeReviewComments#initialisms
@@ -707,6 +1255,34 @@ function hasNonZeroDefault(field: DMMF.Field, isPk: boolean) {
   )
 }
 
+/**
+ * Whether a field is a MySQL `Boolean @db.Bit(1)`: a BIT(1) column, which go-sql-driver returns as
+ * a byte (`[]byte{0x01}`) that does not scan into a Go bool, so it is held in a BitBool.
+ */
+function isBitBool(field: DMMF.Field, provider: string | undefined) {
+  return (
+    provider === 'mysql' &&
+    field.type === 'Boolean' &&
+    !field.isList &&
+    field.nativeType?.[0] === 'Bit'
+  )
+}
+
+function usesBitBool(models: readonly DMMF.Model[], provider: string | undefined) {
+  return models.some((m) => m.fields.some((f) => isBitBool(f, provider)))
+}
+
+/**
+ * The type written beside the models that holds a scalar field, if any: a MySQL BIT(1) Boolean's
+ * BitBool or a PostgreSQL money column's Money. Like a Go scalar, it is a pointer where the field
+ * is optional or has a default other than the zero value.
+ */
+function heldScalarType(field: DMMF.Field, provider: string | undefined) {
+  if (isBitBool(field, provider)) return 'BitBool'
+  if (isMoney(field, provider)) return 'Money'
+  return null
+}
+
 function structFieldGoType(field: DMMF.Field, isPk: boolean, provider: string | undefined) {
   if (isDateTimeList(field)) return dateTimeGoType(field)
   // A scalar list (e.g. `tags String[]`) is a collection, not a scalar; collapse
@@ -718,7 +1294,11 @@ function structFieldGoType(field: DMMF.Field, isPk: boolean, provider: string | 
   }
   if (isDateTimeScalar(field)) return `${field.isRequired ? '' : '*'}${dateTimeGoType(field)}`
   if (field.kind === 'enum') return field.isRequired ? 'string' : '*string'
-  return prismaTypeToGoType(field.type, field.isRequired && !hasNonZeroDefault(field, isPk))
+  if (isPlainJson(field, provider)) return 'PlainJSON'
+  const held = heldScalarType(field, provider)
+  const value = field.isRequired && !hasNonZeroDefault(field, isPk)
+  if (held !== null) return `${value ? '' : '*'}${held}`
+  return prismaTypeToGoType(field.type, value)
 }
 
 function generateStructField(
@@ -727,14 +1307,42 @@ function generateStructField(
   isPk: boolean,
   isCompositePk: boolean,
   compositeIndexTags: readonly string[],
-  enums?: readonly DMMF.DatamodelEnum[],
-  provider?: string,
+  enums: readonly DMMF.DatamodelEnum[] | undefined,
+  provider: string | undefined,
+  gormPicksKey: boolean,
 ) {
   return [
     fieldName,
     structFieldGoType(field, isPk, provider),
-    buildGormTags(field, isPk, isCompositePk, compositeIndexTags, enums, provider, fieldName),
+    buildGormTags(
+      field,
+      isPk,
+      isCompositePk,
+      compositeIndexTags,
+      enums,
+      provider,
+      fieldName,
+      gormPicksKey,
+    ),
   ]
+}
+
+// The key field GORM makes auto-increment when its tag does not say (schema.Parse, gorm v1.31.2):
+// the one it finds by the name id, then ID (a column name first, then a Go field name), when that
+// is a key field, and otherwise the sole key field. Of a composite key with no such field GORM
+// makes none auto-increment. (A struct with no key at all, a view's, GORM keys by its ID field;
+// no key tag is written there, so none is picked here.)
+function gormPickedKey(
+  scalarFields: readonly DMMF.Field[],
+  keyNames: ReadonlySet<string>,
+  names: ReadonlyMap<string, string>,
+) {
+  const lookUp = (name: string) =>
+    scalarFields.find((f) => (f.dbName ?? f.name) === name) ??
+    scalarFields.find((f) => (names.get(f.name) ?? goFieldName(f.name)) === name)
+  const byName = lookUp('id') ?? lookUp('ID')
+  if (byName !== undefined && keyNames.has(byName.name)) return byName.name
+  return keyNames.size === 1 ? [...keyNames][0] : undefined
 }
 
 function needsReferencesTag(references: string) {
@@ -777,7 +1385,7 @@ function foreignKeyName(
 }
 
 function buildRelationTag(parts: string[]) {
-  return `\`gorm:"${parts.join(';')}"\``
+  return goTagLiteral(`gorm:"${parts.join(';')}"`)
 }
 
 /**
@@ -917,7 +1525,9 @@ function generateRelationFields(
     return withDoc(assoc.name, [
       own(assoc.name),
       `[]${goModelName(assoc.targetModel)}`,
-      `\`gorm:"many2many:${joinTable};joinForeignKey:${ownColumn};joinReferences:${related}"\``,
+      goTagLiteral(
+        `gorm:"many2many:${escapeTagValue(joinTable)};joinForeignKey:${ownColumn};joinReferences:${related}"`,
+      ),
     ])
   })
 
@@ -975,6 +1585,50 @@ function viewCommentLines(structName: string) {
   ]
 }
 
+// MySQL has no RETURNING, and GORM reads LastInsertId back only into its prioritized key
+// (gormPrioritizedKey). GORM's driver uses RETURNING on MariaDB 10.5 and later, which Prisma's
+// mysql provider does not tell apart.
+function notReadBackLines(fieldName: string, zero: string) {
+  return [
+    `// MySQL fills ${fieldName} on Create, and GORM does not read it back (it does on MariaDB 10.5`,
+    `// and later): it stays ${zero} in the struct until the row is read again.`,
+  ]
+}
+
+// The key field GORM's create writes LastInsertId into (schema.Parse's PrioritizedPrimaryField):
+// the one gormPickedKey finds, and otherwise the auto-increment field of a composite key.
+function gormPrioritizedKey(
+  scalarFields: readonly DMMF.Field[],
+  keyNames: ReadonlySet<string>,
+  names: ReadonlyMap<string, string>,
+) {
+  return (
+    gormPickedKey(scalarFields, keyNames, names) ??
+    scalarFields.find((f) => keyNames.has(f.name) && isCountedByDatabase(f))?.name
+  )
+}
+
+/**
+ * The scalar fields in the order the struct declares them. GORM gives a primary key no priority
+ * and orders a composite one's columns by struct field order, so the key's fields are declared in
+ * the key's order (`@@id([b, a])` gives `PRIMARY KEY (b, a)`, as Prisma does), together where the
+ * first of them is; every other field keeps its place.
+ */
+function keyOrdered(fields: readonly DMMF.Field[], keyFields: readonly string[]) {
+  const keys = new Set(keyFields)
+  const byName = new Map(fields.map((f) => [f.name, f]))
+  const first = fields.findIndex((f) => keys.has(f.name))
+  if (first === -1) return fields
+  const keyed = keyFields.flatMap((name) => byName.get(name) ?? [])
+  // A key already in field order leaves every field where it is, apart or not.
+  const inFieldOrder = fields.filter((f) => keys.has(f.name))
+  if (keyed.every((f, i) => f === inFieldOrder[i])) return fields
+  return fields.flatMap((f, i) => {
+    if (i === first) return keyed
+    return keys.has(f.name) ? [] : [f]
+  })
+}
+
 export function generateModelStruct(
   model: DMMF.Model,
   allModels: readonly DMMF.Model[],
@@ -983,6 +1637,7 @@ export function generateModelStruct(
   provider?: string,
   foreignKeyNames: ReadonlyMap<string, string> = new Map(),
   views: ReadonlySet<string> = new Set(),
+  indexWhere: IndexWhere = () => undefined,
 ) {
   // A model with no @id or @@id is keyed by its first unique fields, as a composite key is: GORM
   // needs a primary key to load an association, and the other models name this one.
@@ -992,25 +1647,42 @@ export function generateModelStruct(
 
   const associations = getAssociations(model, allModels, provider)
 
-  const compositeTagMap = collectCompositeIndexTags(model, indexes, provider)
+  const indexTags = collectCompositeIndexTags(model, indexes, provider, indexWhere)
 
   const tableName = model.dbName ?? model.name
-  const scalarFields = model.fields.filter((f) => f.kind !== 'object')
+  const scalarFields = keyOrdered(
+    model.fields.filter((f) => f.kind !== 'object'),
+    isCompositePk ? primaryKeyFields(model) : [],
+  )
 
   const names = goFieldNames(model)
+  const keyNames = new Set(idField ? [idField.name] : compositePkFieldNames)
+  const pickedKey = gormPickedKey(scalarFields, keyNames, names)
+  const prioritizedKey = gormPrioritizedKey(scalarFields, keyNames, names)
   const fieldLines = scalarFields.flatMap((field) => {
     const isPk = field.isId || compositePkFieldNames.has(field.name)
-    const fieldIndexTags = compositeTagMap.get(field.name) ?? []
-    const rows = goCommentLines(stripAnnotations(field.documentation)).map((line) => [line])
+    const fieldIndexTags = indexTags.tags.get(field.name) ?? []
+    const fieldName = names.get(field.name) ?? goFieldName(field.name)
+    const rows = [
+      ...goCommentLines(stripAnnotations(field.documentation)),
+      ...(indexTags.notes.get(field.name) ?? []).map((note) => `// ${note}`),
+      ...(provider === 'mysql' &&
+      field.name !== prioritizedKey &&
+      !views.has(model.name) &&
+      isCountedByDatabase(field)
+        ? notReadBackLines(fieldName, field.isRequired ? '0' : 'nil')
+        : []),
+    ].map((line) => [line])
     rows.push(
       generateStructField(
         field,
-        names.get(field.name) ?? goFieldName(field.name),
+        fieldName,
         isPk,
         isCompositePk,
         fieldIndexTags,
         enums,
         provider,
+        field.name === pickedKey,
       ),
     )
     return rows
@@ -1026,11 +1698,12 @@ export function generateModelStruct(
   )
 
   // GORM would pluralise the snake_cased struct name (Warehouse -> warehouses);
-  // the table is Prisma's, so every model says which.
+  // the table is Prisma's, so every model says which. A JSON string is a Go string literal, so a
+  // `"` or `\` in the name is escaped.
   const tableNameMethod = [
     '',
     `func (${goModelName(model.name)}) TableName() string {`,
-    `\treturn "${tableName}"`,
+    `\treturn ${JSON.stringify(tableName)}`,
     '}',
   ]
 
@@ -1309,10 +1982,23 @@ export function generateDateTypes(models: readonly DMMF.Model[], provider?: stri
 }
 
 /**
- * What keeps the schema from becoming models that compile: a model whose Go name is that of a
- * type or function written beside the models, where the schema needs it.
+ * What keeps the schema from becoming models that compile and read as it says: a model whose Go
+ * name is that of a type or function written beside the models, where the schema needs it; a
+ * table or column whose name GORM cannot write (a `;` or a `\` at its end in a column's tag, or a
+ * quoteFlaw in either); an index whose name
+ * GORM cannot write (nameFlaw), whether the schema gives it or Prisma's naming makes it; and two
+ * fields under one json name (jsonTagName), a relation's Go name among them, of which encoding/json
+ * keeps at most one; and a MySQL key on a column prefix that the table cannot take on its whole
+ * columns (keyPrefixProblems); and a MySQL key with a database default beside another
+ * autoincrement() column, whose LastInsertId GORM would write into the key (lastInsertIdProblems).
  */
-export function gormProblems(models: readonly DMMF.Model[], provider?: string) {
+export function gormProblems(
+  models: readonly DMMF.Model[],
+  provider?: string,
+  indexes: readonly DMMF.Index[] = [],
+  indexWhere: IndexWhere = () => undefined,
+  views: ReadonlySet<string> = new Set(),
+) {
   const held = new Map<string, string>([
     ...dateTypes(models).map((name): [string, string] => [
       name,
@@ -1322,35 +2008,326 @@ export function gormProblems(models: readonly DMMF.Model[], provider?: string) {
       name,
       'what the models hold a scalar list in',
     ]),
+    ...(usesBitBool(models, provider) ? ['BitBool'] : []).map((name): [string, string] => [
+      name,
+      'what the models hold a MySQL BIT(1) Boolean in',
+    ]),
+    ...(usesMoney(models, provider) ? ['Money'] : []).map((name): [string, string] => [
+      name,
+      'what the models hold a @db.Money in',
+    ]),
+    ...(usesPlainJson(models, provider) ? ['PlainJSON'] : []).map((name): [string, string] => [
+      name,
+      'what the models hold a @db.Json in',
+    ]),
   ])
+  const indexesOf = indexes.reduce<Map<string, DMMF.Index[]>>((map, idx) => {
+    map.set(idx.model, [...(map.get(idx.model) ?? []), idx])
+    return map
+  }, new Map())
   return models.flatMap((model) => {
     const name = goModelName(model.name)
     const holds = held.get(name)
-    return holds === undefined
-      ? []
-      : [
-          `model ${model.name}: its Go name is ${name}, ${holds}; rename the model and keep its table with @@map`,
+    // GORM reads a field's indexes by splitting its whole tag at every `;`, with no escape, and
+    // rejoins a tag setting that ends in `\` with the next one, so neither a column name holding a
+    // `;` nor one ending in `\` can be written into the tag; nor can one QuoteTo would write as
+    // another identifier (quoteFlaw).
+    const columns = model.fields.flatMap((field) => {
+      const column = field.dbName ?? field.name
+      if (field.kind === 'object') return []
+      if (column.includes(';')) {
+        return [
+          `model ${model.name}: the column of ${field.name} holds a ";", at which GORM splits the tag; change its @map`,
         ]
+      }
+      if (column.endsWith('\\')) {
+        return [
+          `model ${model.name}: the column of ${field.name} ends in \\, which GORM's tag cannot hold; change its @map`,
+        ]
+      }
+      const flaw = quoteFlaw(column, provider)
+      return flaw === undefined
+        ? []
+        : [
+            `model ${model.name}: the column of ${field.name} is named ${JSON.stringify(column)}, which GORM cannot write (${flaw}); change its @map`,
+          ]
+    })
+    // PostgreSQL prints each money of an array in its locale's form, which neither ScalarList nor
+    // the json serializer reads.
+    const moneyLists = model.fields.flatMap((field) =>
+      provider === 'postgresql' && field.isList && field.nativeType?.[0] === 'Money'
+        ? [
+            `model ${model.name}: ${field.name} is a list of money, which GORM cannot read from the money[] PostgreSQL prints; make it a list of @db.Decimal`,
+          ]
+        : [],
+    )
+    // The table's name goes through the same QuoteTo in every statement GORM writes.
+    const tableFlaw = quoteFlaw(model.dbName ?? model.name, provider)
+    // So does the join table of an implicit many-to-many relation, `_` and the relation's name,
+    // written into the tag (escapeTagValue) of either field; a `\` at its end would still join
+    // the setting with the next one. Reported once, on side A.
+    const joinTables = getAssociations(model, models, provider).manyToMany.flatMap((assoc) => {
+      if (!assoc.isSideA) return []
+      const joinTable = `_${assoc.relationName}`
+      const flaw = joinTable.endsWith('\\') ? 'a \\ at its end' : quoteFlaw(joinTable, provider)
+      return flaw === undefined
+        ? []
+        : [
+            `model ${model.name}: the join table of ${assoc.name} is named ${JSON.stringify(joinTable)}, which GORM cannot write (${flaw}); change the name of its @relation`,
+          ]
+    })
+    // An index whose name GORM cannot write (nameFlaw), whether the schema gives it or Prisma's
+    // naming makes it from a column or a @@map, is reported. One left out of the tags with a note
+    // never reaches them.
+    const indexNames = (indexesOf.get(model.name) ?? [])
+      .filter((idx) => idx.type !== 'id' && !leavesOutIndex(model, idx, provider, indexWhere))
+      .flatMap((idx) => {
+        const fields = idx.fields.map((f) => f.name).join(', ')
+        // A name the schema gives is the index's name in the database, so one GORM cannot write
+        // would leave AutoMigrate making the index under another name.
+        const given = idx.dbName ?? (idx.type === 'unique' ? undefined : idx.name)
+        const givenFlaw =
+          given === undefined || given === null ? undefined : nameFlaw(given, provider)
+        if (givenFlaw !== undefined) {
+          return [
+            `model ${model.name}: the index on ${fields} is named ${JSON.stringify(given)}, which GORM cannot write (${givenFlaw}); change it`,
+          ]
+        }
+        const indexName = indexTagName(model, idx, provider)
+        const flaw = nameFlaw(indexName, provider)
+        return flaw === undefined
+          ? []
+          : [
+              `model ${model.name}: the index on ${fields} is named ${JSON.stringify(indexName)}, which GORM cannot write (${flaw}); change the @map of its column or table, or give it a name with map:`,
+            ]
+      })
+    // A json name is the column's, or the field's Go name where encoding/json cannot take the
+    // column's (jsonTagName); a relation has no json tag, so its key is its Go name. Two fields can
+    // come to one key, and encoding/json then drops them without a word.
+    const goNames = goFieldNames(model)
+    const jsonNames = model.fields.map((field) => {
+      const goName = goNames.get(field.name) ?? goFieldName(field.name)
+      return {
+        field: field.name,
+        json: field.kind === 'object' ? goName : jsonTagName(field.dbName ?? field.name, goName),
+      }
+    })
+    const jsonClashes = jsonNames.flatMap(({ field, json }, i) => {
+      const earlier = jsonNames.slice(0, i).find((other) => other.json === json)
+      return earlier === undefined
+        ? []
+        : [
+            `model ${model.name}: ${earlier.field} and ${field} are both written json:${JSON.stringify(json)}, and encoding/json drops one or both; change the @map of one`,
+          ]
+    })
+    return [
+      ...(holds === undefined
+        ? []
+        : [
+            `model ${model.name}: its Go name is ${name}, ${holds}; rename the model and keep its table with @@map`,
+          ]),
+      ...(tableFlaw === undefined
+        ? []
+        : [
+            `model ${model.name}: its table is named ${JSON.stringify(model.dbName ?? model.name)}, which GORM cannot write (${tableFlaw}); change its @@map`,
+          ]),
+      ...columns,
+      ...moneyLists,
+      ...joinTables,
+      ...indexNames,
+      ...jsonClashes,
+      // GORM never migrates a view, so no table is keyed from it, and none is written to.
+      ...(views.has(model.name)
+        ? []
+        : [
+            ...keyPrefixProblems(model, provider, indexesOf.get(model.name) ?? []),
+            ...lastInsertIdProblems(model, provider),
+          ]),
+    ]
   })
+}
+
+// On MySQL, which has no RETURNING, GORM's create writes LastInsertId() into its prioritized key
+// (gormPrioritizedKey) when that key has a database default: a `default:` tag, or the
+// auto-increment GORM gives an integer key whose tag says neither autoIncrement nor
+// autoIncrement:false (a bare dbgenerated()). It does so where the struct's key is still zero (a
+// nonzero literal default is filled in before the INSERT), and into a map whatever the map holds.
+// Beside another AUTO_INCREMENT column (one that is not the key, or another field of a composite
+// key) that id is the column's, so the row is given another row's key, and a later Save of the
+// struct writes that row. GORM's driver reads the key back with RETURNING on MariaDB 10.5 and
+// later, but Prisma's mysql provider covers MySQL as well, where the model would write that row.
+function lastInsertIdProblems(model: DMMF.Model, provider: string | undefined) {
+  if (provider !== 'mysql') return []
+  const idField = model.fields.find((f) => f.isId)
+  const keyNames = new Set(idField ? [idField.name] : primaryKeyFields(model))
+  const isCompositePk = !idField && keyNames.size > 0
+  const scalarFields = model.fields.filter((f) => f.kind !== 'object')
+  const keyName = gormPrioritizedKey(scalarFields, keyNames, goFieldNames(model))
+  const key = scalarFields.find((f) => f.name === keyName)
+  const counted = scalarFields.find((f) => f.name !== keyName && isCountedByDatabase(f))
+  if (counted === undefined || key === undefined || isCountedByDatabase(key)) return []
+  const isInteger = !key.isList && ['Int', 'BigInt'].includes(key.type)
+  const hasDatabaseDefault =
+    gormDefault(key, true, isCompositePk, undefined, provider) !== null ||
+    (isInteger && !isImplicitAutoIncrement(key, true))
+  return hasDatabaseDefault
+    ? [
+        `model ${model.name}: its key ${key.name} has a database default beside ${counted.name}, an autoincrement() column GORM does not read back; GORM on MySQL, which has no RETURNING (MariaDB has since 10.5), writes ${counted.name}'s LastInsertId into ${key.name} on Create (into a map whatever it holds, into a struct whose ${key.name} is still zero), so the row is given another row's key and a later Save of the struct writes that row. Drop the @default of ${key.name} and set it in the application, make ${counted.name} the key, or drop the autoincrement() of ${counted.name}`,
+      ]
+    : []
+}
+
+// What a Prisma type with no native type is on MySQL, in bytes: String is varchar(191), Float
+// DOUBLE, DateTime DATETIME(3), Decimal DECIMAL(65,30).
+const MYSQL_TYPE_BYTES: { readonly [type: string]: number } = {
+  String: 191 * 4,
+  Int: 4,
+  BigInt: 8,
+  Boolean: 1,
+  Float: 8,
+  Decimal: 30,
+  DateTime: 7,
+}
+
+// The fractional seconds of a time type take a byte for each two digits.
+function fractionBytes(args: readonly string[]) {
+  return Math.ceil(Number(args[0] ?? 0) / 2)
+}
+
+const MYSQL_NATIVE_BYTES: { readonly [native: string]: (args: readonly string[]) => number } = {
+  VarChar: (args) => Number(args[0] ?? 1) * 4,
+  Char: (args) => Number(args[0] ?? 1) * 4,
+  VarBinary: (args) => Number(args[0] ?? 1),
+  Binary: (args) => Number(args[0] ?? 1),
+  // A bare `@db.Decimal` is MySQL's DECIMAL, which is DECIMAL(10,0).
+  Decimal: (args) => decimalBytes(Number(args[0] ?? 10), Number(args[1] ?? 0)),
+  TinyInt: () => 1,
+  UnsignedTinyInt: () => 1,
+  SmallInt: () => 2,
+  UnsignedSmallInt: () => 2,
+  MediumInt: () => 3,
+  UnsignedMediumInt: () => 3,
+  Int: () => 4,
+  UnsignedInt: () => 4,
+  BigInt: () => 8,
+  UnsignedBigInt: () => 8,
+  Year: () => 1,
+  Bit: (args) => Math.ceil(Number(args[0] ?? 1) / 8),
+  Float: () => 4,
+  Double: () => 8,
+  Date: () => 3,
+  Time: (args) => 3 + fractionBytes(args),
+  DateTime: (args) => 5 + fractionBytes(args),
+  Timestamp: (args) => 4 + fractionBytes(args),
+}
+
+// A MySQL key on a prefix of a column (`@id(length: N)`, `@@id([a(length: N)])`, or the length of
+// the unique that keys a model without an @id), which GORM's primaryKey cannot write: it has no
+// setting for a prefix, so AutoMigrate keys the whole column. That is a looser key than Prisma's
+// but one MySQL takes, unless a column is TEXT or BLOB, which MySQL keys only on a prefix (error
+// 1170), or the whole columns take more than the 3072 bytes InnoDB keys (error 1071).
+function keyPrefixProblems(
+  model: DMMF.Model,
+  provider: string | undefined,
+  modelIndexes: readonly DMMF.Index[],
+) {
+  if (provider !== 'mysql') return []
+  const keyFields = primaryKeyFields(model)
+  const keyIndex = modelIndexes.find(
+    (idx) =>
+      (idx.type === 'id' || idx.type === 'unique') &&
+      isSameList(
+        idx.fields.map((field) => field.name),
+        keyFields,
+      ),
+  )
+  const fields = keyIndex?.fields ?? []
+  const prefixed = fields.flatMap((field) => {
+    const prefix = indexPrefix(model, field)
+    return prefix === undefined ? [] : [{ name: field.name, prefix }]
+  })
+  if (prefixed.length === 0) return []
+  const byName = new Map(model.fields.map((field) => [field.name, field]))
+  const unsized = prefixed.filter((field) => mysqlKeyBytes(byName.get(field.name)) === Infinity)
+  const bytes = fields.reduce((sum, field) => sum + mysqlKeyBytes(byName.get(field.name)), 0)
+  const key = prefixed.map((field) => `${field.name}(length: ${field.prefix})`).join(', ')
+  if (unsized.length > 0) {
+    const columns = unsized.map((field) => `${field.name}(length: ${field.prefix})`).join(', ')
+    return [
+      `model ${model.name}: its key is on a prefix of a TEXT or BLOB column (${columns}), which GORM's primaryKey cannot write, and MySQL keys such a column only on a prefix; key it on a VarChar or VarBinary the key can hold whole, or use another generator`,
+    ]
+  }
+  return bytes > 3072
+    ? [
+        `model ${model.name}: its key is on a column prefix (${key}), which GORM's primaryKey cannot write, and its whole columns take ${bytes} bytes, more than the 3072 bytes MySQL keys; key it on shorter columns, or use another generator`,
+      ]
+    : []
+}
+
+// The bytes a whole column takes in a MySQL key, a character 4 in utf8mb4: a TEXT, a BLOB and a
+// Bytes with no native type (`longblob`) have no end.
+function mysqlKeyBytes(field: DMMF.Field | undefined) {
+  if (field === undefined) return 0
+  const [native, args] = field.nativeType ?? [undefined, []]
+  if (native !== undefined) return MYSQL_NATIVE_BYTES[native]?.(args) ?? Infinity
+  // An enum is a Go string with no type of its own, which AutoMigrate keys as varchar(191).
+  return MYSQL_TYPE_BYTES[field.kind === 'enum' ? 'String' : field.type] ?? Infinity
+}
+
+// The bytes of MySQL's DECIMAL(precision, scale): 4 for each 9 digits of either side of the point,
+// and fewer for the digits left over.
+function decimalBytes(precision: number, scale: number) {
+  const leftover = [0, 1, 1, 2, 2, 3, 3, 4, 4]
+  const side = (digits: number) => Math.floor(digits / 9) * 4 + (leftover[digits % 9] ?? 0)
+  return side(precision - scale) + side(scale)
 }
 
 function standardImports(
   types: readonly string[],
   generators: ReadonlySet<string>,
   needsTime: boolean,
-  scalarList: boolean,
+  held: {
+    readonly scalarList: boolean
+    readonly money: boolean
+    readonly plainJson: boolean
+    readonly bitBool: boolean
+  },
 ) {
   const lists = types.some((name) => name.endsWith('List'))
-  const valuers = types.length > 0 || scalarList
+  const uses = typeImportUses(types, lists, held)
   return [
+    held.money ? '"context"' : null,
     generators.has('ulid') ? '"crypto/rand"' : null,
     lists ? '"database/sql"' : null,
-    valuers ? '"database/sql/driver"' : null,
-    valuers ? '"fmt"' : null,
-    valuers ? '"strconv"' : null,
-    types.includes('TimeOfDay') || lists || scalarList ? '"strings"' : null,
+    uses.valuers ? '"database/sql/driver"' : null,
+    held.plainJson ? '"encoding/json"' : null,
+    uses.valuers ? '"fmt"' : null,
+    held.money ? '"regexp"' : null,
+    uses.parses ? '"strconv"' : null,
+    uses.splits ? '"strings"' : null,
     needsTime ? '"time"' : null,
   ]
+}
+
+// What the types written beside the models use of the standard library: each is a Valuer and a
+// Scanner that reports with fmt; the date types, ScalarList and Money parse numbers (BitBool a
+// bool's text), and split text where they read a time of day, a list or an amount.
+function typeImportUses(
+  types: readonly string[],
+  lists: boolean,
+  held: {
+    readonly scalarList: boolean
+    readonly money: boolean
+    readonly plainJson: boolean
+    readonly bitBool: boolean
+  },
+) {
+  const parses = types.length > 0 || held.scalarList || held.money || held.bitBool
+  return {
+    valuers: parses || held.plainJson,
+    parses,
+    splits: types.includes('TimeOfDay') || lists || held.scalarList || held.money,
+  }
 }
 
 export function collectImports(models: readonly DMMF.Model[], provider?: string) {
@@ -1364,8 +2341,10 @@ export function collectImports(models: readonly DMMF.Model[], provider?: string)
     ),
   )
   const needsDatatypes = models.some((m) =>
-    m.fields.some((f) => f.kind !== 'object' && f.type === 'Json'),
+    m.fields.some((f) => f.kind !== 'object' && f.type === 'Json' && !isPlainJson(f, provider)),
   )
+  const money = usesMoney(models, provider)
+  const plainJson = usesPlainJson(models, provider)
   const generators = new Set(
     models.flatMap((m) =>
       generatedIdFields(m).flatMap((f) =>
@@ -1377,7 +2356,12 @@ export function collectImports(models: readonly DMMF.Model[], provider?: string)
   )
   // Standard library first, then the modules, each group sorted by path, as
   // gofmt keeps them.
-  const standard = standardImports(types, generators, needsTime, usesScalarList(models, provider))
+  const standard = standardImports(types, generators, needsTime, {
+    scalarList: usesScalarList(models, provider),
+    money,
+    plainJson,
+    bitBool: usesBitBool(models, provider),
+  })
   const modules = [
     generators.has('uuid') ? '"github.com/google/uuid"' : null,
     generators.has('cuid') ? '"github.com/lucsky/cuid"' : null,
@@ -1385,8 +2369,9 @@ export function collectImports(models: readonly DMMF.Model[], provider?: string)
     generators.has('cuid2') ? '"github.com/nrednav/cuid2"' : null,
     generators.has('ulid') ? '"github.com/oklog/ulid/v2"' : null,
     needsDatatypes ? '"gorm.io/datatypes"' : null,
-    generators.size > 0 || fillsTimes ? '"gorm.io/gorm"' : null,
-    hasImplicitManyToMany(models) ? '"gorm.io/gorm/schema"' : null,
+    generators.size > 0 || fillsTimes || money || plainJson ? '"gorm.io/gorm"' : null,
+    money ? '"gorm.io/gorm/clause"' : null,
+    hasImplicitManyToMany(models) || money || plainJson ? '"gorm.io/gorm/schema"' : null,
   ]
   return [standard.filter((i) => i !== null), modules.filter((i) => i !== null)]
 }
@@ -1405,6 +2390,206 @@ export function formatImports(groups: readonly (readonly string[])[]) {
       .join('\n\n')
       .split('\n'),
     ')',
+  ]
+}
+
+const MONEY_TYPE = [
+  '',
+  '// Money holds a PostgreSQL money column (@db.Money), which Prisma Migrate makes and the server',
+  '// prints in its locale\'s form. It reads the C and en_US form ("-$1,234.50") or a plain number,',
+  '// and refuses any other text rather than read a wrong amount; it writes the plain number.',
+  'type Money float64',
+  '',
+  'var (',
+  '\tmoneyText   = regexp.MustCompile("^(-?)\\\\$(\\\\d{1,3}(?:,\\\\d{3})*)\\\\.(\\\\d{2})$")',
+  '\tmoneyNumber = regexp.MustCompile("^-?\\\\d+(?:\\\\.\\\\d+)?$")',
+  ')',
+  '',
+  '// The largest amount a float64 holds to the cent: money counts cents in an int64, past 2^53.',
+  'const maxExactMoney = float64(1<<53) / 100',
+  '',
+  'func (m Money) Value() (driver.Value, error) {',
+  "\treturn strconv.FormatFloat(float64(m), 'f', -1, 64), nil",
+  '}',
+  '',
+  'func (m *Money) Scan(src any) error {',
+  '\tvar text string',
+  '\tswitch value := src.(type) {',
+  '\tcase nil:',
+  '\t\t*m = 0',
+  '\t\treturn nil',
+  '\tcase string:',
+  '\t\ttext = value',
+  '\tcase []byte:',
+  '\t\ttext = string(value)',
+  '\tcase float64:',
+  '\t\t*m = Money(value)',
+  '\t\treturn nil',
+  '\tcase int64:',
+  '\t\t*m = Money(value)',
+  '\t\treturn nil',
+  '\tdefault:',
+  '\t\treturn fmt.Errorf("a money column held %T", src)',
+  '\t}',
+  '\tif parts := moneyText.FindStringSubmatch(text); parts != nil {',
+  '\t\ttext = parts[1] + strings.ReplaceAll(parts[2], ",", "") + "." + parts[3]',
+  '\t} else if !moneyNumber.MatchString(text) {',
+  '\t\treturn fmt.Errorf("a money column held %q, which is not in the C or en_US form", text)',
+  '\t}',
+  '\tamount, err := strconv.ParseFloat(text, 64)',
+  '\tif err != nil {',
+  '\t\treturn err',
+  '\t}',
+  '\tif amount > maxExactMoney || amount < -maxExactMoney {',
+  '\t\treturn fmt.Errorf("a money column held %q, more than a float64 holds to the cent", text)',
+  '\t}',
+  '\t*m = Money(amount)',
+  '\treturn nil',
+  '}',
+  '',
+  '// GormValue writes the amount through numeric, which PostgreSQL turns into money without reading',
+  '// it in the locale\'s form, where a locale whose decimal mark is "," would read "1234.5" as 12345.',
+  'func (m Money) GormValue(_ context.Context, db *gorm.DB) clause.Expr {',
+  '\tif float64(m) > maxExactMoney || float64(m) < -maxExactMoney {',
+  '\t\t_ = db.AddError(fmt.Errorf("%v is more money than a float64 holds to the cent", float64(m)))',
+  '\t}',
+  '\treturn clause.Expr{SQL: "CAST(CAST(? AS numeric) AS money)", Vars: []any{strconv.FormatFloat(float64(m), \'f\', -1, 64)}}',
+  '}',
+  '',
+  'func (Money) GormDataType() string {',
+  '\treturn "money"',
+  '}',
+  '',
+  'func (Money) GormDBDataType(db *gorm.DB, _ *schema.Field) string {',
+  '\tif db.Dialector.Name() == "postgres" {',
+  '\t\treturn "money"',
+  '\t}',
+  '\treturn ""',
+  '}',
+]
+
+const PLAIN_JSON_TYPE = [
+  '',
+  '// PlainJSON holds a PostgreSQL json column (@db.Json), which keeps the text as it was written:',
+  '// datatypes.JSON names jsonb to AutoMigrate whatever the tag says.',
+  'type PlainJSON json.RawMessage',
+  '',
+  'func (j PlainJSON) Value() (driver.Value, error) {',
+  '\tif len(j) == 0 {',
+  '\t\treturn nil, nil',
+  '\t}',
+  '\treturn string(j), nil',
+  '}',
+  '',
+  'func (j *PlainJSON) Scan(src any) error {',
+  '\tswitch value := src.(type) {',
+  '\tcase nil:',
+  '\t\t*j = nil',
+  '\tcase []byte:',
+  '\t\t*j = append(PlainJSON(nil), value...)',
+  '\tcase string:',
+  '\t\t*j = PlainJSON(value)',
+  '\tdefault:',
+  '\t\treturn fmt.Errorf("a json column held %T", src)',
+  '\t}',
+  '\treturn nil',
+  '}',
+  '',
+  'func (j PlainJSON) MarshalJSON() ([]byte, error) {',
+  '\tif len(j) == 0 {',
+  '\t\treturn []byte("null"), nil',
+  '\t}',
+  '\treturn j, nil',
+  '}',
+  '',
+  'func (j *PlainJSON) UnmarshalJSON(data []byte) error {',
+  '\t*j = append((*j)[0:0], data...)',
+  '\treturn nil',
+  '}',
+  '',
+  'func (PlainJSON) GormDataType() string {',
+  '\treturn "json"',
+  '}',
+  '',
+  'func (PlainJSON) GormDBDataType(db *gorm.DB, _ *schema.Field) string {',
+  '\tif db.Dialector.Name() == "postgres" {',
+  '\t\treturn "json"',
+  '\t}',
+  '\treturn ""',
+  '}',
+]
+
+/**
+ * The types a PostgreSQL `@db.Money` and `@db.Json` are held in, where the schema has one: GORM's
+ * float64 cannot read the money text PostgreSQL prints, and datatypes.JSON makes AutoMigrate's
+ * column jsonb.
+ */
+export function generateNativeTypes(models: readonly DMMF.Model[], provider?: string) {
+  return [
+    ...(usesMoney(models, provider) ? MONEY_TYPE : []),
+    ...(usesPlainJson(models, provider) ? PLAIN_JSON_TYPE : []),
+  ]
+}
+
+/**
+ * The type a MySQL `Boolean @db.Bit(1)` is held in: go-sql-driver returns a BIT(1) as a byte (or
+ * the text "0"/"1", or an integer), which Scan reads (other text as strconv.ParseBool reads it, so
+ * "false" is false), and Value writes the bit as the integer 0 or 1, which MySQL compares with a
+ * BIT as its number (a byte would be compared as a string). Its GORM data type is bool, so a
+ * `default:true` is read as the bool GORM fills in on create.
+ */
+export function generateBitBoolType(models: readonly DMMF.Model[], provider?: string) {
+  if (!usesBitBool(models, provider)) return []
+  return [
+    '',
+    '// BitBool holds a MySQL BIT(1) column (Boolean @db.Bit(1)), which go-sql-driver returns as a',
+    '// byte that a Go bool does not scan. It writes the integer 0 or 1.',
+    '//',
+    "// Limitation: MySQL reports a BIT(1) default as b'1', which GORM's migrator does not read as",
+    '// true, so AutoMigrate alters a column with default:true on every run (to the same default).',
+    'type BitBool bool',
+    '',
+    'func (BitBool) GormDataType() string {',
+    '\treturn "bool"',
+    '}',
+    '',
+    'func (b BitBool) Value() (driver.Value, error) {',
+    '\tif b {',
+    '\t\treturn int64(1), nil',
+    '\t}',
+    '\treturn int64(0), nil',
+    '}',
+    '',
+    'func (b *BitBool) Scan(src any) error {',
+    '\tswitch value := src.(type) {',
+    '\tcase nil:',
+    '\t\t*b = false',
+    '\tcase []byte:',
+    '\t\treturn b.Scan(string(value))',
+    '\tcase string:',
+    '\t\tswitch value {',
+    '\t\tcase "", "\\x00", "0":',
+    '\t\t\t*b = false',
+    '\t\tcase "\\x01", "1":',
+    '\t\t\t*b = true',
+    '\t\tdefault:',
+    '\t\t\tparsed, err := strconv.ParseBool(value)',
+    '\t\t\tif err != nil {',
+    '\t\t\t\treturn fmt.Errorf("a BIT(1) column held %q", value)',
+    '\t\t\t}',
+    '\t\t\t*b = BitBool(parsed)',
+    '\t\t}',
+    '\tcase int64:',
+    '\t\t*b = value != 0',
+    '\tcase uint64:',
+    '\t\t*b = value != 0',
+    '\tcase bool:',
+    '\t\t*b = BitBool(value)',
+    '\tdefault:',
+    '\t\treturn fmt.Errorf("a BIT(1) column held %T", src)',
+    '\t}',
+    '\treturn nil',
+    '}',
   ]
 }
 

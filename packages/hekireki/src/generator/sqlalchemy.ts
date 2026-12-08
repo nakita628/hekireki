@@ -7,15 +7,30 @@ import {
   generateBase,
   generateModelBody,
 } from '../helper/sqlalchemy.js'
+import type { SqlIndex } from '../helper/sqlalchemy.js'
+import { withPlainUniques } from '../prisma/partial-index.js'
+
+// An index with its condition, if it is partial.
+function withWhere(index: DMMF.Index, where: string | undefined): SqlIndex {
+  return where === undefined ? index : { ...index, where }
+}
 
 export function generateSingleFile(
-  models: readonly DMMF.Model[],
+  schemaModels: readonly DMMF.Model[],
   enums?: readonly DMMF.DatamodelEnum[],
   indexes?: readonly DMMF.Index[],
   provider = 'postgresql',
   views: ReadonlySet<string> = new Set(),
+  partialWhere: (model: DMMF.Model, index: DMMF.Index) => string | undefined = () => undefined,
+  foreignKeyNames: ReadonlyMap<string, string> = new Map(),
 ) {
-  const idx = indexes ?? []
+  const models = withPlainUniques(schemaModels, indexes ?? [], partialWhere)
+  // Each partial index (the `partialIndexes` preview feature) with its condition, which DMMF drops.
+  const modelByName = new Map(models.map((m) => [m.name, m]))
+  const idx = (indexes ?? []).map((index) => {
+    const model = modelByName.get(index.model)
+    return withWhere(index, model === undefined ? undefined : partialWhere(model, index))
+  })
   const m2mTables = collectManyToManyTables(models)
 
   const importLines = collectGlobalImports(models, enums, idx, m2mTables, provider, views)
@@ -23,14 +38,16 @@ export function generateSingleFile(
   const m2mLines = m2mTables.flatMap((t) => ['', generateAssociationTable(t, provider)])
 
   const modelBodies = models
-    .map((model) => generateModelBody(model, models, enums, idx, m2mTables, provider, views))
+    .map((model) =>
+      generateModelBody(model, models, enums, idx, m2mTables, provider, views, foreignKeyNames),
+    )
     .filter((body) => body !== null)
 
   return [
     ...importLines,
     '',
     '',
-    ...generateBase(models, provider),
+    ...generateBase(models, provider, idx, views),
     ...m2mLines,
     '',
     '',

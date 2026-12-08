@@ -10,9 +10,14 @@ use serde::{Deserialize, Serialize};
 pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i64,
+    #[sea_orm(column_type = "Text")]
     pub user_id: String,
     #[sea_orm(column_type = "Decimal(Some((12, 2)))")]
     pub total: Decimal,
+    #[sea_orm(
+        column_type = "custom(\"timestamp(3)\")",
+        default_expr = "Expr::current_timestamp()"
+    )]
     pub placed_at: DateTime,
 }
 
@@ -21,7 +26,10 @@ pub enum Relation {
     #[sea_orm(
         belongs_to = "super::user::Entity",
         from = "Column::UserId",
-        to = "super::user::Column::Id"
+        to = "super::user::Column::Id",
+        on_update = "Cascade",
+        on_delete = "Restrict",
+        fk_name = "orders_user_id_fkey"
     )]
     User,
     #[sea_orm(has_many = "super::order_item::Entity")]

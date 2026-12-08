@@ -1,0 +1,69 @@
+// Models keyed by an enum, a DateTime and a Decimal, and a Tag joined many-to-many to the Decimal
+// one and to a Slot keyed by a DateTime, which is left to Eloquent.
+// Only Hekireki-Eloquent reads it; the eloquent language check finds a row by each key and loads the
+// relations on it, on SQLite.
+
+datasource db {
+  provider = "sqlite"
+}
+
+generator Hekireki-Eloquent {
+  provider  = "hekireki-eloquent"
+  output    = "../harness/eloquent/keys"
+  namespace = "App\\Keys"
+}
+
+enum RoleCode {
+  ADMIN
+  MEMBER
+}
+
+model Role {
+  code  RoleCode @id
+  label String
+  users User[]
+}
+
+model User {
+  id       Int      @id @default(autoincrement())
+  roleCode RoleCode
+  role     Role     @relation(fields: [roleCode], references: [code])
+}
+
+model Event {
+  at      DateTime @id
+  label   String
+  tickets Ticket[]
+}
+
+model Slot {
+  at    DateTime @id
+  label String
+  tags  Tag[]
+}
+
+model Ticket {
+  id      Int      @id @default(autoincrement())
+  eventAt DateTime
+  event   Event    @relation(fields: [eventAt], references: [at])
+}
+
+model Price {
+  amount Decimal @id
+  label  String
+  items  Item[]
+  tags   Tag[]
+}
+
+model Tag {
+  id     Int     @id
+  name   String
+  slots  Slot[]
+  prices Price[]
+}
+
+model Item {
+  id          Int     @id @default(autoincrement())
+  priceAmount Decimal
+  price       Price   @relation(fields: [priceAmount], references: [amount])
+}

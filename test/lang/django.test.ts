@@ -64,4 +64,15 @@ describe('django', () => {
     const result = spawnSync(python, ['smoke.py'], { cwd: harness, stdio: 'inherit' })
     expect(result.status).toBe(0)
   })
+
+  // The same schema on SQLite and MySQL (test/lang/setup.ts), each output an app of its own
+  // (settings_variants.py): typed under mypy --strict against the real Django API.
+  it.skipIf(!hasPython).each(['sqlite', 'mysql'])('type-checks the %s output', (provider) => {
+    const result = spawnSync(
+      python,
+      ['-m', 'mypy', '--config-file', 'mypy_variants.ini', join('variants', provider, 'models.py')],
+      { cwd: harness, stdio: 'inherit' },
+    )
+    expect(result.status).toBe(0)
+  })
 })
