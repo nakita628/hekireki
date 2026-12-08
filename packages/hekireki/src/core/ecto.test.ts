@@ -12,12 +12,6 @@ import { ecto } from './ecto.js'
 
 const dirs: string[] = []
 
-afterEach(() => {
-  for (const dir of dirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 const SCHEMA = `datasource db {
   provider = "mysql"
 }
@@ -56,6 +50,12 @@ function failure(exit: Exit.Exit<unknown, { readonly message: string }>) {
 }
 
 describe('ecto', () => {
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('writes the PrismaJson mysqlFlavor names', async () => {
     const { exit, output } = await run({ mysqlFlavor: 'mariadb' })
     expect(Exit.isSuccess(exit)).toBe(true)

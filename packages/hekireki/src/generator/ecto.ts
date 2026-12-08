@@ -43,7 +43,7 @@ export function ectoSchemaFiles(
     // The type a Json is kept in, likewise.
     {
       fileName: 'prisma_json.ex',
-      code: models.some(hasJsonField)
+      code: models.some((model) => hasJsonField(model))
         ? ectoJsonType(
             Array.isArray(app) ? app.join('.') : app,
             options.provider,
@@ -54,7 +54,7 @@ export function ectoSchemaFiles(
     // The type an inet address is kept in, likewise.
     {
       fileName: 'prisma_inet.ex',
-      code: models.some(hasInetField) ? ectoInetType(Array.isArray(app) ? app.join('.') : app) : '',
+      code: models.some((model) => hasInetField(model)) ? ectoInetType(Array.isArray(app) ? app.join('.') : app) : '',
     },
   ].filter((entry) => entry.code.trim().length > 0)
 }

@@ -11,6 +11,7 @@ import {
 } from '../literal/python.js'
 import { constraintName, makePascalCase, makeSnakeCase } from '../naming/case.js'
 import {
+  nativeArgs,
   backRelation,
   cuidDefaultVersion,
   isAutoincrement,
@@ -205,9 +206,17 @@ function resolveDjangoField(field: DMMF.Field) {
       : { ctor: base, typeArgs: [] }
   // A Boolean or Bytes column holds its own Python value whatever its native type: MySQL's
   // `Boolean @db.TinyInt` and `@db.Bit(1)`, and `Bytes @db.Bit(n)`.
-  if (!field.nativeType || field.type === 'Boolean' || field.type === 'Bytes') return baseResolved
+  if (
+    field.nativeType === undefined ||
+    field.nativeType === null ||
+    field.type === 'Boolean' ||
+    field.type === 'Bytes'
+  ) {
+    return baseResolved
+  }
 
-  const [nativeName, args] = field.nativeType
+  const [nativeName] = field.nativeType
+  const args = nativeArgs(field)
 
   const char = charFieldOf(nativeName, args[0])
   if (char !== null) return char
@@ -274,7 +283,7 @@ function precisionOf(field: DMMF.Field) {
 function dateTimeColumnType(field: DMMF.Field) {
   const precision = precisionOf(field)
   const sized = (type: string) => (precision === undefined ? type : `${type}(${precision})`)
-  if (!field.nativeType) return 'timestamp(3)'
+  if (field.nativeType === undefined || field.nativeType === null) return 'timestamp(3)'
   switch (field.nativeType[0]) {
     case 'Timestamp':
       return sized('timestamp')
@@ -327,7 +336,7 @@ function nativeColumnType(field: DMMF.Field, provider: string) {
 // where Django makes datetime(6), a bare @db.DateTime, @db.Timestamp or @db.Time has precision 0,
 // and Django has no timestamp.
 function mysqlDateTimeColumnType(field: DMMF.Field) {
-  if (!field.nativeType) return 'datetime(3)'
+  if (field.nativeType === undefined || field.nativeType === null) return 'datetime(3)'
   const precision = precisionOf(field)
   const sized = (type: string) => (precision === undefined ? type : `${type}(${precision})`)
   switch (field.nativeType[0]) {
@@ -369,7 +378,9 @@ const MYSQL_SIZED_COLUMN_TYPES: { readonly [nativeType: string]: string } = {
 // Prisma's column of a MySQL native type Django has no field for, by the native type's name.
 function mysqlNativeColumnType(field: DMMF.Field) {
   // A `Boolean @db.TinyInt` is Prisma's BOOLEAN, which Django's BooleanField makes too.
-  if (field.type === 'Boolean' || !field.nativeType) return null
+  if (field.type === 'Boolean' || field.nativeType === undefined || field.nativeType === null) {
+    return null
+  }
   const [name, args] = field.nativeType
   const sized = MYSQL_SIZED_COLUMN_TYPES[name]
   if (sized !== undefined) return `${sized}(${args[0] ?? 1})`
@@ -1488,7 +1499,7 @@ export function collectFieldClasses(models: readonly DMMF.Model[], provider: str
     nativeAutoKeys(models, provider) ? NATIVE_AUTO_FIELD : null,
     ...Object.keys(UNSIGNED_KEYS)
       .filter((base) => unsignedKeyBases(models, provider).includes(base))
-      .map(unsignedKeyField),
+      .map((base) => unsignedKeyField(base)),
     ...Object.entries(AUTO_INCREMENT_BASES)
       .filter(([base]) => autoIncrementUsed.has(base))
       .map(([base, auto]) => autoIncrementField(base, auto, provider, provider === 'cockroachdb')),
@@ -1531,7 +1542,8 @@ function nowDbDefault(field: DMMF.Field, provider: string | undefined) {
   if (!isNowDefault(field) || field.isUpdatedAt === true || !takesDbDefault(field)) return null
   if (provider !== 'mysql') return 'CURRENT_TIMESTAMP'
   if (dateTimeKind(field) !== 'datetime') return null
-  const precision = field.nativeType ? precisionOf(field) : '3'
+  const precision =
+    field.nativeType === undefined || field.nativeType === null ? '3' : precisionOf(field)
   return precision === undefined ? 'CURRENT_TIMESTAMP' : `CURRENT_TIMESTAMP(${precision})`
 }
 
@@ -2286,7 +2298,6 @@ function generateMetaLines(
   // take again.
   const takenNames = new Set(
     declaredIndexes.flatMap((idx) =>
-      idx.dbName !== null &&
       idx.dbName !== undefined &&
       idx.dbName.length <= 30 &&
       /^[a-zA-Z]/u.test(idx.dbName) &&
@@ -2312,7 +2323,6 @@ function generateMetaLines(
     // derive a valid, unique one.
     const carriesName =
       idx.dbName !== undefined &&
-      idx.dbName !== null &&
       idx.dbName.length <= 30 &&
       /^[a-zA-Z]/u.test(idx.dbName) &&
       // An index over other columns that took the name of Django's own.
@@ -2346,7 +2356,7 @@ function generateMetaLines(
   })
 
   const operatorClassComments = writtenIndexes(model, indexes, likeNames)
-    .filter(isMixed)
+    .filter((idx) => isMixed(idx))
     .flatMap((idx) => {
       const name =
         idx.dbName ??

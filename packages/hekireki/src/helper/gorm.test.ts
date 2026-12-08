@@ -1000,7 +1000,7 @@ import (
 )
 
 type User struct {
-	ID        int      \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	ID        int      \`gorm:"column:id;primaryKey;autoIncrement:false;size:32;not null" json:"id"\`
 	CreatedAt DateTime \`gorm:"column:createdAt;autoCreateTime:false;not null" json:"createdAt"\`
 	Posts     []Post   \`gorm:"foreignKey:AuthorID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"\`
 }
@@ -1018,7 +1018,7 @@ func (m *User) BeforeCreate(tx *gorm.DB) error {
 }
 
 type Post struct {
-	ID       int   \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	ID       int   \`gorm:"column:id;primaryKey;autoIncrement:false;size:32;not null" json:"id"\`
 	AuthorID *int  \`gorm:"column:author id;size:32" json:"author id"\`
 	Author   *User \`gorm:"foreignKey:AuthorID;belongsTo"\`
 }
@@ -1120,11 +1120,11 @@ model customer_order_line_items {
     expect(code).toBe(`package model
 
 type CustomerOrderLineItems struct {
-	ID                      int    \`gorm:"column:id;primaryKey;size:32" json:"id"\`
-	WarehouseLocationCode   string \`gorm:"column:warehouse_location_code;uniqueIndex:customer_order_line_items_warehouse_location_code_supplier_reference_number_key;not null" json:"warehouse_location_code"\`
-	SupplierReferenceNumber string \`gorm:"column:supplier_reference_number;uniqueIndex:customer_order_line_items_warehouse_location_code_supplier_reference_number_key;not null" json:"supplier_reference_number"\`
-	A                       int    \`gorm:"column:a;uniqueIndex:customer_order_line_items_a_b_key;size:32;not null" json:"a"\`
-	B                       int    \`gorm:"column:b;uniqueIndex:customer_order_line_items_a_b_key;size:32;not null" json:"b"\`
+	ID                      int    \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
+	WarehouseLocationCode   string \`gorm:"column:warehouse_location_code;uniqueIndex:customer_order_line_items_warehouse_location_code_supplier_reference_number_key,priority:1;not null" json:"warehouse_location_code"\`
+	SupplierReferenceNumber string \`gorm:"column:supplier_reference_number;uniqueIndex:customer_order_line_items_warehouse_location_code_supplier_reference_number_key,priority:2;not null" json:"supplier_reference_number"\`
+	A                       int    \`gorm:"column:a;uniqueIndex:customer_order_line_items_a_b_key,priority:1;size:32;not null" json:"a"\`
+	B                       int    \`gorm:"column:b;uniqueIndex:customer_order_line_items_a_b_key,priority:2;size:32;not null" json:"b"\`
 }
 
 func (CustomerOrderLineItems) TableName() string {
@@ -1152,7 +1152,7 @@ model Post {
     expect(code).toBe(`package model
 
 type User struct {
-	ID    int    \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	ID    int    \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
 	Posts []Post \`gorm:"foreignKey:AuthorID;constraint:Post_authorId_fkey,OnUpdate:CASCADE,OnDelete:NO ACTION"\`
 }
 
@@ -1161,7 +1161,7 @@ func (User) TableName() string {
 }
 
 type Post struct {
-	ID       int   \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	ID       int   \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
 	AuthorID int   \`gorm:"column:authorId;size:32;not null" json:"authorId"\`
 	Author   *User \`gorm:"foreignKey:AuthorID;belongsTo"\`
 }
@@ -2386,7 +2386,7 @@ import (
 )
 
 type Box struct {
-	ID    int                 \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	ID    int                 \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
 	Ids   ScalarList[string]  \`gorm:"column:ids;type:uuid[]" json:"ids"\`
 	Ratio ScalarList[float64] \`gorm:"column:ratio;type:real[]" json:"ratio"\`
 	Tags  ScalarList[string]  \`gorm:"column:tags;type:char(2)[]" json:"tags"\`
@@ -2536,7 +2536,7 @@ import (
 )
 
 type A struct {
-	ID int                \`gorm:"column:id;primaryKey" json:"id"\`
+	ID int                \`gorm:"column:id;primaryKey;autoIncrement:false" json:"id"\`
 	N  ScalarList[int]    \`gorm:"column:n;type:int4[]" json:"n"\`
 	C  ScalarList[string] \`gorm:"column:c;type:\\"char\\"[]" json:"c"\`
 }
@@ -2675,7 +2675,7 @@ func arrayItems(text string) ([]string, error) {
       .toBe(`package model
 
 type M struct {
-	ID int       \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	ID int       \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
 	M  []float64 \`gorm:"column:m;type:decimal;serializer:json" json:"m"\`
 }
 
@@ -2689,7 +2689,7 @@ func (M) TableName() string {
     expect(gormFor('model A {\n  id Int @id\n}\n', 'postgresql')).toBe(`package model
 
 type A struct {
-	ID int \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	ID int \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
 }
 
 func (A) TableName() string {
@@ -3136,7 +3136,7 @@ import (
 )
 
 type Stamp struct {
-	ID     int           \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	ID     int           \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
 	List   DateTimeList  \`gorm:"column:list;type:timestamp(3)[]" json:"list"\`
 	Days   DateList      \`gorm:"column:days;type:date[]" json:"days"\`
 	Clocks TimeOfDayList \`gorm:"column:clocks;type:timetz[]" json:"clocks"\`
@@ -3350,7 +3350,7 @@ import (
 )
 
 type Stamp struct {
-	ID  int       \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	ID  int       \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
 	At  DateTime  \`gorm:"column:at;type:datetime(3);not null" json:"at"\`
 	Ts  *DateTime \`gorm:"column:ts;type:timestamp(0)" json:"ts"\`
 	Day Date      \`gorm:"column:day;type:date;default:'2030-01-02';not null" json:"day"\`
@@ -3464,7 +3464,7 @@ import (
 )
 
 type Stamp struct {
-	ID        int       \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	ID        int       \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
 	At        DateTime  \`gorm:"column:at;type:timestamptz(3);default:'2030-01-02 03:04:05.678';not null" json:"at"\`
 	Day       *Date     \`gorm:"column:day;type:date" json:"day"\`
 	Clock     TimeOfDay \`gorm:"column:clock;type:time(3);not null" json:"clock"\`
@@ -4264,7 +4264,7 @@ import (
 )
 
 type Account struct {
-	ID         string    \`gorm:"column:id;primaryKey" json:"id"\`
+	ID         string    \`gorm:"column:id;primaryKey;not null" json:"id"\`
 	CreatedAt  *int      \`gorm:"column:created_at;size:32;autoCreateTime:false" json:"created_at"\`
 	CreatedAt1 *DateTime \`gorm:"column:createdAt" json:"createdAt"\`
 }
@@ -4343,7 +4343,7 @@ model Post {
     expect(code).toBe(`package model
 
 type User struct {
-	ID      string \`gorm:"column:id;primaryKey" json:"id"\`
+	ID      string \`gorm:"column:id;primaryKey;not null" json:"id"\`
 	UserID  string \`gorm:"column:userId;uniqueIndex:User_userId_key;not null" json:"userId"\`
 	UserID1 string \`gorm:"column:user_id;not null" json:"user_id"\`
 	Posts   []Post \`gorm:"foreignKey:UserID1;references:UserID;constraint:Post_userId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"\`
@@ -4354,7 +4354,7 @@ func (User) TableName() string {
 }
 
 type Post struct {
-	ID      string \`gorm:"column:id;primaryKey" json:"id"\`
+	ID      string \`gorm:"column:id;primaryKey;not null" json:"id"\`
 	UserID  string \`gorm:"column:user_id;not null" json:"user_id"\`
 	UserID1 string \`gorm:"column:userId;not null" json:"userId"\`
 	User    *User  \`gorm:"foreignKey:UserID1;references:UserID;belongsTo"\`

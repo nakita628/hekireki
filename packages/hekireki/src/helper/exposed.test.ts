@@ -2478,10 +2478,10 @@ model Other {
 }
 `)
     expect(tableFile(plan, model(datamodel, 'Ref')).code).not.toContain('entityIdOf')
-    expect(entityFile(plan, model(datamodel, 'Other'))?.code).toContain(
+    expect(entityFile(plan, model(datamodel, 'Other')).code).toContain(
       'var ref by RefEntity referencedOn OtherTable.refCode',
     )
-    expect(entityFile(plan, model(datamodel, 'Ref'))?.code).toContain(
+    expect(entityFile(plan, model(datamodel, 'Ref')).code).toContain(
       'val others by OtherEntity referrersOn OtherTable.refCode',
     )
   })
@@ -2501,8 +2501,8 @@ model Port {
     const table = tableFile(plan, model(datamodel, 'Port')).code
     expect(table).toContain('val countryCode =\n        varchar("countryCode", 2).references(')
     expect(table).not.toContain('entityIdOf')
-    expect(entityFile(plan, model(datamodel, 'Port'))?.code).not.toContain('referencedOn')
-    expect(entityFile(plan, model(datamodel, 'Country'))?.code).not.toContain('referrersOn')
+    expect(entityFile(plan, model(datamodel, 'Port')).code).not.toContain('referencedOn')
+    expect(entityFile(plan, model(datamodel, 'Country')).code).not.toContain('referrersOn')
   })
 
   it('declares a foreign key between columns of different types apart from the column, and types one onto a key of another native type EntityID', () => {

@@ -4085,6 +4085,7 @@ public partial class AppDbContext : DbContext
 
             entity.Property(e => e.Id)
                 .HasValueGenerator<CuidGenerator>()
+                .HasMaxLength(191)
                 .HasColumnName("id");
             entity.Property(e => e.CreatedAt)
                 .HasValueGenerator<UtcNowGenerator>()

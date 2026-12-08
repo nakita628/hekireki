@@ -557,7 +557,7 @@ class User extends Model
 
 // A user.
 type User struct {
-	ID    int    \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	ID    int    \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
 	Name  string \`gorm:"column:name;not null" json:"name"\`
 	Role  string \`gorm:"column:role;not null" json:"role"\`
 	Posts []Post \`gorm:"foreignKey:AuthorID;constraint:Post_authorId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"\`
@@ -568,7 +568,7 @@ func (User) TableName() string {
 }
 
 type Post struct {
-	ID       int    \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	ID       int    \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
 	Title    string \`gorm:"column:title;not null" json:"title"\`
 	AuthorID int    \`gorm:"column:authorId;size:32;not null" json:"authorId"\`
 	Author   *User  \`gorm:"foreignKey:AuthorID;belongsTo"\`
@@ -582,7 +582,7 @@ func (Post) TableName() string {
 
 // A user.
 type User struct {
-	ID    int    \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	ID    int    \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
 	Name  string \`gorm:"column:name;not null" json:"name"\`
 	Role  string \`gorm:"column:role;not null" json:"role"\`
 	Posts []Post \`gorm:"foreignKey:AuthorID;constraint:Post_authorId_fkey,OnUpdate:CASCADE,OnDelete:RESTRICT"\`
@@ -593,7 +593,7 @@ func (User) TableName() string {
 }
 
 type Post struct {
-	ID       int    \`gorm:"column:id;primaryKey;size:32" json:"id"\`
+	ID       int    \`gorm:"column:id;primaryKey;autoIncrement:false;size:32" json:"id"\`
 	Title    string \`gorm:"column:title;not null" json:"title"\`
 	AuthorID int    \`gorm:"column:authorId;size:32;not null" json:"authorId"\`
 	Author   *User  \`gorm:"foreignKey:AuthorID;belongsTo"\`
@@ -620,6 +620,7 @@ use serde::{Deserialize, Serialize};
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: i32,
+    #[sea_orm(column_type = "Text")]
     pub name: String,
     pub role: Role,
 }
@@ -649,6 +650,7 @@ use serde::{Deserialize, Serialize};
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: i32,
+    #[sea_orm(column_type = "Text")]
     pub name: String,
     pub role: Role,
 }
@@ -1191,9 +1193,24 @@ schema "shop" {}
       },
     )
 
-    it.each(['mysql', 'sqlite'])(
+    it.each([
+      [
+        'mysql',
+        `entity.Property(e => e.Name)
+                .HasMaxLength(191)
+                .HasColumnName("name");`,
+        `entity.Property(e => e.Title)
+                .HasMaxLength(191)
+                .HasColumnName("title");`,
+      ],
+      [
+        'sqlite',
+        'entity.Property(e => e.Name).HasColumnName("name");',
+        'entity.Property(e => e.Title).HasColumnName("title");',
+      ],
+    ])(
       'writes EF Core models for %s that do not name Npgsql',
-      async (provider) => {
+      async (provider, name, title) => {
         const dir = tmp()
         expect(Exit.isSuccess(await run(efcore, dir, {}, provider))).toBe(true)
         expect(readFileSync(path.join(dir, 'AppDbContext.cs'), 'utf8')).toBe(`#nullable enable
@@ -1235,7 +1252,7 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.Id)
                 .ValueGeneratedNever()
                 .HasColumnName("id");
-            entity.Property(e => e.Name).HasColumnName("name");
+            ${name}
             entity.Property(e => e.Role)
                 .HasConversion<RoleConverter>()
                 .HasColumnName("role");
@@ -1250,7 +1267,7 @@ public partial class AppDbContext : DbContext
             entity.Property(e => e.Id)
                 .ValueGeneratedNever()
                 .HasColumnName("id");
-            entity.Property(e => e.Title).HasColumnName("title");
+            ${title}
             entity.Property(e => e.AuthorId).HasColumnName("authorId");
 
             entity.HasOne(d => d.Author).WithMany(p => p.Posts)

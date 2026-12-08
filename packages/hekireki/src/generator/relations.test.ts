@@ -166,13 +166,15 @@ pub enum Relation {
     #[sea_orm(
         belongs_to = "super::post::Entity",
         from = "Column::PostId",
-        to = "super::post::Column::PostId"
+        to = "super::post::Column::PostId",
+        fk_name = "_PostToTag_A_fkey"
     )]
     Post,
     #[sea_orm(
         belongs_to = "super::tag::Entity",
         from = "Column::TagId",
-        to = "super::tag::Column::Slug"
+        to = "super::tag::Column::Slug",
+        fk_name = "_PostToTag_B_fkey"
     )]
     Tag,
 }

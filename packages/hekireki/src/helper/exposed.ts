@@ -738,7 +738,7 @@ function columnNavigation(
   const target = schema.foreignKeys.find(
     (other) => other.dependent === fk.principal && other.inline && other.from[0] === fk.to[0],
   )
-  if (fk.kind === 'column' && target && holdsEntityId(schema, target)) return null
+  if (fk.kind === 'column' && target !== undefined && holdsEntityId(schema, target)) return null
   // A plain column that is part of a key holds an EntityID, and one referencing part of a
   // composite key references an EntityID: the DAO compares the two as different types.
   if (
@@ -761,7 +761,7 @@ function isPlainKeyReference(
 ) {
   if (fk.kind !== 'id') return false
   const principalField = fk.principal.fields.find((f) => f.name === fk.to[0])
-  if (principalField && isSmallserial(principalField)) return true
+  if (principalField !== undefined && isSmallserial(principalField)) return true
   const dependentKey = schema.keyOf(fk.dependent)
   const isOwnKey = dependentKey.kind === 'single' && dependentKey.field.name === fk.from[0]
   return !fk.sameType && !isOwnKey && !isEntityIdColumn(schema, fk)
@@ -1666,7 +1666,9 @@ function isEntityIdColumn(
   // A char(n) value reads back padded, which a varchar or text column on the other side would not
   // compare equal to: the DAO would miss rows and write the padding.
   const padded = [target, column].some((f) => f?.nativeType?.[0] === 'Char')
-  return !padded && !(target && isSmallserial(target)) && !isReferencedColumn(schema, fk)
+  return (
+    !padded && !(target !== undefined && isSmallserial(target)) && !isReferencedColumn(schema, fk)
+  )
 }
 
 // Whether another foreign key references a foreign key's column (a unique one), whose plain value

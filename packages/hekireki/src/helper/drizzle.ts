@@ -509,7 +509,7 @@ export function resolveExportNames(
     const preferred = usable(base) ? base : `${base}${suffix}`
     const free = usable(preferred)
       ? preferred
-      : Array.from({ length: taken.size + 2 }, (_, i) => `${preferred}${i + 2}`).find(usable)
+      : Array.from({ length: taken.size + 2 }, (_, i) => `${preferred}${i + 2}`).find((name) => usable(name))
     const name = free ?? preferred
     taken.add(name)
     return name
@@ -542,7 +542,7 @@ function resolveVarNameByType(
   imports: DrizzleImports,
 ) {
   const target = models.find((m) => m.name === type)
-  return target ? resolveVarName(target, imports) : camelIdentifier(type)
+  return target !== undefined ? resolveVarName(target, imports) : camelIdentifier(type)
 }
 
 function isFieldDefault(v: unknown) {
@@ -597,7 +597,7 @@ function mysqlBitType(field: DMMF.Field) {
 function resolveScalarType(field: DMMF.Field, provider: DbProvider) {
   const bit = provider === 'mysql' ? mysqlBitType(field) : null
   if (bit !== null) return bit
-  if (field.nativeType && provider !== 'sqlite') {
+  if (field.nativeType !== undefined && field.nativeType !== null && provider !== 'sqlite') {
     const [nativeName, nativeArgs] = field.nativeType
     const override =
       provider === 'postgresql'
@@ -965,7 +965,7 @@ function makeTableConstraints(
   const columns = keyColumns?.map((f) => `table.${f}`).join(', ')
   // MySQL's primary key is always named PRIMARY, and drizzle's `primaryKey` there takes no name; a
   // single SQLite key goes unnamed, so drizzle-kit writes it inline as Prisma does.
-  const pkName = provider === 'mysql' || sqliteKey ? '' : `name: ${tsString(`${tableName}_pkey`)}, `
+  const pkName = provider === 'mysql' || sqliteKey !== undefined ? '' : `name: ${tsString(`${tableName}_pkey`)}, `
   const pkLine = columns === undefined ? null : `primaryKey({ ${pkName}columns: [${columns}] })`
 
   // DMMF leaves an `@ignore` field out of the model, but not out of an index that lists it: the

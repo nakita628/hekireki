@@ -11,6 +11,18 @@ export function columnName(field: DMMF.Field) {
   return field.dbName ?? field.name
 }
 
+/**
+ * The arguments of a field's native type, `['10']` of `@db.VarChar(10)`. DMMF types them as a list
+ * but can leave them null for a type written without any (`@db.Inet`), so they are read here.
+ */
+export function nativeArgs(field: DMMF.Field): readonly string[] {
+  return orEmpty(field.nativeType?.[1])
+}
+
+function orEmpty(args: readonly string[] | null | undefined) {
+  return args ?? []
+}
+
 /** The column a field of `model` named `fieldName` is stored in; the name itself where there is no such field. */
 export function fieldColumn(model: DMMF.Model | undefined, fieldName: string) {
   const field = model?.fields.find((f) => f.name === fieldName)

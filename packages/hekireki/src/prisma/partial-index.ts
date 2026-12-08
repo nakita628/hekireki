@@ -142,7 +142,10 @@ function conditionSql(model: DMMF.Model, condition: IndexCondition, provider: st
   const byName = new Map(model.fields.map((f) => [f.name, f]))
   const terms = condition.terms.map((term) => {
     const field = byName.get(term.field)
-    const column = sqlQuoted(field ? (field.dbName ?? field.name) : term.field, sqlServer)
+    const column = sqlQuoted(
+      field === undefined ? term.field : (field.dbName ?? field.name),
+      sqlServer,
+    )
     if (term.value === 'null') return `${column} IS ${term.not ? 'NOT ' : ''}NULL`
     return `${column} ${term.not ? '!=' : '='} ${conditionValue(term.value, sqlServer)}`
   })

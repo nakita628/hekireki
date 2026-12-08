@@ -1150,7 +1150,10 @@ use serde::{Deserialize, Serialize};
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: i32,
-    #[sea_orm(column_name = "createdAtOfTheRecordAsTheApplicationFirstSawIt")]
+    #[sea_orm(
+        column_name = "createdAtOfTheRecordAsTheApplicationFirstSawIt",
+        default_expr = "Expr::current_timestamp()"
+    )]
     pub created_at_of_the_record_as_the_application_first_saw_it: DateTime,
     #[sea_orm(column_name = "publishedAtOfTheRecordAsTheEditorialTeamDecided")]
     pub published_at_of_the_record_as_the_editorial_team_decided: Option<DateTime>,
@@ -2073,13 +2076,15 @@ pub enum Relation {
     #[sea_orm(
         belongs_to = "super::owner::Entity",
         from = "Column::OwnerId",
-        to = "super::owner::Column::Id"
+        to = "super::owner::Column::Id",
+        fk_name = "_OwnerToTag_A_fkey"
     )]
     Owner,
     #[sea_orm(
         belongs_to = "super::tag::Entity",
         from = "Column::TagId",
-        to = "super::tag::Column::Id"
+        to = "super::tag::Column::Id",
+        fk_name = "_OwnerToTag_B_fkey"
     )]
     Tag,
 }

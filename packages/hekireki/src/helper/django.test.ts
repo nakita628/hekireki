@@ -2064,8 +2064,27 @@ class Clock(models.Model):
       makeField({ name: 'bio', type: 'String', nativeType: ['Text', []] }),
       makeField({ name: 'code', type: 'String', nativeType: ['VarChar', ['8']] }),
     ]
-    expect(djangoCode([makeModel('User', fields)], [], [], 'mysql'))
-      .toBe(`from django.db import models
+    expect(djangoCode([makeModel('User', fields)], [], [], 'mysql')).toBe(`from typing import Any
+
+from django.db import models
+from django.db.backends.base.base import BaseDatabaseWrapper
+
+
+class NativeTextField(models.TextField):  # type: ignore[type-arg]
+    def __init__(self, *args: Any, db_column_type: str | None = None, **kwargs: Any) -> None:
+        self.db_column_type = db_column_type
+        super().__init__(*args, **kwargs)
+
+    def deconstruct(self) -> Any:
+        name, path, args, kwargs = super().deconstruct()
+        if self.db_column_type is not None:
+            kwargs["db_column_type"] = self.db_column_type
+        return name, path, args, kwargs
+
+    def db_type(self, connection: BaseDatabaseWrapper) -> str | None:
+        if self.db_column_type is not None and connection.vendor == "mysql":
+            return self.db_column_type
+        return super().db_type(connection)
 
 
 class User(models.Model):
@@ -4528,7 +4547,7 @@ ${UTC_DATETIME_FIELD}
 class MastraMessages(models.Model):
     id = models.TextField(primary_key=True, default=None)
     thread_id = models.TextField()
-    created_at = UtcDateTimeField(db_column="createdAt")
+    created_at = UtcDateTimeField(db_column_type="timestamp(3)", db_column="createdAt")
 
     class Meta:
         db_table = "mastra_messages"

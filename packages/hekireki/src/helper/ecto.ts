@@ -114,7 +114,7 @@ function isUniqueIdentifierColumn(field: DMMF.Field) {
 // outside @primary_key.
 function uniqueIdentifierType(field: DMMF.Field, isKey: boolean) {
   const def = field.default
-  const isFilled = typeof def === 'object' && def !== null && 'name' in def && def.name === 'uuid'
+  const isFilled = typeof def === 'object' && 'name' in def && def.name === 'uuid'
   return isKey && !isFilled ? 'binary_id' : 'Tds.Ecto.UUID'
 }
 
@@ -700,8 +700,8 @@ export function ectoProblems(models: readonly DMMF.Model[]) {
   const dateTypes = new Set<string>(
     models.flatMap((model) => dateTimeFields(model).map((field) => dateTimeModule(field))),
   )
-  const jsonType = models.some(hasJsonField)
-  const inetType = models.some(hasInetField)
+  const jsonType = models.some((model) => hasJsonField(model))
+  const inetType = models.some((model) => hasInetField(model))
   return models.flatMap((model) => {
     if (
       inetType &&

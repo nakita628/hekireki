@@ -492,9 +492,10 @@ function fieldMapping(field: DMMF.Field, names: Names, provider: Provider) {
   }
   if (provider === 'mysql') {
     return (
-      (native
-        ? (mysqlNumericMapping(field.type, ...native) ?? mysqlNativeMapping(...native))
-        : null) ?? mysqlScalarMapping(field.type)
+      (native === null
+        ? null
+        : (mysqlNumericMapping(field.type, ...native) ?? mysqlNativeMapping(...native))) ??
+      mysqlScalarMapping(field.type)
     )
   }
   return sqliteMapping(field.type)
@@ -1882,14 +1883,15 @@ function relationConfig(plan: EfCorePlan, fk: ForeignKey) {
   })`
   const dependentFields = new Map(fk.dependent.fields.map((f) => [f.name, f]))
   const isRequired = fk.pairs.every((pair) => dependentFields.get(pair.from)?.isRequired === true)
-  const principalKey = fk.alternateKey
-    ? [
-        `.HasPrincipalKey${isOneToOne ? `<${modelType(names, fk.principal)}>` : ''}(${keyLambda(
-          'p',
-          fk.pairs.map((pair) => propertyName(names, fk.principal, pair.to)),
-        )})`,
-      ]
-    : []
+  const principalKey =
+    fk.alternateKey === null
+      ? []
+      : [
+          `.HasPrincipalKey${isOneToOne ? `<${modelType(names, fk.principal)}>` : ''}(${keyLambda(
+            'p',
+            fk.pairs.map((pair) => propertyName(names, fk.principal, pair.to)),
+          )})`,
+        ]
   // `@relation(map: "...")` names the constraint; without it, Prisma names it after the columns in
   // the order `fields` lists them.
   const constraint =
@@ -1899,7 +1901,7 @@ function relationConfig(plan: EfCorePlan, fk: ForeignKey) {
         tableName(fk.dependent),
         ...(fk.navigation.relationFromFields ?? []).map((from) => {
           const field = dependentFields.get(from)
-          return field ? columnName(field) : from
+          return field === undefined ? from : columnName(field)
         }),
       ].join('_'),
       '_fkey',
@@ -2005,20 +2007,21 @@ function entityConfig(plan: EfCorePlan, model: DMMF.Model) {
   const names = plan.names
   const indexes = plan.indexesOf(model)
   const key = entityKey(model, keyIndexes(indexes))
-  const keyFields = key ? fieldNames(key) : []
-  const keyLine = key
-    ? chain(
-        `entity.HasKey(${keyLambda(
-          'e',
-          keyFields.map((f) => propertyName(names, model, f)),
-        )})`,
-        [
-          `.HasName(${csharpString(indexName(model, key))})`,
-          ...prefixLengthCalls(plan, model, key),
-        ],
-        '            ',
-      )
-    : ['            entity.HasNoKey();']
+  const keyFields = key === null ? [] : fieldNames(key)
+  const keyLine =
+    key === null
+      ? ['            entity.HasNoKey();']
+      : chain(
+          `entity.HasKey(${keyLambda(
+            'e',
+            keyFields.map((f) => propertyName(names, model, f)),
+          )})`,
+          [
+            `.HasName(${csharpString(indexName(model, key))})`,
+            ...prefixLengthCalls(plan, model, key),
+          ],
+          '            ',
+        )
   // A view is the database's own: mapped with ToView, the entity has no table for EnsureCreated or
   // a migration to create.
   const mapTo = plan.views.has(model.name) ? 'ToView' : 'ToTable'

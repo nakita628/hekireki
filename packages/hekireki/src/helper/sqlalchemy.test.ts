@@ -2672,8 +2672,8 @@ class Order(Base):
     buyer_id: Mapped[int] = mapped_column("buyerId", ForeignKey("accounts.id", ondelete="RESTRICT", onupdate="CASCADE", name="Order_buyerId_fkey"))
     reviewer_id: Mapped[Optional[int]] = mapped_column("reviewerId", ForeignKey("accounts.id", ondelete="SET NULL", onupdate="CASCADE", name="Order_reviewerId_fkey"))
 
-    buyer: Mapped["Account"] = relationship(foreign_keys=[buyer_id], back_populates="orders")
-    reviewer: Mapped[Optional["Account"]] = relationship(foreign_keys=[reviewer_id], back_populates="notes")
+    buyer: Mapped["Account"] = relationship(foreign_keys="Order.buyer_id", back_populates="orders")
+    reviewer: Mapped[Optional["Account"]] = relationship(foreign_keys="Order.reviewer_id", back_populates="notes")
 `)
   })
 

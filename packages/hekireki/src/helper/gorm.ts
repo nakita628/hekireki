@@ -5,6 +5,7 @@ import { isSameList } from '../list/index.js'
 import { constraintName, indexPrefix } from '../naming/case.js'
 import { allocate } from '../naming/index.js'
 import {
+  nativeArgs,
   implicitJoinTables,
   isAutoincrement,
   isSequenceDefault,
@@ -98,8 +99,9 @@ const PROVIDER_NATIVE_TYPES: {
 
 /** The column of a native type that PROVIDER_NATIVE_TYPES names, or undefined where it names none. */
 function providerNativeType(field: DMMF.Field, provider: string | undefined) {
-  if (!field.nativeType) return undefined
-  const [nativeName, nativeArgs] = field.nativeType
+  if (field.nativeType === undefined || field.nativeType === null) return undefined
+  const [nativeName] = field.nativeType
+  const args = nativeArgs(field)
   // A MySQL Boolean is given no type but for a @db.Bit(1): GORM makes a bool BOOLEAN, which is what
   // Prisma Migrate makes of @db.TinyInt, and a @db.Bit(1) is BIT(1) there, held in a BitBool.
   if (provider === 'mysql' && field.type === 'Boolean') {
@@ -107,16 +109,16 @@ function providerNativeType(field: DMMF.Field, provider: string | undefined) {
   }
   const type = PROVIDER_NATIVE_TYPES[provider ?? '']?.[nativeName]
   if (type === undefined) return undefined
-  const args = nativeArgs ?? []
   return args.length > 0 ? `${type}(${args.join(',')})` : type
 }
 
 function resolveNativeType(field: DMMF.Field, provider: string | undefined) {
-  if (!field.nativeType) return null
+  if (field.nativeType === undefined || field.nativeType === null) return null
   const providerType = providerNativeType(field, provider)
   if (providerType !== undefined) return providerType
 
-  const [nativeName, args] = field.nativeType
+  const [nativeName] = field.nativeType
+  const args = nativeArgs(field)
 
   if (nativeName === 'VarChar' || nativeName === 'Char') {
     return args.length > 0 ? `varchar(${args[0]})` : null
@@ -601,7 +603,8 @@ const LIST_NATIVE_NAMES: { readonly [name: string]: string } = {
  */
 function scalarListColumnType(field: DMMF.Field, provider: string | undefined) {
   if (field.nativeType !== undefined && field.nativeType !== null) {
-    const [name, args] = field.nativeType
+    const [name] = field.nativeType
+    const args = nativeArgs(field)
     const params = args.length > 0 ? `(${args.join(',')})` : ''
     return `${LIST_NATIVE_NAMES[name] ?? name.toLowerCase()}${params}[]`
   }
@@ -1656,7 +1659,7 @@ export function generateModelStruct(
   )
 
   const names = goFieldNames(model)
-  const keyNames = new Set(idField ? [idField.name] : compositePkFieldNames)
+  const keyNames = new Set(idField === undefined ? compositePkFieldNames : [idField.name])
   const pickedKey = gormPickedKey(scalarFields, keyNames, names)
   const prioritizedKey = gormPrioritizedKey(scalarFields, keyNames, names)
   const fieldLines = scalarFields.flatMap((field) => {
@@ -2086,8 +2089,7 @@ export function gormProblems(
         // A name the schema gives is the index's name in the database, so one GORM cannot write
         // would leave AutoMigrate making the index under another name.
         const given = idx.dbName ?? (idx.type === 'unique' ? undefined : idx.name)
-        const givenFlaw =
-          given === undefined || given === null ? undefined : nameFlaw(given, provider)
+        const givenFlaw = given === undefined ? undefined : nameFlaw(given, provider)
         if (givenFlaw !== undefined) {
           return [
             `model ${model.name}: the index on ${fields} is named ${JSON.stringify(given)}, which GORM cannot write (${givenFlaw}); change it`,
@@ -2159,8 +2161,8 @@ export function gormProblems(
 function lastInsertIdProblems(model: DMMF.Model, provider: string | undefined) {
   if (provider !== 'mysql') return []
   const idField = model.fields.find((f) => f.isId)
-  const keyNames = new Set(idField ? [idField.name] : primaryKeyFields(model))
-  const isCompositePk = !idField && keyNames.size > 0
+  const keyNames = new Set(idField === undefined ? primaryKeyFields(model) : [idField.name])
+  const isCompositePk = idField === undefined && keyNames.size > 0
   const scalarFields = model.fields.filter((f) => f.kind !== 'object')
   const keyName = gormPrioritizedKey(scalarFields, keyNames, goFieldNames(model))
   const key = scalarFields.find((f) => f.name === keyName)

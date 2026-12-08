@@ -10,6 +10,7 @@ import {
 import { constraintName, indexPrefix, makePascalCase, makeSnakeCase } from '../naming/case.js'
 import { allocate } from '../naming/index.js'
 import {
+  nativeArgs,
   backRelation,
   cuidDefaultVersion,
   fieldColumn,
@@ -410,7 +411,8 @@ function resolveNativeType(field: DMMF.Field, provider: string) {
   const baseType = plainType(field.type, provider)
   if (field.nativeType === undefined || field.nativeType === null) return baseType
 
-  const [nativeName, args] = field.nativeType
+  const [nativeName] = field.nativeType
+  const args = nativeArgs(field)
   const length = args[0] ?? ''
 
   switch (nativeName) {
