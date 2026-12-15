@@ -6,6 +6,7 @@ export default defineConfig({
   pack: {
     entry: {
       index: './src/index.ts',
+      void: './src/void.ts',
       'bin/hekireki': './src/bin/hekireki.ts',
       'bin/atlas': './src/bin/atlas.ts',
       'bin/zod': './src/bin/zod.ts',

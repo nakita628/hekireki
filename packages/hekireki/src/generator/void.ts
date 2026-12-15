@@ -8,9 +8,11 @@ import {
   makeM2MJoinTables,
   makeTable,
   makeTableRelations,
+  ownModels,
   resolveDbProvider,
   resolveExportNames,
 } from '../helper/drizzle.js'
+import type { ExternalTables } from '../helper/drizzle.js'
 import { partialIndexWhere } from '../prisma/partial-index.js'
 import { relationMaps } from '../prisma/schema-text.js'
 import type { PrismaBlock } from '../prisma/schema-text.js'
@@ -25,6 +27,9 @@ import type { PrismaBlock } from '../prisma/schema-text.js'
  *   partial index and the `map:` name of each foreign key (DMMF drops both).
  * @param relation - Whether to write each table's `relations`, which `db.query` reads `with`
  *   from. They import drizzle-orm itself, which a Void project does not otherwise depend on.
+ * @param external - The tables another module declares (Void's Better Auth tables, exported by
+ *   `@auth-schema`). A model mapped to one is not written, nor an enum only such models use; a
+ *   foreign key and a relation to it name the table imported from that module.
  */
 export function voidSchema(
   datamodel: DMMF.Datamodel,
@@ -33,16 +38,18 @@ export function voidSchema(
   views: ReadonlySet<string> = new Set(),
   blocks: readonly PrismaBlock[] = [],
   relation = false,
+  external?: ExternalTables,
 ) {
   const db = resolveDbProvider(provider)
-  const imports = createImports('void')
+  const imports = createImports('void', external)
   resolveExportNames(imports, datamodel.models, datamodel.enums, db)
+  const models = ownModels(datamodel.models, imports)
   const whereOf = partialIndexWhere(blocks, provider)
   const foreignKeyNames = relationMaps(blocks)
 
-  const enumLines = makeEnumDeclarations(datamodel.models, datamodel.enums, db, imports)
+  const enumLines = makeEnumDeclarations(models, datamodel.enums, db, imports)
   const tableLines = [
-    ...datamodel.models.map((model) =>
+    ...models.map((model) =>
       makeTable(
         model,
         datamodel.models,
@@ -67,4 +74,18 @@ export function voidSchema(
     ...tableLines,
     ...relationLines,
   ].join('\n\n')
+}
+
+const IDENTIFIER = /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u
+
+/**
+ * What keeps `external` from being written as an import, or null: the module has to be named, and
+ * each table's export has to be an identifier.
+ */
+export function externalProblem(external: ExternalTables) {
+  if (external.module === '') return 'the module of the external tables is empty'
+  const invalid = Object.entries(external.tables).find(([, name]) => !IDENTIFIER.test(name))
+  return invalid === undefined
+    ? null
+    : `the export of the external table ${invalid[0]} is not an identifier: ${invalid[1]}`
 }

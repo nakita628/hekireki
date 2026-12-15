@@ -382,9 +382,23 @@ type ImportReq = { readonly pkg: string; readonly kind: 'named' | 'default'; rea
  */
 type SchemaTarget = 'drizzle' | 'void'
 
-export function createImports(target: SchemaTarget = 'drizzle') {
+/**
+ * The tables another module declares, which the schema imports where it would declare them: a
+ * model mapped to one is not written, and a foreign key or a relation to it names the import.
+ */
+export type ExternalTables = {
+  /** The module that exports the tables, as the schema imports it. */
+  readonly module: string
+  /** The export of each table, by the table's name in the database. */
+  readonly tables: Readonly<Record<string, string>>
+}
+
+export function createImports(target: SchemaTarget = 'drizzle', external?: ExternalTables) {
   return {
     target,
+    external,
+    // The models `external` holds the table of, found once by resolveExportNames.
+    externalModels: new Set<string>(),
     // The export of each table, view and join table, resolved once by resolveExportNames: by
     // model name, and by `_<relationName>` for a join table.
     names: new Map<string, string>(),
@@ -487,7 +501,7 @@ export function generateImports(imports: DrizzleImports, provider: DbProvider) {
     ]
       .filter((c) => c !== undefined)
       .join(', ')
-    return `import ${clause} from '${pkg}'`
+    return `import ${clause} from ${tsString(pkg)}`
   })
   return [coreImport, ormImport, ...extImports].filter(Boolean).join('\n')
 }
@@ -572,7 +586,8 @@ export function resolveExportNames(
     // The parameters of each callback of Void's `relations`, which name the tables beside them.
     ...(imports.target === 'void' ? ['one', 'many'] : []),
   ])
-  const taken = new Set<string>()
+  // An import keeps its name, so every other export gives way to it.
+  const taken = new Set<string>(Object.values(imports.external?.tables ?? {}))
   const usable = (name: string) => !reserved.has(name) && !taken.has(name)
   // The name, or the first of `<name><suffix>`, `<name><suffix>2`, ... that is free.
   const claim = (base: string, suffix: string) => {
@@ -593,9 +608,14 @@ export function resolveExportNames(
     imports.names.set(`enum:${declaredEnum.name}`, claim(enumIdentifier(declaredEnum.name), ''))
   }
   for (const model of models) {
-    imports.names.set(model.name, claim(camelIdentifier(resolveTableName(model)), 'Table'))
+    const imported = externalExport(model, imports.external)
+    if (imported !== undefined) imports.externalModels.add(model.name)
+    imports.names.set(
+      model.name,
+      imported ?? claim(camelIdentifier(resolveTableName(model)), 'Table'),
+    )
   }
-  for (const pair of implicitJoinTables(models)) {
+  for (const pair of ownJoinTables(models, imports)) {
     imports.names.set(
       `_${pair.relationName}`,
       claim(camelIdentifier(makeSnakeCase(pair.relationName)), 'Table'),
@@ -604,13 +624,13 @@ export function resolveExportNames(
   if (imports.target !== 'void') return
   // The relations of each table are an export of their own in drizzle-orm 0.45, claimed after
   // every table, so that no table's export turns on them.
-  for (const model of models) {
+  for (const model of ownModels(models, imports)) {
     imports.names.set(
       `relations:${model.name}`,
       claim(`${resolveVarName(model, imports)}Relations`, ''),
     )
   }
-  for (const pair of implicitJoinTables(models)) {
+  for (const pair of ownJoinTables(models, imports)) {
     imports.names.set(
       `relations:_${pair.relationName}`,
       claim(`${joinVarName(pair.relationName, imports)}Relations`, ''),
@@ -635,6 +655,32 @@ export function tableExportNames(
   return new Map(models.map((model) => [model.name, resolveVarName(model, imports)]))
 }
 
+// The export `external` holds a model's table under, by the table's name in the database.
+function externalExport(model: DMMF.Model, external: ExternalTables | undefined) {
+  const tableName = resolveTableName(model)
+  return external !== undefined && Object.hasOwn(external.tables, tableName)
+    ? external.tables[tableName]
+    : undefined
+}
+
+/**
+ * The models the schema declares a table for: all but those whose table another module declares.
+ *
+ * @param models - The models, views among them.
+ * @param imports - The imports resolveExportNames resolved the names of.
+ */
+export function ownModels(models: readonly DMMF.Model[], imports: DrizzleImports) {
+  return models.filter((model) => !imports.externalModels.has(model.name))
+}
+
+// The implicit many-to-many join tables the schema declares. One between two tables of another
+// module is not the schema's; one with a single such end is, with a foreign key to the import.
+function ownJoinTables(models: readonly DMMF.Model[], imports: DrizzleImports) {
+  return implicitJoinTables(models).filter(
+    (pair) => !(imports.externalModels.has(pair.left) && imports.externalModels.has(pair.right)),
+  )
+}
+
 // The export of a model's table, as resolveExportNames resolved it.
 function resolveVarName(model: DMMF.Model, imports: DrizzleImports) {
   return imports.names.get(model.name) ?? camelIdentifier(resolveTableName(model))
@@ -647,6 +693,15 @@ function resolveVarNameByType(
 ) {
   const target = models.find((m) => m.name === type)
   return target !== undefined ? resolveVarName(target, imports) : camelIdentifier(type)
+}
+
+// The table a foreign key or a relation names. One another module declares is imported from it.
+function referencedVar(type: string, models: readonly DMMF.Model[], imports: DrizzleImports) {
+  const name = resolveVarNameByType(type, models, imports)
+  if (imports.external !== undefined && imports.externalModels.has(type)) {
+    applyImport(imports, { pkg: imports.external.module, kind: 'named', name })
+  }
+  return name
 }
 
 function isFieldDefault(v: unknown) {
@@ -1151,7 +1206,7 @@ function makeTableConstraints(
   const fkLines = foreignKeys.map((f) => {
     imports.core.add('foreignKey')
     // A relation of a model to itself reads its own columns from the table it is given.
-    const target = f.type === model.name ? 'table' : resolveVarNameByType(f.type, models, imports)
+    const target = f.type === model.name ? 'table' : referencedVar(f.type, models, imports)
     const from = f.relationFromFields ?? []
     const name =
       foreignKeyNames.get(`${model.name}.${f.name}`) ??
@@ -1198,10 +1253,15 @@ function isForeignKey(field: DMMF.Field) {
 
 // Whether the model's foreign keys lead, through other tables', back to it. A table's callback that
 // names another table makes the table's type wait on that table's, so on such a cycle TypeScript
-// cannot infer any of them (TS7022) unless the callback states what it returns.
-function isOnForeignKeyCycle(model: DMMF.Model, models: readonly DMMF.Model[]) {
+// cannot infer any of them (TS7022) unless the callback states what it returns. A table another
+// module declares is typed there, and no cycle runs through it.
+function isOnForeignKeyCycle(
+  model: DMMF.Model,
+  models: readonly DMMF.Model[],
+  imports: DrizzleImports,
+) {
   const targets = (name: string) =>
-    models
+    ownModels(models, imports)
       .find((m) => m.name === name)
       ?.fields.filter((f) => isForeignKey(f) && f.type !== name)
       .map((f) => f.type) ?? []
@@ -1326,7 +1386,9 @@ export function makeTable(
     ].join('\n')
   }
 
-  const configType = isOnForeignKeyCycle(model, models) ? EXTRA_CONFIG_TYPE[provider] : undefined
+  const configType = isOnForeignKeyCycle(model, models, imports)
+    ? EXTRA_CONFIG_TYPE[provider]
+    : undefined
   if (configType !== undefined) imports.coreTypes.add(configType)
   const params = configType === undefined ? '(table)' : `(table): ${configType}[]`
   return [
@@ -1370,7 +1432,7 @@ export function makeM2MJoinTables(
   imports: DrizzleImports,
 ) {
   const tableFunc = TABLE_FUNC[provider]
-  return implicitJoinTables(models).map((pair) => {
+  return ownJoinTables(models, imports).map((pair) => {
     imports.core.add(tableFunc)
     imports.core.add('foreignKey')
     imports.core.add('index')
@@ -1381,7 +1443,7 @@ export function makeM2MJoinTables(
       return {
         column,
         model,
-        target: resolveVarNameByType(model, models, imports),
+        target: referencedVar(model, models, imports),
         key: keyName(model, models),
       }
     })
@@ -1597,7 +1659,10 @@ function makeTableRelationField(
   relFields: readonly DMMF.Field[],
   imports: DrizzleImports,
 ): TableRelation {
-  const targetVar = resolveVarNameByType(field.type, models, imports)
+  if (isImplicitManyToMany(field, model, models)) {
+    return joinedRelation(field, model, models, imports)
+  }
+  const targetVar = referencedVar(field.type, models, imports)
   const modelVar = resolveVarName(model, imports)
   const name = relationNameOption(field, relFields)
 
@@ -1622,10 +1687,7 @@ function makeTableRelationField(
       columns.length > 0 ? [...columns, ...name] : [],
     )
   }
-  if (!isImplicitManyToMany(field, model, models)) {
-    return tableRelation(field.name, 'many', targetVar, name)
-  }
-  return joinedRelation(field, model, models, imports)
+  return tableRelation(field.name, 'many', targetVar, name)
 }
 
 // `one` takes a name only beside the columns, so the end of a one-to-one that holds no key names
@@ -1657,6 +1719,23 @@ function joinedRelation(
   ])
 }
 
+// Whether drizzle-orm 0.45 can read a relation with what the schema declares. A table another
+// module declares has no relations here, so an end that leans on the other to name the columns
+// (a list, or the end of a one-to-one that holds no key) is left out; the end that holds the
+// foreign key names them itself, and an implicit many-to-many reads the schema's own join table.
+function isPairedRelation(
+  field: DMMF.Field,
+  model: DMMF.Model,
+  models: readonly DMMF.Model[],
+  imports: DrizzleImports,
+) {
+  return (
+    !imports.externalModels.has(field.type) ||
+    (field.relationFromFields !== undefined && field.relationFromFields.length > 0) ||
+    isImplicitManyToMany(field, model, models)
+  )
+}
+
 // `({ one, many })`, naming only what the relations call.
 function relationHelpers(entries: readonly TableRelation[]) {
   const kinds = new Set(entries.map((entry) => entry.kind))
@@ -1666,7 +1745,8 @@ function relationHelpers(entries: readonly TableRelation[]) {
 
 /**
  * The relations as Void's drizzle-orm 0.45 reads them: one `relations` per table that has any,
- * the join tables of the implicit many-to-many relations included. `relations` is drizzle-orm's
+ * the join tables of the implicit many-to-many relations included. A table another module declares
+ * is given none: the module that declares it may give it its own. `relations` is drizzle-orm's
  * own export, which Void hands out nowhere, so a schema with relations depends on drizzle-orm.
  * A view has none: `relations` takes a table.
  *
@@ -1685,23 +1765,26 @@ export function makeTableRelations(
 ) {
   const declaration = (key: string, tableVar: string, entries: readonly TableRelation[]) =>
     `export const ${imports.names.get(`relations:${key}`) ?? `${tableVar}Relations`} = relations(${tableVar}, ${relationHelpers(entries)} => ({ ${entries.map((entry) => entry.code).join(', ')} }))`
-  const modelLines = models
+  const modelLines = ownModels(models, imports)
     .filter((model) => !views.has(model.name))
     .flatMap((model) => {
-      const relFields = model.fields.filter((f) => f.kind === 'object' && !views.has(f.type))
+      const relFields = model.fields.filter(
+        (f) =>
+          f.kind === 'object' && !views.has(f.type) && isPairedRelation(f, model, models, imports),
+      )
       if (relFields.length === 0) return []
       const entries = relFields.map((field) =>
         makeTableRelationField(field, model, models, relFields, imports),
       )
       return [declaration(model.name, resolveVarName(model, imports), entries)]
     })
-  const joinLines = implicitJoinTables(models).map((pair) => {
+  const joinLines = ownJoinTables(models, imports).map((pair) => {
     const joinVar = joinVarName(pair.relationName, imports)
     const isSelf = pair.left === pair.right
     const entries = (['A', 'B'] as const).map((column) => {
       const modelName = column === 'A' ? pair.left : pair.right
       const key = uncapitalizeName(modelName)
-      const targetVar = resolveVarNameByType(modelName, models, imports)
+      const targetVar = referencedVar(modelName, models, imports)
       return tableRelation(isSelf && column === 'B' ? `${key}_` : key, 'one', targetVar, [
         `fields: [${joinVar}.${column}]`,
         `references: [${targetVar}.${keyName(modelName, models)}]`,

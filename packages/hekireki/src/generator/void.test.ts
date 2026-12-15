@@ -1,11 +1,17 @@
 import { getDMMF } from '@prisma/get-dmmf'
 import { describe, expect, it } from 'vite-plus/test'
 
+import type { ExternalTables } from '../helper/drizzle.js'
 import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
-import { voidSchema } from './void.js'
+import { externalProblem, voidSchema } from './void.js'
 
 /** The Void schema of the models on a provider, read from schema text as `prisma generate` reads it. */
-function schemaOf(provider: 'postgresql' | 'mysql' | 'sqlite', models: string, relation = false) {
+function schemaOf(
+  provider: 'postgresql' | 'mysql' | 'sqlite',
+  models: string,
+  relation = false,
+  external?: ExternalTables,
+) {
   const text = `datasource db {\n  provider = "${provider}"\n}\n\n${models}`
   const result = getDMMF({ datamodel: [['schema.prisma', text]] })
   if ('type' in result) throw new Error(result.error.message)
@@ -17,6 +23,7 @@ function schemaOf(provider: 'postgresql' | 'mysql' | 'sqlite', models: string, r
     viewNames(blocks),
     blocks,
     relation,
+    external,
   )
 }
 
@@ -118,6 +125,87 @@ view UserStats {
   userId Int  @unique
   posts  Int
   user   User @relation(fields: [userId], references: [id])
+}
+`
+
+// A project whose auth tables Void makes: `user` and `session` are in `@auth-schema`.
+const AUTH = `enum Role {
+  admin
+  member
+}
+
+enum Kind {
+  note
+  page
+}
+
+model User {
+  id       String    @id
+  role     Role      @default(member)
+  sessions Session[]
+  posts    Post[]
+  teams    Team[]
+  friends  User[]    @relation("friends")
+  friendOf User[]    @relation("friends")
+
+  @@map("user")
+}
+
+model Session {
+  id     String @id
+  userId String @map("user_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("session")
+}
+
+model Post {
+  id       String @id
+  kind     Kind
+  authorId String @map("author_id")
+  author   User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([authorId])
+  @@map("app_post")
+}
+
+model Team {
+  id      String @id
+  ownerId String @unique
+  owner   Owner?
+  members User[]
+}
+
+model Owner {
+  id   String @id
+  team Team   @relation(fields: [id], references: [ownerId])
+
+  @@map("owner")
+}
+`
+
+const AUTH_TABLES = {
+  module: '@auth-schema',
+  tables: { user: 'userTable', session: 'sessionTable' },
+}
+
+const NAMED = `model User {
+  id    Int    @id
+  posts Post[]
+
+  @@map("user")
+}
+
+model Post {
+  id       Int  @id
+  authorId Int
+  author   User @relation(fields: [authorId], references: [id])
+
+  @@map("post")
+}
+
+model PostTable {
+  id Int @id
 }
 `
 
@@ -402,5 +490,92 @@ export const user = pgTable('User', { id: integer('id').primaryKey() })
 
 export const userStats = pgView('UserStats', { userId: integer('userId').notNull(), posts: integer('posts').notNull() }).existing()`)
     })
+  })
+  describe('tables another module declares', () => {
+    it('leaves out a model mapped to one and an enum only such models use, and points a foreign key at the import', () => {
+      expect(schemaOf('postgresql', AUTH, false, AUTH_TABLES))
+        .toBe(`import { foreignKey, index, pgEnum, pgTable, primaryKey, text, unique } from 'void/schema-pg'
+import { userTable } from '@auth-schema'
+
+export const kindEnum = pgEnum('Kind', ['note', 'page'])
+
+export const appPost = pgTable('app_post', { id: text('id').primaryKey(), kind: kindEnum('kind').notNull(), authorId: text('author_id').notNull() }, (table) => [index('app_post_author_id_idx').on(table.authorId), foreignKey({ name: 'app_post_author_id_fkey', columns: [table.authorId], foreignColumns: [userTable.id] }).onDelete('cascade').onUpdate('cascade')])
+
+export const team = pgTable('Team', { id: text('id').primaryKey(), ownerId: text('ownerId').notNull() }, (table) => [unique('Team_ownerId_key').on(table.ownerId)])
+
+export const owner = pgTable('owner', { id: text('id').primaryKey() }, (table) => [foreignKey({ name: 'owner_id_fkey', columns: [table.id], foreignColumns: [team.ownerId] }).onDelete('restrict').onUpdate('cascade')])
+
+export const teamToUser = pgTable('_TeamToUser', { A: text('A').notNull(), B: text('B').notNull() }, (table) => [primaryKey({ name: '_TeamToUser_AB_pkey', columns: [table.A, table.B] }), index('_TeamToUser_B_index').on(table.B), foreignKey({ name: '_TeamToUser_A_fkey', columns: [table.A], foreignColumns: [team.id] }).onDelete('cascade').onUpdate('cascade'), foreignKey({ name: '_TeamToUser_B_fkey', columns: [table.B], foreignColumns: [userTable.id] }).onDelete('cascade').onUpdate('cascade')])`)
+    })
+
+    // drizzle-orm 0.45 pairs a list with the `one` on the other table, which is not the schema's
+    // to give relations.
+    it('writes the relations of its own tables, and none that leans on an external table to name the columns', () => {
+      expect(schemaOf('postgresql', AUTH, true, AUTH_TABLES))
+        .toBe(`import { foreignKey, index, pgEnum, pgTable, primaryKey, text, unique } from 'void/schema-pg'
+import { userTable } from '@auth-schema'
+import { relations } from 'drizzle-orm'
+
+export const kindEnum = pgEnum('Kind', ['note', 'page'])
+
+export const appPost = pgTable('app_post', { id: text('id').primaryKey(), kind: kindEnum('kind').notNull(), authorId: text('author_id').notNull() }, (table) => [index('app_post_author_id_idx').on(table.authorId), foreignKey({ name: 'app_post_author_id_fkey', columns: [table.authorId], foreignColumns: [userTable.id] }).onDelete('cascade').onUpdate('cascade')])
+
+export const team = pgTable('Team', { id: text('id').primaryKey(), ownerId: text('ownerId').notNull() }, (table) => [unique('Team_ownerId_key').on(table.ownerId)])
+
+export const owner = pgTable('owner', { id: text('id').primaryKey() }, (table) => [foreignKey({ name: 'owner_id_fkey', columns: [table.id], foreignColumns: [team.ownerId] }).onDelete('restrict').onUpdate('cascade')])
+
+export const teamToUser = pgTable('_TeamToUser', { A: text('A').notNull(), B: text('B').notNull() }, (table) => [primaryKey({ name: '_TeamToUser_AB_pkey', columns: [table.A, table.B] }), index('_TeamToUser_B_index').on(table.B), foreignKey({ name: '_TeamToUser_A_fkey', columns: [table.A], foreignColumns: [team.id] }).onDelete('cascade').onUpdate('cascade'), foreignKey({ name: '_TeamToUser_B_fkey', columns: [table.B], foreignColumns: [userTable.id] }).onDelete('cascade').onUpdate('cascade')])
+
+export const appPostRelations = relations(appPost, ({ one }) => ({ author: one(userTable, { fields: [appPost.authorId], references: [userTable.id] }) }))
+
+export const teamRelations = relations(team, ({ one, many }) => ({ owner: one(owner), members: many(teamToUser, { relationName: 'TeamToUser_A' }) }))
+
+export const ownerRelations = relations(owner, ({ one }) => ({ team: one(team, { fields: [owner.id], references: [team.ownerId] }) }))
+
+export const teamToUserRelations = relations(teamToUser, ({ one }) => ({ team: one(team, { fields: [teamToUser.A], references: [team.id], relationName: 'TeamToUser_A' }), user: one(userTable, { fields: [teamToUser.B], references: [userTable.id], relationName: 'TeamToUser_B' }) }))`)
+    })
+
+    it('lets a table of its own give way to the name of an import, used by a model or not', () => {
+      expect(
+        schemaOf('sqlite', NAMED, false, {
+          module: '../auth',
+          tables: { user: 'post', account: 'postTable' },
+        }),
+      ).toBe(`import { foreignKey, integer, sqliteTable } from 'void/schema-d1'
+import { post } from '../auth'
+
+export const postTable2 = sqliteTable('post', { id: integer('id').primaryKey(), authorId: integer('authorId').notNull() }, (table) => [foreignKey({ name: 'post_authorId_fkey', columns: [table.authorId], foreignColumns: [post.id] }).onDelete('restrict').onUpdate('cascade')])
+
+export const postTableTable = sqliteTable('PostTable', { id: integer('id').primaryKey() })`)
+    })
+
+    it('imports nothing where no table of its own points at an external one', () => {
+      expect(
+        schemaOf('sqlite', NAMED, true, {
+          module: '@auth-schema',
+          tables: { user: 'userTable', post: 'postTable' },
+        }),
+      ).toBe(`import { integer, sqliteTable } from 'void/schema-d1'
+
+export const postTableTable = sqliteTable('PostTable', { id: integer('id').primaryKey() })`)
+    })
+  })
+})
+
+describe('externalProblem', () => {
+  it('finds none in a module and exports that can be imported', () => {
+    expect(externalProblem(AUTH_TABLES)).toBeNull()
+  })
+
+  it('names the module that is not there', () => {
+    expect(externalProblem({ module: '', tables: { user: 'userTable' } })).toBe(
+      'the module of the external tables is empty',
+    )
+  })
+
+  it('names the export that is not an identifier', () => {
+    expect(externalProblem({ module: '@auth-schema', tables: { user: 'user-table' } })).toBe(
+      'the export of the external table user is not an identifier: user-table',
+    )
   })
 })
