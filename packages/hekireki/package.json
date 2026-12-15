@@ -91,6 +91,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./void": {
+      "types": "./dist/void.d.ts",
+      "import": "./dist/void.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
