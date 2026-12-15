@@ -371,13 +371,13 @@ created with `Schema::create_table_from_entity` either.
 
 ### Database and documents
 
-| Provider           | Writes                              | Options                                                                                                                               |
-| ------------------ | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `hekireki-atlas`   | Atlas HCL                           | `schemaName` (`public`, `main` on SQLite)                                                                                             |
-| `hekireki-openapi` | OpenAPI 3.1 (`.yaml`, `.json`)      | `title`, `version`, `paths`: the CRUD of each model                                                                                   |
-| `hekireki-er`      | ER diagram                          | `outputs`: files, one per extension (`.md`, `.dbml`, `.png`, `.svg`); `theme` (`light`, `dark`); `wireStyle` (`curved`, `orthogonal`) |
-| `hekireki-docs`    | Schema docs (`README.md`, diagrams) | `output`: the directory; `theme` (`light`, `dark`); `wireStyle` (`curved`, `orthogonal`); `client` (`prisma`, `drizzle`, `kysely`)    |
-| `hekireki-seed`    | Schema module for `hekireki seed`   |                                                                                                                                       |
+| Provider           | Writes                              | Options                                                                                                                                                                                                      |
+| ------------------ | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `hekireki-atlas`   | Atlas HCL                           | `schemaName` (`public`, `main` on SQLite)                                                                                                                                                                    |
+| `hekireki-openapi` | OpenAPI 3.1 (`.yaml`, `.json`)      | `title`, `version`, `paths`: the CRUD of each model                                                                                                                                                          |
+| `hekireki-er`      | ER diagram                          | `outputs`: files, one per extension (`.md`, `.dbml`, `.png`, `.svg`); `theme` (`light`, `dark`); `wireStyle` (`curved`, `orthogonal`)                                                                        |
+| `hekireki-docs`    | Schema docs (`README.md`, diagrams) | `output`: the directory; `theme` (`light`, `dark`); `wireStyle` (`curved`, `orthogonal`); `client` (`prisma`, `drizzle`, `kysely`, `void`); `relation`, `external`, `externalModule`: with `client = "void"` |
+| `hekireki-seed`    | Schema module for `hekireki seed`   |                                                                                                                                                                                                              |
 
 `hekireki-er` and `hekireki-docs` draw with [er-chart](https://github.com/nakita628/er-kit), as
 Studio's canvas does. `wireStyle` says how the wires between the cards run: `curved`, the default,
@@ -390,6 +390,25 @@ generator ER {
   outputs   = ["../docs/er.svg", "../docs/er.png"]
   wireStyle = "orthogonal"
 }
+```
+
+`hekireki/er` exports the generator as a function, for a tool that writes the diagram without
+`prisma generate`. `schema` is the path of the schema file or of a directory of `.prisma` files, or
+the schema's text, and `format` one of the extensions `outputs` takes. The promise resolves to what
+the file would hold, the text of `md`, `dbml` and `svg` and the bytes of `png`, and writes nothing;
+it rejects with what Prisma says of a schema it refuses, and for an option the format does not
+read.
+
+```ts
+import { erDiagram } from 'hekireki/er'
+
+const mermaid = await erDiagram({ schema: 'prisma/schema.prisma', format: 'md' })
+const svg = await erDiagram({
+  schema: 'prisma/schema.prisma',
+  format: 'svg',
+  theme: 'light',
+  wireStyle: 'orthogonal',
+})
 ```
 
 `hekireki-atlas` writes the tables as Prisma Migrate makes them, so `atlas schema diff` against a
@@ -422,6 +441,48 @@ generator Docs {
 
 [example/generated/docs](https://github.com/nakita628/hekireki/tree/main/example/generated/docs)
 is such a directory.
+
+`client = "void"` writes the queries of a [Void](https://void.cloud/guide/database) project, over
+the `db/schema.ts` `hekireki-void` writes, and takes that generator's `relation`, `external` and
+`externalModule` to know what the file holds. They are the queries of `drizzle` as Void's
+drizzle-orm 0.45 takes them: a row is found with `eq` (`findFirst({ where: eq(post.id, 1) })`), and
+the rows with their relations are read only with `relation`, by the relations it writes. A table
+another module declares is named by its export there (`userTable`) and has no query through
+`db.query`, its `relations` being that module's to write. The SQL beside `db.select`, `db.insert`,
+`db.update` and `db.delete` is built by hekireki's own drizzle-orm over the tables
+`hekireki-drizzle` writes for the schema; a query through `db.query` is shown alone, drizzle-orm
+1.0 no longer holding the relational queries of 0.45.
+
+```prisma
+generator Docs {
+  provider       = "hekireki-docs"
+  output         = "../docs"
+  client         = "void"
+  relation       = true
+  externalModule = "@auth-schema"
+  external       = ["user:userTable", "session:sessionTable", "account:accountTable"]
+}
+```
+
+`hekireki/docs` exports the generator as a function, for a tool that writes the docs without
+`prisma generate`. It takes `schema` as `erDiagram` does and the options of the generator block,
+`external` as `voidSchema` takes it, and resolves to the files of the directory, each with its path
+from it (`README.md`, `er.svg`, `tables/<Model>.svg`) and what it holds. Nothing is written and
+nothing removed: the caller picks the directory, and can leave a file that has not changed alone.
+
+```ts
+import { schemaDocs } from 'hekireki/docs'
+
+const files = await schemaDocs({
+  schema: 'prisma/schema.prisma',
+  theme: 'light',
+  wireStyle: 'curved',
+  client: 'void',
+  relation: true,
+  external: { module: '@auth-schema', tables: { user: 'userTable' } },
+})
+// readonly { path: string; content: string | Uint8Array }[]
+```
 
 Every generator keeps Prisma's names: a model or field without `@map` keeps the name it has in the
 schema, and each ORM is told so where its own convention would say otherwise. Active Record and Ecto

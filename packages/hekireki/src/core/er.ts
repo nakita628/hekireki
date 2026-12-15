@@ -1,6 +1,6 @@
 import path from 'node:path'
 
-import type { GeneratorOptions } from '@prisma/generator-helper'
+import type { DMMF, GeneratorOptions } from '@prisma/generator-helper'
 import { Effect } from 'effect'
 
 import { emitRaw } from '../emit/index.js'
@@ -8,8 +8,10 @@ import { dbmlContent, erDiagramPng, erDiagramSvg } from '../generator/dbml.js'
 import type { DiagramStyle } from '../generator/dbml.js'
 import { erContent } from '../generator/mermaid-er.js'
 import { getString, getStrings } from '../prisma/config.js'
+import { parseSchema } from '../schema/index.js'
 import { diagramStyle } from './diagram-style.js'
 import { GeneratorConfigError } from './errors.js'
+import { schemaFiles } from './schema-source.js'
 
 /**
  * The four ways the ER model of a schema is written out, each with the options it reads: a
@@ -22,28 +24,26 @@ import { GeneratorConfigError } from './errors.js'
 const FORMATS = {
   '.md': {
     options: [],
-    render: (options: GeneratorOptions) => erContent(options.dmmf.datamodel.models).join('\n'),
+    render: (datamodel: DMMF.Datamodel) => erContent(datamodel.models).join('\n'),
   },
   '.dbml': {
     options: [],
-    render: (options: GeneratorOptions) => dbmlContent(options.dmmf.datamodel),
+    render: (datamodel: DMMF.Datamodel) => dbmlContent(datamodel),
   },
   '.png': {
     options: ['theme', 'wireStyle'],
-    render: (options: GeneratorOptions, style: DiagramStyle) =>
-      erDiagramPng(options.dmmf.datamodel, style),
+    render: (datamodel: DMMF.Datamodel, style: DiagramStyle) => erDiagramPng(datamodel, style),
   },
   '.svg': {
     options: ['theme', 'wireStyle'],
-    render: (options: GeneratorOptions, style: DiagramStyle) =>
-      erDiagramSvg(options.dmmf.datamodel, style),
+    render: (datamodel: DMMF.Datamodel, style: DiagramStyle) => erDiagramSvg(datamodel, style),
   },
 } as const satisfies Record<
   string,
   {
     readonly options: readonly string[]
     /** A drawing is bytes; the two text formats are strings. `emitRaw` writes either. */
-    readonly render: (options: GeneratorOptions, style: DiagramStyle) => string | Uint8Array
+    readonly render: (datamodel: DMMF.Datamodel, style: DiagramStyle) => string | Uint8Array
   }
 >
 
@@ -150,8 +150,59 @@ export function er(options: GeneratorOptions) {
     return yield* Effect.forEach(
       files,
       ({ file, extension }) =>
-        emitRaw(FORMATS[extension].render(options, style), path.dirname(file), file),
+        emitRaw(FORMATS[extension].render(options.dmmf.datamodel, style), path.dirname(file), file),
       { discard: true, concurrency: 1 },
     )
+  })
+}
+
+/** What `erDiagram` of `hekireki/er` takes. */
+export type ErDiagramOptions = {
+  /**
+   * The Prisma schema: the path of its file or of a directory of `.prisma` files, from the working
+   * directory, or the schema's text.
+   */
+  readonly schema: string
+  /**
+   * How the ER model is written, by the extension `hekireki-er` takes for it: Mermaid in Markdown
+   * (`md`), DBML (`dbml`), or a drawing (`svg`, `png`).
+   */
+  readonly format: 'md' | 'dbml' | 'svg' | 'png'
+  /** The colours of a drawing; light when left out. */
+  readonly theme?: 'light' | 'dark'
+  /** How the wires of a drawing run; curved when left out. */
+  readonly wireStyle?: 'curved' | 'orthogonal'
+}
+
+/**
+ * What `hekireki-er` writes into a file of the format for a Prisma schema, for a caller that is
+ * not `prisma generate`: the text of the two text formats and of an SVG, the bytes of a PNG. An
+ * option the format does not read is refused, as the generator block refuses it.
+ */
+export function erDiagramContent(options: ErDiagramOptions) {
+  return Effect.gen(function* () {
+    const extension = `.${options.format}`
+    if (!isFormat(extension)) {
+      return yield* new GeneratorConfigError({
+        message: `format for Hekireki-ER is one of ${Object.keys(FORMATS)
+          .map((name) => name.slice(1))
+          .join(', ')}; "${options.format}" is none of them.`,
+      })
+    }
+    const read = new Set<string>(FORMATS[extension].options)
+    const unread = (['theme', 'wireStyle'] as const).filter(
+      (name) => options[name] !== undefined && !read.has(name),
+    )
+    if (unread.length > 0) {
+      return yield* new GeneratorConfigError({
+        message: `Hekireki-ER does not read ${unread.map((name) => `"${name}"`).join(', ')} for the ${options.format} format; ${extension} ${accepts(FORMATS[extension].options)}.`,
+      })
+    }
+    const style = yield* diagramStyle(
+      { theme: options.theme, wireStyle: options.wireStyle },
+      'Hekireki-ER',
+    )
+    const parsed = yield* parseSchema(yield* schemaFiles(options.schema))
+    return FORMATS[extension].render(parsed.dmmf.datamodel, style)
   })
 }

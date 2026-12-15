@@ -655,6 +655,53 @@ export function tableExportNames(
   return new Map(models.map((model) => [model.name, resolveVarName(model, imports)]))
 }
 
+/** A model's table as a Void project's `db/schema.ts` holds it. */
+export type VoidTable = {
+  /** The export of the table: the schema's own, or the import from the external module. */
+  readonly table: string
+  /** Whether another module declares the table, which the schema then only imports. */
+  readonly isExternal: boolean
+  /** The relations `relation` writes for the table, by field name; none for an external table. */
+  readonly relations: readonly string[]
+}
+
+/**
+ * Each model's table as `hekireki-void` writes it, by model name: its export, whether another
+ * module declares it, and the relations its `relations` holds.
+ *
+ * @param models - The models, views among them.
+ * @param enums - The enums, whose exports are taken first on PostgreSQL.
+ * @param provider - The provider of the datasource.
+ * @param views - The names of the schema's `view` blocks, which have no relations.
+ * @param external - The tables another module declares.
+ */
+export function voidTables(
+  models: readonly DMMF.Model[],
+  enums: readonly DMMF.DatamodelEnum[],
+  provider: 'postgresql' | 'cockroachdb' | 'mysql' | 'sqlite',
+  views: ReadonlySet<string>,
+  external?: ExternalTables,
+): ReadonlyMap<string, VoidTable> {
+  const imports = createImports('void', external)
+  resolveExportNames(imports, models, enums, resolveDbProvider(provider))
+  return new Map(
+    models.map((model) => {
+      const isExternal = imports.externalModels.has(model.name)
+      return [
+        model.name,
+        {
+          table: resolveVarName(model, imports),
+          isExternal,
+          relations:
+            isExternal || views.has(model.name)
+              ? []
+              : pairedRelationFields(model, models, imports, views).map((field) => field.name),
+        },
+      ]
+    }),
+  )
+}
+
 // The export `external` holds a model's table under, by the table's name in the database.
 function externalExport(model: DMMF.Model, external: ExternalTables | undefined) {
   const tableName = resolveTableName(model)
@@ -1736,6 +1783,19 @@ function isPairedRelation(
   )
 }
 
+// The relations of a model that its `relations` holds: every one drizzle-orm 0.45 can read, to a
+// table and not a view.
+function pairedRelationFields(
+  model: DMMF.Model,
+  models: readonly DMMF.Model[],
+  imports: DrizzleImports,
+  views: ReadonlySet<string>,
+) {
+  return model.fields.filter(
+    (f) => f.kind === 'object' && !views.has(f.type) && isPairedRelation(f, model, models, imports),
+  )
+}
+
 // `({ one, many })`, naming only what the relations call.
 function relationHelpers(entries: readonly TableRelation[]) {
   const kinds = new Set(entries.map((entry) => entry.kind))
@@ -1768,10 +1828,7 @@ export function makeTableRelations(
   const modelLines = ownModels(models, imports)
     .filter((model) => !views.has(model.name))
     .flatMap((model) => {
-      const relFields = model.fields.filter(
-        (f) =>
-          f.kind === 'object' && !views.has(f.type) && isPairedRelation(f, model, models, imports),
-      )
+      const relFields = pairedRelationFields(model, models, imports, views)
       if (relFields.length === 0) return []
       const entries = relFields.map((field) =>
         makeTableRelationField(field, model, models, relFields, imports),

@@ -1,20 +1,18 @@
-import path from 'node:path'
-
 import type { GeneratorOptions } from '@prisma/generator-helper'
 import { Effect } from 'effect'
 
 import { emit } from '../emit/index.js'
 import { fmt } from '../format/index.js'
 import { parsePrismaProvider } from '../generator/drizzle.js'
-import { externalProblem, voidSchema } from '../generator/void.js'
+import { voidSchema } from '../generator/void.js'
 import type { ExternalTables } from '../helper/drizzle.js'
 import { getBool, getString, getStrings } from '../prisma/config.js'
 import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
-import { SchemaFileError } from '../schema/errors.js'
-import { parseSchema, readSchemaFiles, schemaText } from '../schema/index.js'
-import type { SchemaFile } from '../schema/index.js'
+import { parseSchema, schemaText } from '../schema/index.js'
 import { GeneratorConfigError } from './errors.js'
+import { blockExternal, checkedExternal } from './external.js'
 import { outputFile, requireOutput } from './output.js'
+import { schemaFiles } from './schema-source.js'
 
 const PROVIDERS = 'sqlite (D1), postgresql, cockroachdb, and mysql'
 
@@ -32,47 +30,6 @@ function voidProvider(provider: string | null) {
   })
 }
 
-/** `external`, when it can be written as an import. */
-function checkedExternal(external: ExternalTables | undefined) {
-  return Effect.gen(function* () {
-    const problem = external === undefined ? null : externalProblem(external)
-    if (problem !== null) {
-      return yield* new GeneratorConfigError({ message: `Hekireki-Void: ${problem}.` })
-    }
-    return external
-  })
-}
-
-/**
- * The tables another module declares, as the generator block names them: `externalModule` is the
- * module, and each entry of `external` a table and its export, `"user:userTable"`.
- */
-function blockExternal(module: string | undefined, entries: readonly string[]) {
-  return Effect.gen(function* () {
-    if (module === undefined && entries.length === 0) return undefined
-    if (module === undefined) {
-      return yield* new GeneratorConfigError({
-        message:
-          'Hekireki-Void: `external` needs `externalModule`, the module that exports the tables (externalModule = "@auth-schema").',
-      })
-    }
-    const pairs = entries.map((entry) => {
-      const colon = entry.lastIndexOf(':')
-      return { entry, table: entry.slice(0, Math.max(colon, 0)), name: entry.slice(colon + 1) }
-    })
-    const malformed = pairs.find((pair) => pair.table === '' || pair.name === '')
-    if (malformed !== undefined) {
-      return yield* new GeneratorConfigError({
-        message: `Hekireki-Void: an \`external\` entry is a table and its export, "user:userTable": ${malformed.entry}`,
-      })
-    }
-    return yield* checkedExternal({
-      module,
-      tables: Object.fromEntries(pairs.map((pair) => [pair.table, pair.name])),
-    })
-  })
-}
-
 /** The schema of a Void project (https://void.cloud), which reads it from `db/schema.ts`. */
 export function voidCloud(options: GeneratorOptions) {
   return Effect.gen(function* () {
@@ -82,6 +39,7 @@ export function voidCloud(options: GeneratorOptions) {
     const external = yield* blockExternal(
       getString(config['externalModule']),
       getStrings(config['external']) ?? [],
+      'Hekireki-Void',
     )
     const resolved = outputFile(output, 'schema.ts')
     const blocks = prismaBlocks(options.datamodel)
@@ -111,25 +69,13 @@ export type VoidSchemaOptions = {
   readonly external?: ExternalTables
 }
 
-// A schema's text has a block, and a line break; a path has neither. What a path fails with is
-// said without the command line's hint, which names a flag the caller has none of.
-function schemaFiles(schema: string) {
-  return /[{\n]/u.test(schema)
-    ? Effect.succeed<readonly SchemaFile[]>([{ path: 'schema.prisma', content: schema }])
-    : readSchemaFiles(path.resolve(schema)).pipe(
-        Effect.mapError(
-          (error) => new SchemaFileError({ message: error.message.split('\n')[0] ?? '' }),
-        ),
-      )
-}
-
 /**
  * The `db/schema.ts` `hekireki-void` writes for a Prisma schema, formatted, for a caller that is
  * not `prisma generate`.
  */
 export function voidSchemaCode(options: VoidSchemaOptions) {
   return Effect.gen(function* () {
-    const external = yield* checkedExternal(options.external)
+    const external = yield* checkedExternal(options.external, 'Hekireki-Void')
     const files = yield* schemaFiles(options.schema)
     const parsed = yield* parseSchema(files)
     const provider = yield* voidProvider(parsed.provider)

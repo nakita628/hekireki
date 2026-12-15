@@ -95,6 +95,14 @@
       "types": "./dist/void.d.ts",
       "import": "./dist/void.js"
     },
+    "./er": {
+      "types": "./dist/er.d.ts",
+      "import": "./dist/er.js"
+    },
+    "./docs": {
+      "types": "./dist/docs.d.ts",
+      "import": "./dist/docs.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {

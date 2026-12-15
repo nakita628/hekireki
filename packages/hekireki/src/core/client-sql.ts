@@ -53,7 +53,8 @@ function messageOf(error: unknown) {
  * call, ending in `.toSQL()` (Drizzle) or `.compile()` (Kysely) where the docs' call is awaited,
  * and hekireki's own drizzle-orm or Kysely evaluates it. The module is imported from memory and
  * its `db` has no database behind it, so nothing is written and nothing connects. A query the
- * library refuses carries its message instead.
+ * library refuses carries its message instead, and one with no `build` has no statement: the
+ * module holds none for it.
  *
  * @param input.module - the module `drizzleSqlModule` or `kyselySqlModule` wrote for the queries
  * @param input.examples - the queries, in the order the module holds them
@@ -73,15 +74,22 @@ export function clientSql(input: {
         }),
     })
     const module = SqlModule.safeParse(loaded)
-    if (!module.success || module.data.default.length !== input.examples.length) {
+    const built = input.examples.filter((example) => example.build !== null)
+    if (!module.success || module.data.default.length !== built.length) {
       return yield* new QueryCompilerError({
         message: 'the module that builds the SQL does not hold a statement for each query',
       })
     }
+    // Where each query's statement is in the module, which holds one per query with a `build`.
+    const position = new Map(built.map((example, index) => [example, index]))
     return yield* Effect.forEach(
       input.examples,
-      (example, index) =>
-        Effect.try({
+      (example) => {
+        const index = position.get(example)
+        if (index === undefined) {
+          return Effect.succeed<BuiltQuery>({ example, statements: null, error: null })
+        }
+        return Effect.try({
           try: () => Statement.parse(module.data.default[index]?.()),
           catch: (error) => messageOf(error),
         }).pipe(
@@ -93,7 +101,8 @@ export function clientSql(input: {
             }),
             onFailure: (error): BuiltQuery => ({ example, statements: null, error }),
           }),
-        ),
+        )
+      },
       { concurrency: 1 },
     )
   })
