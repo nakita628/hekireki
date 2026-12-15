@@ -376,7 +376,7 @@ created with `Schema::create_table_from_entity` either.
 | `hekireki-atlas`   | Atlas HCL                           | `schemaName` (`public`, `main` on SQLite)                                                                                             |
 | `hekireki-openapi` | OpenAPI 3.1 (`.yaml`, `.json`)      | `title`, `version`, `paths`: the CRUD of each model                                                                                   |
 | `hekireki-er`      | ER diagram                          | `outputs`: files, one per extension (`.md`, `.dbml`, `.png`, `.svg`); `theme` (`light`, `dark`); `wireStyle` (`curved`, `orthogonal`) |
-| `hekireki-docs`    | Schema docs (`README.md`, diagrams) | `output`: the directory; `theme` (`light`, `dark`); `wireStyle` (`curved`, `orthogonal`)                                              |
+| `hekireki-docs`    | Schema docs (`README.md`, diagrams) | `output`: the directory; `theme` (`light`, `dark`); `wireStyle` (`curved`, `orthogonal`); `client` (`prisma`, `drizzle`, `kysely`)    |
 | `hekireki-seed`    | Schema module for `hekireki seed`   |                                                                                                                                       |
 
 `hekireki-er` and `hekireki-docs` draw with [er-chart](https://github.com/nakita628/er-kit), as
@@ -403,9 +403,23 @@ queries, and every enum, each described by its `///` comment; `er.svg`, the ER
 diagram it opens with; and `tables/<Model>.svg`, one diagram per model with a relation, of the
 model and the models it joins. The definitions are what `prisma migrate diff --from-empty` writes
 for PostgreSQL, MySQL and SQLite. The queries (every row, how many, with the relations, one by its
-key, a create, update and delete) are shown in Prisma Client beside the SQL they send, compiled by
-the query compiler of the project's own `@prisma/client` (Prisma 7 or newer); without one, they
-are shown as code. Nothing connects to a database for either.
+key, a create, update and delete) are shown beside the SQL they send, in the library `client`
+names: Prisma Client (`prisma`, the default), Drizzle over the tables `hekireki-drizzle` writes
+(`drizzle`), or Kysely over the `DB` `hekireki-kysely` writes (`kysely`, which reads no relations,
+so it has no query with them). The SQL is what the library itself builds, each one a dependency of
+hekireki: the query compiler of `@prisma/client`, drizzle-orm with its proxy driver, and Kysely
+with its `DummyDriver`. Nothing connects to a database, and nothing is read from the project's own
+`node_modules`. A default drizzle-orm computes is shown as the schema names it (`<uuid(7)>`), and
+`now()` and `@updatedAt` as one instant, so the docs are the same on every run.
+
+```prisma
+generator Docs {
+  provider = "hekireki-docs"
+  output   = "../docs"
+  client   = "drizzle"
+}
+```
+
 [example/generated/docs](https://github.com/nakita628/hekireki/tree/main/example/generated/docs)
 is such a directory.
 

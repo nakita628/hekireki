@@ -73,11 +73,10 @@ function compilerError(error: unknown) {
 }
 
 /**
- * The query compiler of the project's own `@prisma/client`, for one database: the one the client
- * the project generates runs, so the SQL is what its queries send. Resolved from where the schema
- * is, as the project's own imports are.
+ * The query compiler of the `@prisma/client` hekireki depends on, for one database: the one
+ * Prisma Client runs, so the SQL is what its queries send.
  */
-function loadCompiler(schemaPath: string, dialect: Dialect) {
+function loadCompiler(dialect: Dialect) {
   return Effect.gen(function* () {
     Reflect.set(globalThis, 'PRISMA_WASM_PANIC_REGISTRY', {
       set_message: (message: string) => {
@@ -85,15 +84,8 @@ function loadCompiler(schemaPath: string, dialect: Dialect) {
       },
     })
     const client = yield* Effect.try({
-      // A path below the schema resolves from its directory, whether it names a file or one.
-      try: () =>
-        createRequire(path.join(path.resolve(schemaPath), 'noop.js')).resolve(
-          '@prisma/client/package.json',
-        ),
-      catch: () =>
-        new QueryCompilerError({
-          message: '@prisma/client is not installed where the schema is',
-        }),
+      try: () => createRequire(import.meta.url).resolve('@prisma/client/package.json'),
+      catch: () => new QueryCompilerError({ message: '@prisma/client is not installed' }),
     })
     const name = `query_compiler_fast_bg.${dialect}`
     const bindingsFile = path.join(path.dirname(client), 'runtime', `${name}.mjs`)
@@ -103,7 +95,7 @@ function loadCompiler(schemaPath: string, dialect: Dialect) {
       try: (): Promise<unknown> => import(pathToFileURL(bindingsFile).href),
       catch: () =>
         new QueryCompilerError({
-          message: `@prisma/client has no query compiler for ${dialect} (Prisma 7 or newer ships one)`,
+          message: `@prisma/client has no query compiler for ${dialect}`,
         }),
     })
     const encoded = yield* Effect.tryPromise({
@@ -144,21 +136,20 @@ function loadCompiler(schemaPath: string, dialect: Dialect) {
 }
 
 /**
- * The SQL each query sends, as the project's Prisma Client builds it: every request compiled by
- * the client's own query compiler into the plan it runs, and the statements read off the plan.
+ * The SQL each query sends, as Prisma Client builds it: every request compiled by the client's
+ * own query compiler into the plan it runs, and the statements read off the plan.
  * Nothing connects to a database. A query the compiler refuses carries its message instead.
  *
- * @param input - the schema as one text and where it is, its database, and the queries
+ * @param input - the schema as one text, its database, and the queries
  * @returns each query with its statements, or why there are none
  */
 export function compileQueries(input: {
-  readonly schemaPath: string
   readonly datamodel: string
   readonly dialect: Dialect
   readonly examples: readonly QueryExample[]
 }) {
   return Effect.gen(function* () {
-    const QueryCompiler = yield* loadCompiler(input.schemaPath, input.dialect)
+    const QueryCompiler = yield* loadCompiler(input.dialect)
     const compiler = yield* Effect.try({
       try: () =>
         new QueryCompiler({

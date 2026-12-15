@@ -64,10 +64,12 @@ const config: KnipConfig = {
       // vite.config.ts and playwright.config.ts). Delete these two lines when the page comes back.
       ignore: ['src/studio/client/features/migrate/**', 'src/studio/client/routes/migrate.tsx'],
       ignoreDependencies: [
-        // test/lang runs these from this package's node_modules: `prisma` and `drizzle-kit` by
-        // the path of their bin, drizzle-orm and kysely through the node_modules link
-        // lang/setup.ts gives the two TypeScript harnesses.
+        // test/lang runs these from this package's node_modules, by the path of their bin.
         'drizzle-kit',
+        // The docs build each query's SQL with these: drizzle-orm from the schema module they
+        // import from memory, `@prisma/client` by the path of its query compiler, and kysely by
+        // a name the type checker does not follow (src/core/client-sql.ts).
+        '@prisma/client',
         'drizzle-orm',
         'kysely',
         'prisma',

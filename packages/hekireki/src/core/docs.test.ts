@@ -53,6 +53,8 @@ function run(output: string | null, config: Record<string, string> = {}) {
       config,
     },
     datasources: [],
+    // The schema as text, which the Drizzle and Kysely queries read the views of.
+    datamodel: '',
     dmmf: {
       datamodel: { models: [MODEL], enums: [], types: [], indexes: [] },
       // What Prisma Client gives the model: the queries the docs write for it.
@@ -196,7 +198,36 @@ await prisma.user.delete({ where: { id: 1 } });
 
   it('refuses an option it does not read', async () => {
     expect(failure(await run(path.join(tmp(), 'docs'), { outputs: 'x', nope: '1' }))).toBe(
-      'Cause([Fail(GeneratorConfigError: Hekireki-Docs does not read "outputs", "nope"; it takes theme, wireStyle.)])',
+      'Cause([Fail(GeneratorConfigError: Hekireki-Docs does not read "outputs", "nope"; it takes theme, wireStyle, client.)])',
     )
+  })
+
+  it('refuses a client it does not write queries in', async () => {
+    expect(failure(await run(path.join(tmp(), 'docs'), { client: 'typeorm' }))).toBe(
+      'Cause([Fail(GeneratorConfigError: client for Hekireki-Docs is "typeorm"; it takes prisma, drizzle, kysely.)])',
+    )
+  })
+
+  // No datasource: the calls are written alone, in the library `client` names, as the Markdown
+  // formatter lays them out. A call it breaks over lines is not among those read here.
+  it.each([
+    [
+      'drizzle',
+      ['await db.select().from(user);', 'await db.select({ count: count() }).from(user);'],
+    ],
+    [
+      'kysely',
+      [
+        'await db.selectFrom("User").selectAll().execute();',
+        'await db.selectFrom("User").selectAll().where("id", "=", 1).executeTakeFirst();',
+      ],
+    ],
+  ])('writes the queries in %s when client names it', async (client, calls) => {
+    const dir = path.join(tmp(), 'docs')
+    expect(Exit.isSuccess(await run(dir, { client }))).toBe(true)
+    const readme = readFileSync(path.join(dir, 'README.md'), 'utf8')
+    expect(
+      [...readme.matchAll(/```ts\n(.*)\n```/gu)].map((match) => match[1]).slice(0, 2),
+    ).toStrictEqual(calls)
   })
 })

@@ -116,6 +116,7 @@ initcap
 inputarea
 inspectdb
 inspectdb's
+Introspector
 IPAP
 javax
 jsonbs

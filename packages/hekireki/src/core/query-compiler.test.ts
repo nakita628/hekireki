@@ -1,12 +1,8 @@
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import path from 'node:path'
-
 import type { DMMF } from '@prisma/generator-helper'
 import { getDMMF } from '@prisma/get-dmmf'
 import type { GetDMMFError } from '@prisma/get-dmmf'
 import { Effect, Exit } from 'effect'
-import { afterAll, describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it } from 'vite-plus/test'
 
 import { queryExamples } from '../generator/query-examples.js'
 import type { QueryExample } from '../generator/query-examples.js'
@@ -38,23 +34,13 @@ view Status {
 }
 `
 
-// This package resolves `@prisma/client` as a project with it installed would.
-const HERE = import.meta.dirname
-
-const outside = mkdtempSync(path.join(tmpdir(), 'hekireki-query-compiler-'))
-
-function compile(
-  provider: 'postgresql' | 'mysql' | 'sqlite',
-  schemaPath = HERE,
-  examples?: readonly QueryExample[],
-) {
+function compile(provider: 'postgresql' | 'mysql' | 'sqlite', examples?: readonly QueryExample[]) {
   // Views are behind a preview feature, which the generator block turns on.
   const text = `datasource db {\n  provider = "${provider}"\n}\n\ngenerator client {\n  provider        = "prisma-client"\n  previewFeatures = ["views"]\n}\n${MODELS}`
   const result: DMMF.Document | GetDMMFError = getDMMF({ datamodel: [['schema.prisma', text]] })
   if ('type' in result) throw new Error(result.error.message)
   return Effect.runPromiseExit(
     compileQueries({
-      schemaPath,
       datamodel: text,
       dialect: provider,
       examples: examples ?? queryExamples(result),
@@ -67,15 +53,7 @@ function assertSuccess<A, E>(exit: Exit.Exit<A, E>): asserts exit is Exit.Succes
   if (Exit.isFailure(exit)) throw new Error(`expected a success, got ${String(exit.cause)}`)
 }
 
-function assertFailure<A, E>(exit: Exit.Exit<A, E>): asserts exit is Exit.Failure<A, E> {
-  if (Exit.isSuccess(exit)) throw new Error('expected a failure')
-}
-
 describe('compileQueries', () => {
-  afterAll(() => {
-    rmSync(outside, { recursive: true, force: true })
-  })
-
   it.each([
     [
       'postgresql',
@@ -117,7 +95,7 @@ describe('compileQueries', () => {
 
   it('reads the message of a query the compiler refuses', async () => {
     // A write to a view, which Prisma Client does not give it and queryExamples leaves out.
-    const exit = await compile('postgresql', HERE, [
+    const exit = await compile('postgresql', [
       {
         model: 'Status',
         name: 'delete',
@@ -137,13 +115,5 @@ describe('compileQueries', () => {
     expect(exit.value.map((query) => query.error)).toStrictEqual([
       "Operation 'deleteOne' for model 'Status' does not match any query.",
     ])
-  })
-
-  it('fails where the schema has no @prisma/client to compile with', async () => {
-    const exit = await compile('postgresql', path.join(outside, 'schema.prisma'))
-    assertFailure(exit)
-    expect(String(exit.cause)).toBe(
-      'Cause([Fail(QueryCompilerError: @prisma/client is not installed where the schema is)])',
-    )
   })
 })

@@ -618,6 +618,23 @@ export function resolveExportNames(
   }
 }
 
+/**
+ * The export `hekireki-drizzle` gives each model's table, by model name.
+ *
+ * @param models - The models, views among them.
+ * @param enums - The enums, whose exports are taken first on PostgreSQL.
+ * @param provider - The provider of the datasource.
+ */
+export function tableExportNames(
+  models: readonly DMMF.Model[],
+  enums: readonly DMMF.DatamodelEnum[],
+  provider: 'postgresql' | 'cockroachdb' | 'mysql' | 'sqlite',
+): ReadonlyMap<string, string> {
+  const imports = createImports()
+  resolveExportNames(imports, models, enums, resolveDbProvider(provider))
+  return new Map(models.map((model) => [model.name, resolveVarName(model, imports)]))
+}
+
 // The export of a model's table, as resolveExportNames resolved it.
 function resolveVarName(model: DMMF.Model, imports: DrizzleImports) {
   return imports.names.get(model.name) ?? camelIdentifier(resolveTableName(model))
