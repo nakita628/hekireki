@@ -78,14 +78,23 @@ export function clientSql(input: {
         message: 'the module that builds the SQL does not hold a statement for each query',
       })
     }
-    return input.examples.map((example, index): BuiltQuery => {
-      try {
-        const { sql, params, parameters } = Statement.parse(module.data.default[index]?.())
-        const statement = { sql, params: (params ?? parameters ?? []).map((v) => paramOf(v)) }
-        return { example, statements: [statement], error: null }
-      } catch (e) {
-        return { example, statements: null, error: messageOf(e) }
-      }
-    })
+    return yield* Effect.forEach(
+      input.examples,
+      (example, index) =>
+        Effect.try({
+          try: () => Statement.parse(module.data.default[index]?.()),
+          catch: (error) => messageOf(error),
+        }).pipe(
+          Effect.match({
+            onSuccess: ({ sql, params, parameters }): BuiltQuery => ({
+              example,
+              statements: [{ sql, params: (params ?? parameters ?? []).map((v) => paramOf(v)) }],
+              error: null,
+            }),
+            onFailure: (error): BuiltQuery => ({ example, statements: null, error }),
+          }),
+        ),
+      { concurrency: 1 },
+    )
   })
 }
