@@ -25,12 +25,20 @@
 //                                   reader guessing
 //   custom/schema-example-type      that example must parse against its own schema
 //                                   (no `example: 1` on a `z.array(...)`)
+//   custom/schema-example-shape     an object's example has the properties its schema has: every
+//                                   required one, none the schema does not declare
 //   custom/logic-camel-case         everything else in application logic is camelCase
 //                                   (UPPER_SNAKE constants allowed)
 //   custom/layer-suffix-pascal-case names ending in *UseCase / *Service / *Domain start uppercase
 //   custom/no-null-coercion-map     services return the driver's own absence value - no
 //                                   `.pipe(Effect.map((v) => v ?? null))` on a lookup result
 //   custom/no-dual-absence          a `Create*` schema property is optional or nullable, never both
+//   custom/no-empty-string-fallback (Studio server) a missing value is not turned into `''` - `?? ''`
+//                                   hides the missing case; say `=== null` or pass null on
+//   custom/match-status-order       a handler's `Match.tag` branches stand in the order of the
+//                                   statuses they answer with, as main.tsp lists the responses
+//   custom/client-no-interactive-nesting  no button inside a link
+//   custom/client-hover-only-visibility   nothing is shown on hover alone (no hover on touch)
 //   custom/no-let                   no `let` outside a `for` statement head - write the value as
 //                                   one const expression
 //   custom/no-mutation              no writing through a const binding - member assignment,
@@ -61,6 +69,8 @@
 // Tests are exempt from the structural rules (effect-gen-return, function-declaration, no-let,
 // no-mutation, no-pass-through): a test arranges and asserts imperatively when that is the clearest way to spell
 // the fixture out.
+import { absenceRules } from './absence.js'
+import { clientRules } from './client.js'
 import { codegenRules } from './codegen.js'
 import { docRules } from './docs.js'
 import { failureRules } from './failures.js'
@@ -598,6 +608,53 @@ function metaProperty(object, key) {
   )
 }
 
+// The methods that let a property be left out of the object it belongs to.
+const OPTIONAL_METHODS = new Set([
+  'optional',
+  'exactOptional',
+  'nullish',
+  'default',
+  'prefault',
+  'catch',
+])
+
+function isOptionalSchema(init) {
+  return chainMethodNames(init).some((name) => OPTIONAL_METHODS.has(name))
+}
+
+// An object literal every property of which is written as `name: value` (no spread, no computed
+// key): the only kind whose properties can be compared by name. Anything else is null.
+function readableObject(node) {
+  if (node?.type !== 'ObjectExpression') return null
+  const readable = node.properties.every(
+    (property) => property.type === 'Property' && property.key.type === 'Identifier',
+  )
+  return readable ? node : null
+}
+
+// What is wrong with the way an object's example writes one property of its schema: left out
+// though the schema requires it, or written as another kind of value. Null when nothing is.
+function examplePropertyProblem(property, example, label) {
+  const written = metaProperty(example, property.key.name)
+  const kind = isSchemaInit(property.value) ? effectiveKind(property.value) : null
+  // A property no literal can stand for (a date, a File, a union) is not looked at.
+  if (kind === null) return null
+  if (written === null) {
+    if (isOptionalSchema(property.value)) return null
+    return {
+      node: example,
+      message: `\`${label}\`'s example has no \`${property.key.name}\`, but the schema requires it. Add it to the example (an example that cannot parse against its own schema teaches the reader the old shape).`,
+    }
+  }
+  const writtenKind = exampleKind(written.value)
+  if (writtenKind === null || kind === 'literal') return null
+  if (kind === 'enum' ? writtenKind === 'string' : kind === writtenKind) return null
+  return {
+    node: written.value,
+    message: `\`${label}.${property.key.name}\` is a ${kind} schema but the example writes a ${writtenKind}. Update the example to the current shape.`,
+  }
+}
+
 // A schema declaration and its object properties - the two things the example rules look at.
 function eachDocumentedSchema(node, visit) {
   if (node.id.type !== 'Identifier' || !isSchemaInit(node.init)) return
@@ -662,6 +719,8 @@ const plugin = {
     ...docRules,
     ...performanceRules,
     ...codegenRules,
+    ...absenceRules,
+    ...clientRules,
     'effect-gen-return': {
       meta: {
         docs: {
@@ -948,6 +1007,33 @@ const plugin = {
                 context.report({
                   node: example.value,
                   message: `\`${label}\` is a ${kind} schema but its example is a ${written}. An example that cannot parse against its own schema is worse than none - it teaches the reader the wrong shape.`,
+                })
+              }
+            })
+          },
+        }
+      },
+    },
+    'schema-example-shape': {
+      meta: { docs: { description: 'an object example has the same properties as its schema' } },
+      create(context) {
+        return {
+          VariableDeclarator(node) {
+            eachDocumentedSchema(node, (init, _reportNode, label) => {
+              if (effectiveKind(init) !== 'object') return
+              const shape = readableObject(chainCallArgument(init, 'object'))
+              const meta = metaObject(init)
+              const example = readableObject(meta && metaProperty(meta, 'example')?.value)
+              if (shape === null || example === null) return
+              for (const property of shape.properties) {
+                const problem = examplePropertyProblem(property, example, label)
+                if (problem !== null) context.report(problem)
+              }
+              for (const property of example.properties) {
+                if (metaProperty(shape, property.key.name) !== null) continue
+                context.report({
+                  node: property.key,
+                  message: `\`${label}\`'s example has \`${property.key.name}\`, which is not a property of the schema. Remove it or rename it to the current property.`,
                 })
               }
             })

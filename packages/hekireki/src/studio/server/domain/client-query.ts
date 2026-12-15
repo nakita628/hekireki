@@ -163,9 +163,12 @@ function entryOf(
   }
   if (property.computed) return fail(property.key, 'Computed keys are not supported')
   if (property.shorthand) {
+    const name = nameOf(property.key)
     return fail(
       property.key,
-      `"${nameOf(property.key) ?? ''}" is a variable: write "${nameOf(property.key) ?? ''}: <value>"`,
+      name === null
+        ? 'A shorthand property is a variable: write "name: <value>"'
+        : `"${name}" is a variable: write "${name}: <value>"`,
     )
   }
   if (property.kind !== 'init' || property.method) {
@@ -197,7 +200,7 @@ function dateValue(node: NewExpression, now: number): Read<ClientValue> {
   }
   const date = new Date(argument.value)
   return Number.isNaN(date.getTime())
-    ? fail(node, `Invalid date: ${argument.raw ?? ''}`)
+    ? fail(node, `Invalid date: ${argument.raw ?? String(argument.value)}`)
     : done(date)
 }
 
@@ -359,7 +362,7 @@ const MakeClientQueryInput = z
   .readonly()
   .meta({
     description: 'Query text to read against the models of the schema',
-    example: { text: 'prisma.user.findMany()', models: ['User'] },
+    example: { text: 'prisma.user.findMany()', models: ['User'], now: 1_788_000_000_000 },
   })
 
 /**

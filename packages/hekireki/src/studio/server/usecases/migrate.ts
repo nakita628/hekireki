@@ -31,6 +31,7 @@ import {
   MigrateDatabaseError,
   MigrationNotFoundError,
 } from '../../../migrate/errors.js'
+import { DatabaseUnavailableError } from '../errors/index.js'
 import * as DatabaseService from '../services/index.js'
 import * as StudioService from '../services/index.js'
 import * as MigrateService from '../services/index.js'
@@ -40,13 +41,17 @@ function place() {
   return Effect.gen(function* () {
     const { state, db, cwd, migratePaths } = StudioService.studio()
     const driver = yield* db.driver
+    // An open connection was opened on a URL; one without it cannot be migrated.
+    if (db.target === null) {
+      return yield* new DatabaseUnavailableError({ reason: 'No database connected.' })
+    }
     const { schemaDir, migrationsDir } = yield* migratePaths.resolve()
     const snapshot = state.snapshot()
     return {
       driver,
       // The URL as found, password and all: what the check opens its own read-only connection
       // to, so it reads the database Studio is on rather than resolving one of its own.
-      url: db.target?.url ?? null,
+      url: db.target.url,
       cwd,
       schemaDir,
       migrationsDir,
@@ -74,7 +79,7 @@ function engineOf(at: Effect.Success<ReturnType<typeof place>>) {
     schemaDir: at.schemaDir,
     cwd: at.cwd,
     openShadow: () =>
-      DatabaseService.openShadowDatabase({ url: at.url ?? '', driver: at.driver, cwd: at.cwd }),
+      DatabaseService.openShadowDatabase({ url: at.url, driver: at.driver, cwd: at.cwd }),
   })
 }
 
@@ -283,7 +288,7 @@ export function planMigration(input: z.infer<typeof PlanMigrationInput>) {
     const decisions = input.decisions ?? (yield* readDecisions(decisionsPath))
     const report = yield* checkOpened({
       driver: opened.driver,
-      url: opened.url ?? '',
+      url: opened.url,
       schemaPath: opened.schemaPath,
       decisionsPath,
       decisions,
@@ -928,7 +933,7 @@ export function rehearse(input: z.infer<typeof RehearseInput>) {
       openCopy: () =>
         opened.driver.dialect === 'mysql'
           ? DatabaseService.openMysqlCopy({
-              url: opened.url ?? '',
+              url: opened.url,
               driver: opened.driver,
               cwd: opened.cwd,
             })

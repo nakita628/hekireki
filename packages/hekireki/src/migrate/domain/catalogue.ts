@@ -1,4 +1,4 @@
-import { quoteIdentifier } from '../../sql/index.js'
+import { quoteIdentifier } from 'er-sql'
 
 /** Prisma Migrate's own bookkeeping, and SQLite's; never part of a schema. */
 export const INTERNAL_TABLES = new Set(['_prisma_migrations', 'sqlite_sequence'])

@@ -30,10 +30,45 @@ test('the grid shows the rows and the pager counts them', async ({ page }) => {
   await expectNoHorizontalOverflow(page)
 })
 
+/** The box over the grid that searches the whole table. */
+function tableSearch(page: Page) {
+  return page.getByRole('searchbox', { name: 'Search the table' })
+}
+
+/** Adds a row through the form: the email is the one column that must be typed in. */
+async function addUser(page: Page, email: string) {
+  await page.getByRole('button', { name: 'Add row' }).click()
+  const form = page.getByRole('dialog', { name: 'Add a row to User' })
+  await form.getByRole('textbox', { name: /^email/u }).fill(email)
+  await form.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(form).toBeHidden()
+}
+
+/** Deletes the ticked rows: the button that counts them, then the dialog that names them. */
+async function deleteTicked(page: Page, count: number) {
+  await page.getByRole('button', { name: `Delete ${count}`, exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(page.getByRole('alertdialog')).toBeHidden()
+}
+
+/**
+ * Opens the editor of a row's `name` cell with the pencil on it. The cell is found by what it
+ * shows: once it has the focus its pencil is part of its name.
+ */
+async function editName(row: Locator, shown: string) {
+  await row
+    .getByRole('gridcell')
+    .filter({ hasText: new RegExp(`^${shown}$`, 'u') })
+    .hover()
+  await row.getByRole('button', { name: 'Edit name' }).click()
+}
+
 test('searches, edits a cell, adds and deletes a row', async ({ page }) => {
   await page.goto('/models/User?tab=data')
   const grid = page.getByRole('grid')
-  await page.getByPlaceholder('Search every column…').fill('bob')
+  const bob = grid.getByRole('row').filter({ hasText: 'bob@example.com' })
+  const editor = grid.getByRole('textbox', { name: 'name' })
+  await tableSearch(page).fill('bob')
   await expect(grid.getByRole('row')).toHaveCount(2)
   await expect(grid).toContainText('bob@example.com')
   // What put the row on screen is marked in it, whichever column it was found in.
@@ -41,41 +76,31 @@ test('searches, edits a cell, adds and deletes a row', async ({ page }) => {
 
   // Clicking a value picks it, and picks it only: no editor opens on a click that meant to read.
   await grid.getByRole('gridcell', { name: 'Bob', exact: true }).click()
-  await expect(grid.locator('input.cell-input')).toHaveCount(0)
+  await expect(editor).toHaveCount(0)
   // Editing a cell: the pencil on it, type, Enter.
-  await grid.getByRole('button', { name: 'Edit name' }).click()
-  const cell = grid.locator('input.cell-input')
-  await expect(cell).toHaveValue('Bob')
-  await cell.fill('Robert')
-  await cell.press('Enter')
+  await editName(bob, 'Bob')
+  await expect(editor).toHaveValue('Bob')
+  await editor.fill('Robert')
+  await editor.press('Enter')
   await expect(grid).toContainText('Robert')
-  await page.getByPlaceholder('Search every column…').fill('')
+  await tableSearch(page).fill('')
   await expect(grid.getByRole('row')).toHaveCount(4)
 
-  // Adding a row: the form row takes the required columns and saves.
-  await page.getByRole('button', { name: 'Add row' }).click()
-  await grid.getByPlaceholder('required').fill('dee@example.com')
-  await grid.getByRole('button', { name: 'Save row' }).click()
+  // Adding a row: the form takes the required columns and saves.
+  await addUser(page, 'dee@example.com')
   await expect(page.getByText('1–4 of 4 rows')).toBeVisible()
   await expect(grid).toContainText('dee@example.com')
 
-  // Deleting it again, through the row menu and the dialog that names the row.
-  await grid
-    .getByRole('row')
-    .filter({ hasText: 'dee@example.com' })
-    .getByRole('button', { name: /^Actions for/u })
-    .click()
-  await page.getByRole('menuitem', { name: 'Delete row' }).click()
-  await expect(page.getByRole('button', { name: 'Delete 1 row' })).toBeVisible()
-  await page.getByRole('button', { name: 'Delete 1 row' }).click()
+  // Deleting it again: ticked, then the dialog that names the row.
+  await tickBox(grid.getByRole('row').filter({ hasText: 'dee@example.com' })).check()
+  await deleteTicked(page, 1)
   await expect(page.getByText('1–3 of 3 rows')).toBeVisible()
   await expect(grid).not.toContainText('dee@example.com')
 
   // Put Bob's name back for the other tests.
-  await grid.getByRole('gridcell', { name: 'Robert', exact: true }).hover()
-  await grid.getByRole('button', { name: 'Edit name' }).click()
-  await grid.locator('input.cell-input').fill('Bob')
-  await grid.locator('input.cell-input').press('Enter')
+  await editName(grid.getByRole('row').filter({ hasText: 'bob@example.com' }), 'Robert')
+  await editor.fill('Bob')
+  await editor.press('Enter')
   await expect(grid).toContainText('Bob')
 })
 
@@ -85,9 +110,7 @@ test('ticking rows deletes them together', async ({ page }) => {
     await page.goto('/models/User?tab=data')
     const grid = page.getByRole('grid')
     for (const email of emails) {
-      await page.getByRole('button', { name: 'Add row' }).click()
-      await grid.getByPlaceholder('required').fill(email)
-      await grid.getByRole('button', { name: 'Save row' }).click()
+      await addUser(page, email)
       await expect(grid).toContainText(email)
     }
     await expect(page.getByText('1–5 of 5 rows')).toBeVisible()
@@ -95,11 +118,9 @@ test('ticking rows deletes them together', async ({ page }) => {
     for (const email of emails) {
       await tickBox(grid.getByRole('row').filter({ hasText: email })).check()
     }
-    await expect(page.getByText('2 rows selected')).toBeVisible()
-    await page.getByRole('button', { name: 'Delete', exact: true }).click()
-    await page.getByRole('button', { name: 'Delete 2 rows' }).click()
+    await deleteTicked(page, 2)
     await expect(page.getByText('1–3 of 3 rows')).toBeVisible()
-    await expect(page.getByText('2 rows selected')).toBeHidden()
+    await expect(page.getByRole('button', { name: /^Delete \d/u })).toBeHidden()
   } finally {
     // A run that stops half way would leave the two rows behind, and a retry would then fail on
     // the unique email instead of on what went wrong.
@@ -107,59 +128,36 @@ test('ticking rows deletes them together', async ({ page }) => {
   }
 })
 
-test('copies one cell and folds columns away', async ({ page }) => {
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
-  const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
+test('folds columns away, and still asks for every column of a new row', async ({ page }) => {
   await page.goto('/models/User?tab=data')
   const grid = page.getByRole('grid')
+  await expect(fieldHeaders(grid)).toHaveCount(4)
 
-  // A cell's own copy button takes that one value, and so does ⌘C on the picked cell — even
-  // with a row ticked, the chord is the cell's, not the row's.
-  const bob = grid.getByRole('row').filter({ hasText: 'bob@example.com' })
-  await tickBox(bob).check()
-  await bob.getByRole('gridcell', { name: 'bob@example.com' }).click()
-  await page.keyboard.press('ControlOrMeta+c')
-  await expect.poll(clipboard).toBe('bob@example.com')
-  await bob.getByRole('gridcell', { name: 'Bob', exact: true }).hover()
-  await bob.getByRole('button', { name: 'Copy name' }).click()
-  await expect.poll(clipboard).toBe('Bob')
-  await page.getByRole('button', { name: 'Clear selection' }).click()
-
-  // What the picker leaves on screen is what every other copy takes.
-  await page.getByRole('button', { name: /^Columns/u }).click()
+  await page.getByRole('button', { name: 'Columns' }).click()
   await page.getByRole('menuitemcheckbox', { name: 'name' }).click()
   await page.getByRole('menuitemcheckbox', { name: 'role' }).click()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('menu')).toHaveCount(0)
   await expect(fieldHeaders(grid)).toHaveCount(2)
-  await page.getByRole('button', { name: 'Export' }).click()
-  await page.getByRole('menuitem', { name: 'Copy this page', exact: true }).click()
-  await expect
-    .poll(async () => {
-      const copied = await clipboard()
-      return copied.split('\n')[0]
-    })
-    .toBe('id\temail')
-  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(grid).toContainText('bob@example.com')
+  await expect(grid).not.toContainText('Bob')
 
-  // A row is still written whole, so the form brings back the columns that are folded away.
+  // A row is still written whole, so the form has the columns that are folded away.
   await page.getByRole('button', { name: 'Add row' }).click()
-  await expect(fieldHeaders(grid)).toHaveCount(4)
-  await grid.getByRole('button', { name: 'Cancel' }).click()
+  const form = page.getByRole('dialog', { name: 'Add a row to User' })
+  await expect(form.getByRole('textbox', { name: /^name/u })).toBeVisible()
+  await expect(form.getByRole('combobox', { name: /^role/u })).toBeVisible()
+  await form.getByRole('button', { name: 'Cancel' }).click()
   await expect(fieldHeaders(grid)).toHaveCount(2)
 })
 
-test('the keyboard opens an edit, and Escape throws it away', async ({ page }) => {
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
-  const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
+test('a double click opens an edit, and Escape throws it away', async ({ page }) => {
   await page.goto('/models/User?tab=data')
   const grid = page.getByRole('grid')
   const bob = grid.getByRole('row').filter({ hasText: 'bob@example.com' })
-  const editor = grid.locator('input.cell-input')
+  const editor = grid.getByRole('textbox', { name: 'name' })
 
-  // Enter on the picked cell is the keyboard's pencil.
-  await bob.getByRole('gridcell', { name: 'Bob', exact: true }).click()
-  await page.keyboard.press('Enter')
+  await bob.getByRole('gridcell', { name: 'Bob', exact: true }).dblclick()
   await expect(editor).toHaveValue('Bob')
 
   // What was typed and then abandoned never reaches the database.
@@ -171,28 +169,103 @@ test('the keyboard opens an edit, and Escape throws it away', async ({ page }) =
   await page.reload()
   await expect(grid.getByRole('row').filter({ hasText: 'bob@example.com' })).toContainText('Bob')
   await expect(grid).not.toContainText('Nope')
+})
 
-  // The arrow keys move the pick, and ⌘C follows it. Sideways, React Aria first walks the
-  // picked cell's own two buttons, and ⌘C from one of them is still the cell's.
-  await grid.getByRole('gridcell', { name: 'Bob', exact: true }).click()
-  await page.keyboard.press('ArrowUp')
+/** A row's cell by what it shows: once it has the focus its buttons are part of its name. */
+function cellShowing(row: Locator, shown: string) {
+  return row.getByRole('gridcell').filter({ hasText: new RegExp(`^${shown}$`, 'u') })
+}
+
+test('copies one cell, and the page as it is on screen', async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
+  await page.goto('/models/User?tab=data')
+  const grid = page.getByRole('grid')
+  const bob = grid.getByRole('row').filter({ hasText: 'bob@example.com' })
+
+  // ⌘C on the picked cell takes that one value, and so does the cell's own copy button.
+  await cellShowing(bob, 'bob@example.com').click()
   await page.keyboard.press('ControlOrMeta+c')
-  await expect.poll(clipboard).toBe('Ada')
-  await page.keyboard.press('ArrowRight')
-  const ada = grid.getByRole('row').filter({ hasText: 'ada@example.com' })
-  await expect(ada.getByRole('button', { name: 'Copy name' })).toBeFocused()
-  await page.keyboard.press('ControlOrMeta+c')
-  await expect.poll(clipboard).toBe('Ada')
+  await expect.poll(clipboard).toBe('bob@example.com')
+  await cellShowing(bob, 'Bob').hover()
+  await bob.getByRole('button', { name: 'Copy name' }).click()
+  await expect.poll(clipboard).toBe('Bob')
+
+  // What the picker leaves on screen is what a copy of the page takes.
+  await page.getByRole('button', { name: 'Columns' }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'name' }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'role' }).click()
+  await page.keyboard.press('Escape')
+  await expect(fieldHeaders(grid)).toHaveCount(2)
+  await page.getByRole('button', { name: 'Copy', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Copy rows', exact: true }).click()
+  await expect
+    .poll(async () => {
+      const copied = await clipboard()
+      return copied.split('\n')[0]
+    })
+    .toBe('id\temail')
+
+  // A download is named after the model.
+  const downloading = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Copy', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Download CSV' }).click()
+  const download = await downloading
+  expect(download.suggestedFilename()).toBe('User.csv')
+})
+
+test('the keyboard opens an edit and goes to the search', async ({ page }) => {
+  await page.goto('/models/User?tab=data')
+  const grid = page.getByRole('grid')
+  const bob = grid.getByRole('row').filter({ hasText: 'bob@example.com' })
+  const editor = grid.getByRole('textbox', { name: 'name' })
+
+  // Enter on the picked cell is the keyboard's pencil.
+  await cellShowing(bob, 'Bob').click()
+  await page.keyboard.press('Enter')
+  await expect(editor).toHaveValue('Bob')
+  await editor.press('Escape')
+  await expect(editor).toHaveCount(0)
+
+  // `/` from a cell moves to the search of the table.
+  await cellShowing(bob, 'Bob').click()
+  await page.keyboard.press('/')
+  await expect(tableSearch(page)).toBeFocused()
+  await expect(tableSearch(page)).toHaveValue('')
+})
+
+test('folded-away columns stay folded across a reload', async ({ page }) => {
+  await page.goto('/models/User?tab=data')
+  const grid = page.getByRole('grid')
+  await expect(fieldHeaders(grid)).toHaveCount(4)
+
+  await page.getByRole('button', { name: 'Columns' }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'name' }).click()
+  await page.keyboard.press('Escape')
+  await expect(fieldHeaders(grid)).toHaveCount(3)
+  await expect(grid).not.toContainText('Bob')
+
+  await page.reload()
+  await expect(fieldHeaders(grid)).toHaveCount(3)
+  await expect(grid).toContainText('bob@example.com')
+  await expect(grid).not.toContainText('Bob')
+
+  // Showing it again is remembered the same way.
+  await page.getByRole('button', { name: 'Columns' }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'name' }).click()
+  await page.keyboard.press('Escape')
+  await page.reload()
+  await expect(fieldHeaders(grid)).toHaveCount(4)
+  await expect(grid).toContainText('Bob')
 })
 
 test('a click elsewhere saves the edit in progress', async ({ page }) => {
   await page.goto('/models/User?tab=data')
   const grid = page.getByRole('grid')
   const bob = grid.getByRole('row').filter({ hasText: 'bob@example.com' })
-  const editor = grid.locator('input.cell-input')
+  const editor = grid.getByRole('textbox', { name: 'name' })
 
-  await bob.getByRole('gridcell', { name: 'Bob', exact: true }).hover()
-  await bob.getByRole('button', { name: 'Edit name' }).click()
+  await editName(bob, 'Bob')
   await editor.fill('Rob')
   await grid.getByRole('gridcell', { name: 'ada@example.com' }).click()
   await expect(editor).toHaveCount(0)
@@ -201,8 +274,7 @@ test('a click elsewhere saves the edit in progress', async ({ page }) => {
   await expect(grid.getByRole('row').filter({ hasText: 'bob@example.com' })).toContainText('Rob')
 
   // Put Bob's name back for the other tests.
-  await grid.getByRole('gridcell', { name: 'Rob', exact: true }).hover()
-  await grid.getByRole('button', { name: 'Edit name' }).click()
+  await editName(grid.getByRole('row').filter({ hasText: 'bob@example.com' }), 'Rob')
   await editor.fill('Bob')
   await editor.press('Enter')
   await expect(grid).toContainText('Bob')
@@ -218,27 +290,28 @@ test('pages through a table larger than one page', async ({ page }) => {
   try {
     await page.goto('/models/User?tab=data')
     const grid = page.getByRole('grid')
-    await expect(page.getByText('1–100 of 123 rows · page 1 / 2')).toBeVisible()
+    const pager = page.getByRole('navigation', { name: 'pagination' })
+    await expect(pager).toContainText('1–100 of 123 rows')
     await expect(grid.getByRole('row')).toHaveCount(101)
     await expect(grid).toContainText('ada@example.com')
 
-    await page.getByRole('button', { name: 'Next' }).click()
-    await expect(page.getByText('101–123 of 123 rows · page 2 / 2')).toBeVisible()
+    await pager.getByRole('button', { name: 'Next' }).click()
+    await expect(pager).toContainText('101–123 of 123 rows')
     await expect(grid.getByRole('row')).toHaveCount(24)
     await expect(grid).toContainText('u120@paging.test')
     await expect(grid).not.toContainText('ada@example.com')
 
-    await page.getByRole('button', { name: 'First page' }).click()
-    await expect(page.getByText('1–100 of 123 rows · page 1 / 2')).toBeVisible()
-    await page.getByRole('button', { name: 'Last page' }).click()
-    await expect(page.getByText('101–123 of 123 rows · page 2 / 2')).toBeVisible()
-    await page.getByRole('button', { name: 'Previous' }).click()
-    await expect(page.getByText('1–100 of 123 rows · page 1 / 2')).toBeVisible()
+    await pager.getByRole('button', { name: 'First page' }).click()
+    await expect(pager).toContainText('1–100 of 123 rows')
+    await pager.getByRole('button', { name: 'Last page' }).click()
+    await expect(pager).toContainText('101–123 of 123 rows')
+    await pager.getByRole('button', { name: 'Previous' }).click()
+    await expect(pager).toContainText('1–100 of 123 rows')
 
     // A search starts over from the first page.
-    await page.getByRole('button', { name: 'Next' }).click()
-    await page.getByPlaceholder('Search every column…').fill('paging')
-    await expect(page.getByText('1–100 of 120 rows · page 1 / 2')).toBeVisible()
+    await pager.getByRole('button', { name: 'Next' }).click()
+    await tableSearch(page).fill('paging')
+    await expect(pager).toContainText('1–100 of 120 rows')
   } finally {
     runSql(`DELETE FROM "User" WHERE "email" LIKE '%@paging.test';`)
   }
@@ -249,8 +322,8 @@ test('picks an enum value and clears an optional one back to NULL', async ({ pag
   const grid = page.getByRole('grid')
   const bob = grid.getByRole('row').filter({ hasText: 'bob@example.com' })
   const cy = grid.getByRole('row').filter({ hasText: 'cy@example.com' })
-  const select = grid.locator('select.cell-input')
-  const input = grid.locator('input.cell-input')
+  const select = grid.getByRole('combobox', { name: 'role' })
+  const input = grid.getByRole('textbox', { name: 'name' })
 
   // An enum is edited from a list of its values, not typed.
   await bob.getByRole('gridcell', { name: 'VIEWER', exact: true }).hover()
@@ -263,50 +336,25 @@ test('picks an enum value and clears an optional one back to NULL', async ({ pag
 
   // An optional column takes a value, and an emptied editor puts NULL back.
   await expect(cy.getByRole('gridcell', { name: 'NULL' })).toBeVisible()
-  await cy.getByRole('gridcell', { name: 'NULL' }).hover()
-  await cy.getByRole('button', { name: 'Edit name' }).click()
+  await editName(cy, 'NULL')
   await expect(input).toHaveValue('')
   await input.fill('Cy')
   await input.press('Enter')
   await expect(cy).toContainText('Cy')
-  await cy.getByRole('gridcell', { name: 'Cy', exact: true }).hover()
-  await cy.getByRole('button', { name: 'Edit name' }).click()
+  await editName(cy, 'Cy')
   await input.fill('')
   await input.press('Enter')
   await expect(cy.getByRole('gridcell', { name: 'NULL' })).toBeVisible()
 
   // Put Bob's role back for the other tests.
-  await bob.getByRole('gridcell', { name: 'ADMIN', exact: true }).hover()
+  await bob
+    .getByRole('gridcell')
+    .filter({ hasText: /^ADMIN$/u })
+    .hover()
   await bob.getByRole('button', { name: 'Edit role' }).click()
   await select.selectOption('VIEWER')
   await select.press('Enter')
   await expect(bob).toContainText('VIEWER')
-})
-
-test('folded-away columns stay folded across a reload', async ({ page }) => {
-  await page.goto('/models/User?tab=data')
-  const grid = page.getByRole('grid')
-  const headers = fieldHeaders(grid)
-  await expect(headers).toHaveCount(4)
-
-  await page.getByRole('button', { name: /^Columns/u }).click()
-  await page.getByRole('menuitemcheckbox', { name: 'name' }).click()
-  await page.keyboard.press('Escape')
-  await expect(headers).toHaveCount(3)
-  await expect(grid).not.toContainText('Bob')
-
-  await page.reload()
-  await expect(fieldHeaders(grid)).toHaveCount(3)
-  await expect(grid).toContainText('bob@example.com')
-  await expect(grid).not.toContainText('Bob')
-
-  // Showing it again is remembered the same way.
-  await page.getByRole('button', { name: /^Columns/u }).click()
-  await page.getByRole('menuitemcheckbox', { name: 'name' }).click()
-  await page.keyboard.press('Escape')
-  await page.reload()
-  await expect(fieldHeaders(grid)).toHaveCount(4)
-  await expect(grid).toContainText('Bob')
 })
 
 // The SQL editor is CodeMirror: `fill` on its content replaces the whole buffer.
@@ -345,10 +393,11 @@ test('the SQL page runs a query and tabulates the result', async ({ page }) => {
   // The result is already in the browser, so ordering and narrowing it asks nothing of the server.
   await result.getByRole('columnheader', { name: 'title' }).click()
   await expect(result.getByRole('rowheader')).toHaveText(['Draft', 'Hello', 'Notes'])
-  await page.getByPlaceholder('Filter the result…').fill('draft')
+  const filter = page.getByRole('searchbox', { name: 'Filter the rows' })
+  await filter.fill('draft')
   await expect(result.getByRole('rowheader')).toHaveText(['Draft'])
-  await expect(page.getByText('1 of 3 shown')).toBeVisible()
-  await page.getByPlaceholder('Filter the result…').fill('')
+  await expect(page.getByText('1 of 3', { exact: true })).toBeVisible()
+  await filter.fill('')
 
   await sql.fill('SELECT count(*) AS n FROM "User"')
   await sql.press('Control+Enter')
@@ -387,10 +436,10 @@ test('the SQL page draws the statement, lights up the models it touches and type
   await expect(page.locator('pre')).toContainText('title: string | null')
   await expect(page.locator('pre')).toContainText('type Params = [string]')
 
-  // Columns: lineage back to the base tables, each one a link to its model page.
+  // Columns: lineage back to the base tables, each one a way to its model page.
   await page.getByRole('tab', { name: 'Columns' }).click()
-  await expect(page.getByRole('link', { name: 'User.email' })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Post.title' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'User.email' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Post.title' })).toBeVisible()
 
   // Run with the parameter filled in.
   await parameter.getByRole('textbox').fill('ADMIN')
@@ -466,9 +515,19 @@ test('the SQL page keeps a wide result inside its pane when the pane is narrowed
   const handle = page.getByRole('button', { name: 'Resize the schema' })
   await handle.press('Home')
   const split = await boxOf(handle)
-  const table = await boxOf(page.locator('.table__scroll-container'))
-  expect(table.x + table.width).toBeLessThanOrEqual(split.x)
+  const filter = await boxOf(page.getByRole('searchbox', { name: 'Filter the rows' }))
+  expect(filter.x + filter.width).toBeLessThanOrEqual(split.x)
+  await expect(page.getByText('ada@example.com').first()).toBeVisible()
   await expectNoHorizontalOverflow(page)
+})
+
+test('a column of the SQL page opens the model it comes from', async ({ page }) => {
+  await page.goto('/sql')
+  await sqlEditor(page).fill('SELECT p.title FROM "Post" p')
+  await page.getByRole('tab', { name: 'Columns' }).click()
+  await page.getByRole('button', { name: 'Post.title' }).click()
+  await expect(page).toHaveURL(/\/models\/Post$/u)
+  await expect(page.getByRole('heading', { level: 1, name: 'Post' })).toBeVisible()
 })
 
 test('the SQL editor completes columns with their types after an alias, and explains a name on hover', async ({
@@ -496,7 +555,7 @@ test('the SQL editor completes columns with their types after an alias, and expl
   // The hover watches the pointer travel, so it moves onto the word rather than appearing on it.
   await page.mouse.move(word.x - 40, word.y)
   await page.mouse.move(word.x, word.y, { steps: 6 })
-  const hover = page.locator('.cm-schema-tooltip')
+  const hover = page.locator('.cm-tooltip-hover')
   await expect(hover).toContainText('model User')
   await expect(hover).toContainText('email  String')
 })

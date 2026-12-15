@@ -1,4 +1,5 @@
 import { Button } from '@heroui/react'
+import { CodeBlock } from 'er-studio-react'
 import { useState } from 'react'
 import {
   LuChevronDown,
@@ -9,7 +10,6 @@ import {
   LuSparkles,
 } from 'react-icons/lu'
 
-import { CodeBlock } from '../../components/code-block.js'
 import { useMigrateBaseline } from '../../hooks/index.js'
 import { useMessages } from './language.js'
 import { BASELINE } from './messages.js'

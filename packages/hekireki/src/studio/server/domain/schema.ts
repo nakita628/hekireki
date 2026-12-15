@@ -317,7 +317,7 @@ const MakeDocumentationInput = z
  * // { documentation: 'Primary key', annotations: ['@z.uuid()'] }
  */
 export function makeDocumentation(input: z.infer<typeof MakeDocumentationInput>) {
-  const lines = (input.documentation ?? '').split('\n')
+  const lines = input.documentation?.split('\n') ?? []
   const annotations = lines.map((l) => l.trim()).filter((l) => isAnnotationLine(l))
   const prose = lines
     .filter((l) => !isAnnotationLine(l))

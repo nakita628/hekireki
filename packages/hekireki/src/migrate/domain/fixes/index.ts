@@ -1,5 +1,6 @@
+import { qualifiedName } from 'er-sql'
+
 import type { Dialect } from '../../../database/url.js'
-import { qualifiedName } from '../../../sql/index.js'
 import type { makeConversions } from '../conversion.js'
 import type { ModelFixes } from '../decisions.js'
 import type { makeExpectedTables } from '../tables.js'

@@ -1,4 +1,5 @@
-import { qualifiedName, stringLiteral } from '../../../sql/index.js'
+import { qualifiedName, stringLiteral } from 'er-sql'
+
 import type { makeConversions } from '../conversion.js'
 import type { ModelFixes } from '../decisions.js'
 import type { makeExpectedTables } from '../tables.js'

@@ -1,8 +1,8 @@
 import { Effect, Ref } from 'effect'
 import type { FileSystem } from 'effect'
+import { qualifiedName, quoteIdentifier } from 'er-sql'
 
 import type { Driver } from '../../database/driver.js'
-import { qualifiedName, quoteIdentifier } from '../../sql/index.js'
 import type { DatabaseUnavailableError } from '../../studio/server/errors/index.js'
 import type { MigrateEngineError } from '../errors.js'
 import { applyStatements, migrationDiff } from './commands.js'

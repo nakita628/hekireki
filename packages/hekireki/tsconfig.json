@@ -22,6 +22,10 @@
     "types": ["node"],
     "declaration": true,
     "moduleResolution": "bundler",
+    // Everything checked here runs in Node (the client has a tsconfig of its own), so a package
+    // with one build for Node and one for the browser is read as Node reads it: er-chart draws a
+    // PNG only in its native build.
+    "customConditions": ["node"],
     // @prisma/language-server only exports its stdio entry; its request handlers are loaded from
     // dist/lib at runtime (services/language.ts) and typed from the declarations shipped there.
     "paths": {

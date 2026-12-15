@@ -1,12 +1,11 @@
 import { Effect, Option } from 'effect'
+import { analyze, explainStatement, planOf, splitStatements } from 'er-sql'
 import * as z from 'zod'
 
-import { analyze, splitStatements } from '../../../sql/index.js'
 import { SQL_ROW_LIMIT } from '../constants/index.js'
 import * as DatabaseErrorDomain from '../domain/index.js'
 import * as DefaultsDomain from '../domain/index.js'
 import * as ModelDomain from '../domain/index.js'
-import * as PlanDomain from '../domain/index.js'
 import * as SchemaDomain from '../domain/index.js'
 import * as SqlDomain from '../domain/index.js'
 import * as ValuesDomain from '../domain/index.js'
@@ -95,7 +94,7 @@ export function readCounts() {
               dialect: driver.dialect,
               table: ModelDomain.tableName({ model }),
               columns: [],
-              search: '',
+              search: null,
             }),
           )
           .pipe(Effect.option),
@@ -193,7 +192,7 @@ export function readRows(input: z.infer<typeof ReadRowsInput>) {
     const model = schema?.models.find((m) => m.name === input.modelName)
     if (model === undefined) return yield* new UnknownModelError({ model: input.modelName })
     const driver = yield* db.driver
-    const page = { skip: input.skip, take: input.take, search: input.search ?? '' }
+    const page = { skip: input.skip, take: input.take, search: input.search ?? null }
     const fields = ModelDomain.tableColumns({ model })
     const columns = fields.map((field) => ModelDomain.columnName({ field }))
     const columnToField = new Map(
@@ -628,10 +627,8 @@ export function runSql(input: z.infer<typeof RunSqlInput>) {
  *   participant U as DatabaseUseCase
  *   participant S as StudioService
  *   participant D as DatabaseService
- *   participant X as sql (splitStatements)
+ *   participant X as er-sql
  *   participant V as ValuesDomain
- *   participant Q as SqlDomain
- *   participant P as PlanDomain
  *   participant E as DatabaseErrorDomain
  *   H->>U: explainSql({ sql, params })
  *   U->>S: studio().db
@@ -644,14 +641,14 @@ export function runSql(input: z.infer<typeof RunSqlInput>) {
  *     U-->>H: InvalidInputError
  *   end
  *   U->>V: makeBindValue({ dialect, value }) per param
- *   U->>Q: makeExplainStatement({ dialect, sql: first })
+ *   U->>X: explainStatement(dialect, first)
  *   U->>D: query({ sql: explain, params })
  *   alt DatabaseError
  *     U->>E: makeDatabaseErrorMessage({ message })
  *     U-->>H: DatabaseError, with the way out
  *   else rows
- *     U->>P: makePlan({ dialect, rows })
- *     P-->>U: nodes, raw
+ *     U->>X: planOf(dialect, rows)
+ *     X-->>U: dialect, nodes, raw
  *     U-->>H: dialect, nodes, raw
  *   end
  * ```
@@ -672,12 +669,11 @@ export function explainSql(input: z.infer<typeof RunSqlInput>) {
     )
     const explained = yield* worded(
       driver.query({
-        sql: SqlDomain.makeExplainStatement({ dialect: driver.dialect, sql: first }),
+        sql: explainStatement(driver.dialect, first),
         params,
       }),
     )
-    const { nodes, raw } = PlanDomain.makePlan({ dialect: driver.dialect, rows: explained.rows })
-    const plan = { dialect: driver.dialect, nodes, raw }
+    const plan = planOf(driver.dialect, explained.rows)
     return plan
   })
 }

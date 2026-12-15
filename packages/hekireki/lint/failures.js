@@ -5,6 +5,48 @@ import { TEST_FILE, filenameOf, isAsConst, isWithin, memberOf } from './helpers.
 const RECOVER =
   /^(catch|catchAll|catchCause|catchAllCause|catchTag|catchTags|catchIf|catchSome|catchSomeCause|orElse|orElseSucceed|orElseFail)$/u
 
+function isMatchCall(node, name) {
+  return (
+    node?.type === 'CallExpression' &&
+    node.callee.type === 'MemberExpression' &&
+    !node.callee.computed &&
+    node.callee.object.type === 'Identifier' &&
+    node.callee.object.name === 'Match' &&
+    node.callee.property.type === 'Identifier' &&
+    node.callee.property.name === name
+  )
+}
+
+// Whether the node is `c.json(body, 404)` / `c.body(body, 404)` with the status written out.
+function isStatusResponse(node) {
+  return (
+    node.type === 'CallExpression' &&
+    node.callee.type === 'MemberExpression' &&
+    !node.callee.computed &&
+    node.callee.object.type === 'Identifier' &&
+    node.callee.object.name === 'c' &&
+    node.callee.property.type === 'Identifier' &&
+    (node.callee.property.name === 'json' || node.callee.property.name === 'body') &&
+    node.arguments[1]?.type === 'Literal' &&
+    typeof node.arguments[1].value === 'number'
+  )
+}
+
+// The status of the first `c.json(..., 404)` found in a branch; undefined when it writes none.
+function statusCodeOf(node) {
+  if (node === null || typeof node !== 'object') return undefined
+  if (isStatusResponse(node)) return node.arguments[1].value
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'parent') continue
+    for (const child of Array.isArray(value) ? value : [value]) {
+      if (child === null || typeof child !== 'object' || typeof child.type !== 'string') continue
+      const code = statusCodeOf(child)
+      if (code !== undefined) return code
+    }
+  }
+  return undefined
+}
+
 export const failureRules = {
   // Why: an assertion only tells the compiler to trust you; nothing is checked at runtime.
   //   NG: const config = value as Config
@@ -22,6 +64,47 @@ export const failureRules = {
         if (!isAsConst(node)) context.report({ node, message })
       }
       return { TSAsExpression: check, TSTypeAssertion: check }
+    },
+  },
+
+  // Why: the branches of a handler's failure read in the order of the statuses they answer with
+  //      (4xx before 5xx): the order the responses are listed in main.tsp, and the lighter
+  //      failure before the heavier. Branches with the same status may stand in any order.
+  //   NG: Match.value(error).pipe(Match.tag('DatabaseUnavailableError', ... 503), Match.tag('InvalidInputError', ... 422), Match.exhaustive)
+  //   OK: Match.value(error).pipe(Match.tag('InvalidInputError', ... 422), Match.tag('DatabaseUnavailableError', ... 503), Match.exhaustive)
+  'match-status-order': {
+    meta: {
+      docs: { description: 'Match.tag branches must be ordered by the status code they return' },
+    },
+    create(context) {
+      return {
+        CallExpression(node) {
+          const callee = node.callee
+          if (
+            callee.type !== 'MemberExpression' ||
+            callee.computed ||
+            callee.property.type !== 'Identifier' ||
+            callee.property.name !== 'pipe' ||
+            !isMatchCall(callee.object, 'value')
+          ) {
+            return
+          }
+          const branches = node.arguments.flatMap((argument) => {
+            if (!isMatchCall(argument, 'tag')) return []
+            const tag =
+              argument.arguments[0]?.type === 'Literal' ? argument.arguments[0].value : '?'
+            const code = statusCodeOf(argument.arguments[1])
+            return code === undefined ? [] : [{ tag, code }]
+          })
+          const codes = branches.map((branch) => branch.code)
+          const sorted = codes.toSorted((a, b) => a - b)
+          if (codes.every((code, index) => code === sorted[index])) return
+          context.report({
+            node,
+            message: `Order the \`Match.tag\` branches by the status code they return (${branches.map((branch) => `${branch.tag} → ${branch.code}`).join(', ')}). List them as ${sorted.join(', ')}, the same order as the responses in main.tsp.`,
+          })
+        },
+      }
     },
   },
 

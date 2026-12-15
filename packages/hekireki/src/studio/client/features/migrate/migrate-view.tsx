@@ -1,5 +1,7 @@
 import { Button, Input, Label, TextField, toast } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
+import { ConfirmDialog } from 'er-data-react'
+import { CodeBlock } from 'er-studio-react'
 import type { InferResponseType } from 'hono/client'
 import { useEffect, useState } from 'react'
 import {
@@ -16,8 +18,6 @@ import {
 } from 'react-icons/lu'
 
 import type { migrateClient } from '../../api/index.js'
-import { CodeBlock } from '../../components/code-block.js'
-import { ConfirmDialog } from '../../components/confirm-dialog.js'
 import {
   getMigrateBackupsQueryKey,
   getMigrateBaselineQueryKey,

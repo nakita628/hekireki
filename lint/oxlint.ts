@@ -112,6 +112,12 @@ export const BASE_RULES: Rules = {
   'symbol-description': 'error',
   'import/no-amd': 'error',
   'unicorn/no-instanceof-array': 'error',
+  // A copy is asked for by name (`toSorted`, `toReversed`): `sort` and `reverse` write the array
+  // they are called on, which whoever handed it over still holds.
+  'unicorn/no-array-sort': 'error',
+  'unicorn/no-array-reverse': 'error',
+  // `'a' as const`, not `'a' as 'a'`: the literal is written once.
+  'typescript/prefer-as-const': 'error',
   'unicorn/prefer-date-now': 'error',
   'unicorn/prefer-response-static-json': 'error',
   'unicorn/text-encoding-identifier-case': 'error',
@@ -140,7 +146,7 @@ const PARTIAL_MATCHERS = [
   'toSatisfy',
 ] as const
 
-export const RESTRICTED_MATCHERS: Record<string, string> = {
+const RESTRICTED_MATCHERS: Record<string, string> = {
   toMatchSnapshot: 'Write the expected value out with toBe / toStrictEqual.',
   toMatchInlineSnapshot: 'Write the expected value out with toBe / toStrictEqual.',
   toThrowErrorMatchingSnapshot: 'Name the error the call throws.',

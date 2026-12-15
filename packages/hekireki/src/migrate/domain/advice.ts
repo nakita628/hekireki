@@ -1,5 +1,6 @@
+import { qualifiedName, quoteIdentifier } from 'er-sql'
+
 import type { Dialect } from '../../database/url.js'
-import { qualifiedName, quoteIdentifier } from '../../sql/index.js'
 import { fieldOf } from './checks.js'
 import { formatMapping } from './decisions.js'
 import { sqlOf } from './dialect.js'

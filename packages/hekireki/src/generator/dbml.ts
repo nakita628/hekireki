@@ -1,12 +1,9 @@
 import type { DMMF } from '@prisma/generator-helper'
+import { renderPng, renderSvg } from 'er-chart'
+import type { DiagramTheme, WireStyle } from 'er-chart'
 
-import { autoLayout } from '../diagram/layout.js'
-import { svgToPng } from '../diagram/png.js'
-import { renderDiagramSvg } from '../diagram/svg.js'
-import { withRasterFonts } from '../diagram/text.js'
 import { annotatedDbmlRefs, makeEnums, makeRelations, makeTables } from '../helper/dbml.js'
 import { makeSchema } from '../studio/server/domain/schema.js'
-import type { DiagramTheme } from '../types/index.js'
 
 /** The schema as DBML, named as the database names it: every `@map` / `@@map` applied. */
 export function dbmlContent(datamodel: DMMF.Datamodel) {
@@ -20,31 +17,38 @@ export function dbmlContent(datamodel: DMMF.Datamodel) {
 
 type DiagramSchema = ReturnType<typeof makeSchema>
 
+/** How a drawing is drawn: its colours, and how its wires run. Light and curved when left out. */
+export type DiagramStyle = {
+  readonly theme?: DiagramTheme
+  readonly wireStyle?: WireStyle
+}
+
+function schemaOf(datamodel: DMMF.Datamodel) {
+  return makeSchema({ dmmf: { datamodel }, files: [], provider: null, blocks: [] })
+}
+
 /** The ER diagram as Studio draws it, laid out automatically, as an SVG document. */
-export function erDiagramSvg(datamodel: DMMF.Datamodel, theme: DiagramTheme = 'light') {
-  return schemaSvg(
-    makeSchema({ dmmf: { datamodel }, files: [], provider: null, blocks: [] }),
-    theme,
-  )
+export function erDiagramSvg(datamodel: DMMF.Datamodel, style: DiagramStyle = {}) {
+  return schemaSvg(schemaOf(datamodel), style)
 }
 
 /**
- * Draws a schema as Studio holds it, laid out automatically, as an SVG document.
+ * Draws a schema as Studio holds it, laid out automatically, as an SVG document. The drawing is
+ * er-chart's, the one Studio's canvas shows.
  *
  * @param schema - the models, relations and enums to draw
- * @param theme - the colour scheme, light by default
+ * @param style - the colour scheme, light by default, and how the wires run, curved by default
  * @returns the SVG document
  */
 export function schemaSvg(
   schema: Pick<DiagramSchema, 'models' | 'relations' | 'enums'>,
-  theme: DiagramTheme = 'light',
+  style: DiagramStyle = {},
 ) {
-  return renderDiagramSvg({
+  return renderSvg({
     models: schema.models,
     relations: schema.relations,
     enums: schema.enums,
-    positions: autoLayout(schema),
-    theme,
+    ...style,
   })
 }
 
@@ -69,10 +73,16 @@ export function neighborhood(schema: DiagramSchema, model: string) {
 }
 
 /**
- * The ER diagram as Studio draws it, rasterised to PNG at 2x. The font stacks are swapped for the
- * ones that put CJK first: resvg draws no text at all for a family that lacks the glyphs, where
- * the browser the SVG is written for falls back a glyph at a time.
+ * The ER diagram as Studio draws it, rasterised to PNG at 2x. er-chart swaps the font stacks for
+ * the ones that put CJK first: its rasteriser draws no text at all for a family that lacks the
+ * glyphs, where the browser the SVG is written for falls back a glyph at a time.
  */
-export function erDiagramPng(datamodel: DMMF.Datamodel, theme: DiagramTheme = 'light') {
-  return svgToPng(withRasterFonts(erDiagramSvg(datamodel, theme)))
+export function erDiagramPng(datamodel: DMMF.Datamodel, style: DiagramStyle = {}): Uint8Array {
+  const schema = schemaOf(datamodel)
+  return renderPng({
+    models: schema.models,
+    relations: schema.relations,
+    enums: schema.enums,
+    ...style,
+  })
 }

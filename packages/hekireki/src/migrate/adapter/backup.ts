@@ -1,10 +1,10 @@
 import path from 'node:path'
 
 import { Effect } from 'effect'
+import { quoteIdentifier, stringLiteral } from 'er-sql'
 
 import type { Driver } from '../../database/driver.js'
 import { exists, fileStamp, makeDirectory, readDirectory, writeFile } from '../../file/index.js'
-import { quoteIdentifier, stringLiteral } from '../../sql/index.js'
 import { MigrateConfigError } from '../errors.js'
 import { createPostgresBackup, restorePostgresBackup } from './backup-postgres.js'
 

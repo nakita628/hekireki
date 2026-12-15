@@ -344,21 +344,6 @@ export const postMigrateMigrationsRouteHandler: RouteHandler<typeof postMigrateM
       onSuccess: (value) => Effect.succeed(c.json(CreatedMigrationSchema.parse(value), 200)),
       onFailure: (error) =>
         Match.value(error).pipe(
-          Match.tag('DatabaseUnavailableError', ({ reason }) =>
-            Effect.succeed(
-              c.json(
-                {
-                  type: '/problems/service-unavailable',
-                  title: 'Service Unavailable',
-                  status: 503,
-                  detail: reason,
-                  instance: c.req.path,
-                } as const,
-                503,
-                { 'Content-Type': 'application/problem+json' },
-              ),
-            ),
-          ),
           Match.tag('PlatformError', (failure) =>
             Effect.succeed(
               c.json(
@@ -371,6 +356,21 @@ export const postMigrateMigrationsRouteHandler: RouteHandler<typeof postMigrateM
                   errors: [{ field: 'name', message: String(failure) }],
                 } as const,
                 422,
+                { 'Content-Type': 'application/problem+json' },
+              ),
+            ),
+          ),
+          Match.tag('DatabaseUnavailableError', ({ reason }) =>
+            Effect.succeed(
+              c.json(
+                {
+                  type: '/problems/service-unavailable',
+                  title: 'Service Unavailable',
+                  status: 503,
+                  detail: reason,
+                  instance: c.req.path,
+                } as const,
+                503,
                 { 'Content-Type': 'application/problem+json' },
               ),
             ),
@@ -690,6 +690,22 @@ export const putMigrateDecisionsRouteHandler: RouteHandler<typeof putMigrateDeci
       onSuccess: (value) => Effect.succeed(c.json(MigrationDecisionsSchema.parse(value), 200)),
       onFailure: (error) =>
         Match.value(error).pipe(
+          Match.tag('PlatformError', (failure) =>
+            Effect.succeed(
+              c.json(
+                {
+                  type: '/problems/validation-failed',
+                  title: 'Validation Failed',
+                  status: 422,
+                  detail: 'The decisions could not be kept.',
+                  instance: c.req.path,
+                  errors: [{ field: 'decisions', message: String(failure) }],
+                } as const,
+                422,
+                { 'Content-Type': 'application/problem+json' },
+              ),
+            ),
+          ),
           Match.tag('MigrateConfigError', ({ message }) =>
             Effect.succeed(
               c.json(
@@ -716,22 +732,6 @@ export const putMigrateDecisionsRouteHandler: RouteHandler<typeof putMigrateDeci
                   instance: c.req.path,
                 } as const,
                 503,
-                { 'Content-Type': 'application/problem+json' },
-              ),
-            ),
-          ),
-          Match.tag('PlatformError', (failure) =>
-            Effect.succeed(
-              c.json(
-                {
-                  type: '/problems/validation-failed',
-                  title: 'Validation Failed',
-                  status: 422,
-                  detail: 'The decisions could not be kept.',
-                  instance: c.req.path,
-                  errors: [{ field: 'decisions', message: String(failure) }],
-                } as const,
-                422,
                 { 'Content-Type': 'application/problem+json' },
               ),
             ),

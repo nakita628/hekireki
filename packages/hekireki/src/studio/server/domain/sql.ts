@@ -1,6 +1,5 @@
+import { placeholder, quoteIdentifier } from 'er-sql'
 import * as z from 'zod'
-
-import { placeholder, quoteIdentifier } from '../../../sql/index.js'
 
 const Dialect = z
   .enum(['postgresql', 'mysql', 'sqlite'])
@@ -71,10 +70,10 @@ export function makePlaceholder(input: z.infer<typeof MakePlaceholderInput>) {
 function searchClause(
   dialect: z.infer<typeof Dialect>,
   columns: readonly string[],
-  term: string,
+  term: string | null,
   firstIndex: number,
 ) {
-  if (term === '' || columns.length === 0) return { sql: '', params: [] }
+  if (term === null || term === '' || columns.length === 0) return { sql: '', params: [] }
   const like = dialect === 'postgresql' ? 'ILIKE' : 'LIKE'
   const cast = (column: string) =>
     dialect === 'mysql'
@@ -102,7 +101,8 @@ const MakeSelectStatementInput = z
     take: z.number().int().min(0).meta({ description: 'Rows to return.', example: 100 }),
     search: z
       .string()
-      .meta({ description: 'Text every row must contain; empty for all rows.', example: 'ann' }),
+      .nullable()
+      .meta({ description: 'Text every row must contain; null for all rows.', example: 'ann' }),
   })
   .readonly()
   .meta({ description: 'A paged, searched, ordered read of one table' })
@@ -116,7 +116,7 @@ const MakeSelectStatementInput = z
  * @param input.orderBy - the key columns that fix the row order
  * @param input.skip - rows to skip
  * @param input.take - rows to return
- * @param input.search - text every row must contain; empty for all rows
+ * @param input.search - text every row must contain; null for all rows
  * @returns the statement and its parameters: the search terms, then `take` and `skip`
  * @example
  * ```sql
@@ -152,8 +152,8 @@ const MakeCountStatementInput = z
       .array(z.string())
       .readonly()
       .meta({ description: 'The columns the search looks at.', example: ['id', 'email'] }),
-    search: z.string().meta({
-      description: 'Text every counted row must contain; empty for all rows.',
+    search: z.string().nullable().meta({
+      description: 'Text every counted row must contain; null for all rows.',
       example: 'ann',
     }),
   })
@@ -166,7 +166,7 @@ const MakeCountStatementInput = z
  * @param input.dialect - the SQL dialect of the connected database
  * @param input.table - the table to count
  * @param input.columns - the columns the search looks at
- * @param input.search - text every counted row must contain; empty for all rows
+ * @param input.search - text every counted row must contain; null for all rows
  * @returns the statement and the search terms it binds
  * @example
  * ```sql
@@ -341,46 +341,5 @@ export function makeDeleteStatement(input: z.infer<typeof MakeDeleteStatementInp
   return {
     sql: `DELETE FROM ${makeIdentifier({ dialect, name: input.table })} WHERE ${where.sql}`,
     params: where.params,
-  }
-}
-
-const MakeExplainStatementInput = z
-  .object({
-    dialect: Dialect,
-    sql: z.string().meta({ description: 'The statement to explain.', example: 'SELECT 1' }),
-  })
-  .readonly()
-  .meta({
-    description: 'A statement and the dialect whose EXPLAIN syntax to use',
-    example: { dialect: 'sqlite', sql: 'SELECT 1' },
-  })
-
-/**
- * The EXPLAIN form each database answers with a machine-readable plan.
- *
- * @param input.dialect - the dialect whose EXPLAIN syntax to use
- * @param input.sql - the statement to explain; a trailing `;` is dropped
- * @returns the EXPLAIN statement
- * @example
- * ```sql
- * -- makeExplainStatement({ dialect: 'sqlite', sql: 'SELECT 1;' })
- * EXPLAIN QUERY PLAN SELECT 1
- * -- postgresql
- * EXPLAIN (FORMAT JSON) SELECT 1
- * -- mysql
- * EXPLAIN FORMAT=JSON SELECT 1
- * ```
- */
-export function makeExplainStatement(input: z.infer<typeof MakeExplainStatementInput>) {
-  const body = input.sql.trim().replace(/;\s*$/u, '')
-  switch (input.dialect) {
-    case 'sqlite':
-      return `EXPLAIN QUERY PLAN ${body}`
-    case 'postgresql':
-      return `EXPLAIN (FORMAT JSON) ${body}`
-    case 'mysql':
-      return `EXPLAIN FORMAT=JSON ${body}`
-    default:
-      return `EXPLAIN ${body}`
   }
 }

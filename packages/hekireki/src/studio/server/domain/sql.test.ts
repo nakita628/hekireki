@@ -1,10 +1,9 @@
+import { splitStatements } from 'er-sql'
 import { describe, expect, it } from 'vite-plus/test'
 
-import { splitStatements } from '../../../sql/index.js'
 import {
   makeCountStatement,
   makeDeleteStatement,
-  makeExplainStatement,
   makeIdentifier,
   makeInsertStatement,
   makePlaceholder,
@@ -76,7 +75,7 @@ describe('makeSelectStatement', () => {
 describe('makeCountStatement', () => {
   it('counts with the same search clause', () => {
     expect(
-      makeCountStatement({ dialect: 'sqlite', table: 'users', columns: ['id'], search: '' }),
+      makeCountStatement({ dialect: 'sqlite', table: 'users', columns: ['id'], search: null }),
     ).toStrictEqual({
       sql: 'SELECT COUNT(*) AS "count" FROM "users"',
       params: [],
@@ -149,19 +148,5 @@ describe('splitStatements', () => {
       'SELECT 2 /* three; */',
     ])
     expect(splitStatements('  ;; ')).toStrictEqual([])
-  })
-})
-
-describe('makeExplainStatement', () => {
-  it('asks each database for its machine-readable plan, without the trailing semicolon', () => {
-    expect(makeExplainStatement({ dialect: 'sqlite', sql: 'SELECT 1;' })).toBe(
-      'EXPLAIN QUERY PLAN SELECT 1',
-    )
-    expect(makeExplainStatement({ dialect: 'postgresql', sql: ' SELECT 1 ' })).toBe(
-      'EXPLAIN (FORMAT JSON) SELECT 1',
-    )
-    expect(makeExplainStatement({ dialect: 'mysql', sql: 'SELECT 1' })).toBe(
-      'EXPLAIN FORMAT=JSON SELECT 1',
-    )
   })
 })

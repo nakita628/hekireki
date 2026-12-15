@@ -1,4 +1,5 @@
-import { qualifiedName } from '../../../sql/index.js'
+import { qualifiedName } from 'er-sql'
+
 import type { ModelFixes } from '../decisions.js'
 import { sqlOf } from '../dialect.js'
 import { separate } from './resolution.js'

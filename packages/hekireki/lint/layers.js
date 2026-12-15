@@ -59,6 +59,8 @@ const RAW_REQUEST_READERS = new Set([
 const DOMAIN_ALLOWED = [
   /^zod(\/.*)?$/u,
   /^acorn$/u,
+  // The SQL words (`quoteIdentifier`, `splitStatements`) that were `src/sql`: pure, and a package now.
+  /^er-sql$/u,
   /^\.\/[^/]+$/u,
   /^(\.\.\/)+(types|annotation|naming|prisma|literal|list|network|sql)(\/[\w-]+)?(\.js)?$/u,
 ]
@@ -189,13 +191,13 @@ export const layerRules = {
   //      library (ids, dates, http, effect) cannot slip in.
   //   NG: import { Effect } from 'effect' / import fs from 'node:fs' / import '../services/index.js'
   //   OK: import * as z from 'zod' / import { makeCell } from './values.js'
-  //   OK: import { quoteIdentifier } from '../../../sql/index.js'
+  //   OK: import { quoteIdentifier } from 'er-sql'
   //   OK: import type { DMMF } from '@prisma/generator-helper'
   'domain-import-allowlist': {
     meta: {
       docs: {
         description:
-          "domain may import only zod, acorn, other domain modules, the package's pure modules and types",
+          "domain may import only zod, acorn, er-sql, other domain modules, the package's pure modules and types",
       },
     },
     create(context) {
@@ -207,7 +209,7 @@ export const layerRules = {
           if (DOMAIN_ALLOWED.some((pattern) => pattern.test(source))) return
           context.report({
             node: node.source,
-            message: `Domain may import only zod, acorn, other domain modules and the package's pure modules (types, annotation, naming, prisma, literal, list, network, sql), not \`${source}\`. Anything that talks to the outside world belongs in a service; the usecase passes the result in as a value. \`import type\` is fine.`,
+            message: `Domain may import only zod, acorn, er-sql, other domain modules and the package's pure modules (types, annotation, naming, prisma, literal, list, network, sql), not \`${source}\`. Anything that talks to the outside world belongs in a service; the usecase passes the result in as a value. \`import type\` is fine.`,
           })
         }),
         ImportExpression(node) {

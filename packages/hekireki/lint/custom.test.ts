@@ -609,7 +609,8 @@ tester.run('domain-import-allowlist', rule('domain-import-allowlist'), {
     tsCase(`import * as z from 'zod'`, DOMAIN_FILE),
     tsCase(`import { parse } from 'acorn'`, DOMAIN_FILE),
     tsCase(`import { makeCell } from './values.js'`, DOMAIN_FILE),
-    tsCase(`import { quoteIdentifier } from '../../../sql/index.js'`, DOMAIN_FILE),
+    tsCase(`import { quoteIdentifier } from 'er-sql'`, DOMAIN_FILE),
+    tsCase(`import { sqliteAffinity } from '../../../sql/index.js'`, DOMAIN_FILE),
     tsCase(`import { erKey } from '../../../prisma/relation.js'`, DOMAIN_FILE),
     tsCase(`import type { DMMF } from '@prisma/generator-helper'`, DOMAIN_FILE),
   ],
@@ -753,6 +754,128 @@ tester.run('match-exhaustive', rule('match-exhaustive'), {
   invalid: [
     { ...tsCase(`Match.value(error).pipe(Match.tag('A', a))`), errors: 1 },
     { ...tsCase(`Match.value(error).pipe(Match.tag('A', a), Match.orElse(b))`), errors: 2 },
+  ],
+})
+
+tester.run('match-status-order', rule('match-status-order'), {
+  valid: [
+    tsCase(
+      `Match.value(error).pipe(Match.tag('A', () => c.json(a, 422)), Match.tag('B', () => c.json(b, 503)), Match.exhaustive)`,
+    ),
+    tsCase(
+      `Match.value(error).pipe(Match.tag('A', () => c.json(a, 422)), Match.tag('B', () => c.json(b, 422)), Match.exhaustive)`,
+    ),
+    tsCase(`Match.value(error).pipe(Match.tag('A', a), Match.tag('B', b), Match.exhaustive)`),
+  ],
+  invalid: [
+    {
+      ...tsCase(
+        `Match.value(error).pipe(Match.tag('A', () => c.json(a, 503)), Match.tag('B', () => c.json(b, 422)), Match.exhaustive)`,
+      ),
+      errors: 1,
+    },
+    {
+      ...tsCase(
+        `Match.value(error).pipe(Match.tag('A', () => Effect.succeed(c.json(a, 503, headers))), Match.tag('B', () => Effect.succeed(c.body(null, 404))), Match.exhaustive)`,
+      ),
+      errors: 1,
+    },
+  ],
+})
+
+tester.run('no-empty-string-fallback', rule('no-empty-string-fallback'), {
+  valid: [
+    tsCase(`const name = c.req.query('model') ?? null`),
+    tsCase(`const label = name ?? 'untitled'`),
+    tsCase(`const name = given || ''`),
+    tsCase(`if (name !== null && name !== '') read(name)`),
+  ],
+  invalid: [
+    { ...tsCase(`readModel({ name: c.req.query('model') ?? '' })`), errors: 1 },
+    { ...tsCase(`if ((model.dbName ?? '') !== '') read(model)`), errors: 1 },
+    { ...tsCase(`const text = first?.text ?? second?.text ?? ''`), errors: 1 },
+  ],
+})
+
+tester.run('schema-example-shape', rule('schema-example-shape'), {
+  valid: [
+    tsCase(
+      `const A = z.object({ ip: z.string(), port: z.number().optional() }).meta({ description: 'a', example: { ip: '203.0.113.1' } })`,
+    ),
+    tsCase(
+      `const A = z.object({ ip: z.string(), at: z.date() }).meta({ description: 'a', example: { ip: '203.0.113.1' } })`,
+    ),
+    tsCase(
+      `const A = z.object({ ip: z.string() }).meta({ description: 'a', example: { ...base } })`,
+    ),
+    tsCase(`const A = z.object({ ip: z.string() }).meta({ description: 'a' })`),
+  ],
+  invalid: [
+    {
+      ...tsCase(
+        `const A = z.object({ ip: z.string(), agent: z.string().nullable() }).meta({ description: 'a', example: { ip: '203.0.113.1' } })`,
+      ),
+      errors: 1,
+    },
+    {
+      ...tsCase(
+        `const A = z.object({ ip: z.string() }).meta({ description: 'a', example: { ip: '203.0.113.1', port: 443 } })`,
+      ),
+      errors: 1,
+    },
+    {
+      ...tsCase(
+        `const A = z.object({ code: z.object({ kind: z.string() }) }).meta({ description: 'a', example: { code: '123456' } })`,
+      ),
+      errors: 1,
+    },
+  ],
+})
+
+const jsxTester = new RuleTester({
+  languageOptions: { sourceType: 'module', parserOptions: { ecmaFeatures: { jsx: true } } },
+})
+
+function clientCase(code: string) {
+  return tsCase(code, 'src/studio/client/features/x/x.tsx')
+}
+
+jsxTester.run('client-no-interactive-nesting', rule('client-no-interactive-nesting'), {
+  valid: [
+    clientCase(`const a = <Link to="/prisma" className="button">Open the schema</Link>`),
+    clientCase(`const a = <div><Button>Save</Button></div>`),
+  ],
+  invalid: [
+    { ...clientCase(`const a = <Link to="/prisma"><Button>Open</Button></Link>`), errors: 1 },
+    { ...clientCase(`const a = <a href="/"><span><button>Open</button></span></a>`), errors: 1 },
+  ],
+})
+
+jsxTester.run('client-hover-only-visibility', rule('client-hover-only-visibility'), {
+  valid: [
+    clientCase(`const a = <button className="text-faint hover:text-accent-text">Copy</button>`),
+    clientCase(`const a = <button className="opacity-0">Copy</button>`),
+    clientCase(`const a = <button className={shown ? 'opacity-100' : 'opacity-0'}>Copy</button>`),
+  ],
+  invalid: [
+    {
+      ...clientCase(
+        `const a = <button className="opacity-0 group-hover:opacity-100">Copy</button>`,
+      ),
+      errors: 1,
+    },
+    {
+      ...clientCase(
+        'const a = <button className={`invisible hover:visible ${extra}`}>Copy</button>',
+      ),
+      errors: 1,
+    },
+    {
+      ...clientCase(
+        `const a = <button className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100">Copy</button>`,
+      ),
+      errors: 1,
+    },
   ],
 })
 

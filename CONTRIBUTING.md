@@ -98,7 +98,7 @@ packages/hekireki/src/
 ├── literal/     # values written as another language's literals: Python, TypeScript, YAML, and the placeholders a file resolves last
 ├── list/        # lists: batches of a fixed size, and whether two hold the same items
 ├── network/     # whether a hostname is this machine (Studio answers only those)
-├── sql/         # SQL text: the console's parser and analyzer, statement splitting, and the identifier quoting and placeholders every dialect needs
+├── sql/         # What er-sql leaves to this package: laying a statement out for reading (sql-formatter) and SQLite's type affinity. The parser and analyzer, statement splitting, identifier quoting and placeholders are er-sql's
 ├── helper/      # composition of the modules above — the per-target codegen logic lives here, with what the validation generators share
 ├── generator/   # assembles helper output into files
 ├── core/        # Prisma generator entrypoints (options → generate → emit)
@@ -131,8 +131,25 @@ The Studio client is [HeroUI v3](https://heroui.com) (React Aria + Tailwind CSS 
 key caps, toasts, dialogs or SVG paths: reach for the component before writing one.
 
 `styles.css` keeps Studio's own palette (`--c-*`) and points HeroUI's variables at it, so both
-draw from one set of colours — the same one the ER diagram's PNG/SVG exporter writes literally
-(`PALETTES` in `constants/diagram.ts`). Change a colour there, in one place.
+draw from one set of colours — the same one the ER diagram is drawn in, on the canvas and in
+its PNG/SVG downloads (`PALETTES` of `er-chart-react`). A colour changed here has to change
+there too.
+
+The ER diagram is not drawn here: the layout, the wires and the SVG/PNG are
+[er-chart](https://github.com/nakita628/er-kit)'s, which the `hekireki-er` and `hekireki-docs`
+generators call, and Studio's canvas is `er-chart-react`'s `SchemaCanvas`
+(`features/schema/schema-view.tsx` hands it the schema, the stored layout, the theme and the
+wire style). A change to how the diagram looks belongs in er-kit.
+
+The rest of what a schema Studio is made of comes from er-kit too, and is not written here
+either: the frame, the sidebar, the command palette, split panes, the fields table, the details
+panel, the enum and documentation pages and the query page's result pane are `er-studio-react`'s;
+the data grid and the result table are `er-data-react`'s; the SQL editor, the data-flow graph, the
+columns, type, parameter and plan views are `er-sql-react`'s, on the analysis of `er-sql` (which
+the server runs, with its `EXPLAIN` reader). Studio hands them the schema, the rows, its routes
+(`components/studio-link.tsx`) and the theme; `styles.css` points their `--erk-*` colours at the
+palette above. What is still drawn here is what only this Studio has: the Prisma schema editor,
+the Prisma Client page's editor and the Migrate page.
 
 Two `overrides` in `pnpm-workspace.yaml` pin `@react-types/color` and `@react-types/slider` below
 the versions HeroUI asks for: at those versions they depend on Adobe's Spectrum design system for
@@ -156,7 +173,7 @@ Most of these are enforced by `pnpm exec vp lint` (the oxlint plugin in `package
 - **A helper earns its place by holding logic** used in several places. Don't lift a value into a function to save repeating it (a handler's problem response, an options object), and don't name a few lines used once; write them where they are used.
 - **A function that builds SQL shows the SQL**: its TSDoc carries an `@example` with a fenced `sql` block for a small named case, per dialect where they differ, taken from running the function or from a test's expectation.
 - **A generator reads a `///` comment through `stripAnnotations` or an annotation reader.** The prose goes into the generated code as that language's comment, the annotation lines never do; a comment writer takes the prose (`goCommentLines(stripAnnotations(field.documentation))`), and a JSDoc / KDoc / PHPDoc comment around text is built by `docBlockLines`. `lint/codegen.js` holds both (`custom/documentation-read`, `custom/doc-block-helper`).
-- **A generator returns the same text for the same schema.** Nothing in `src/helper`, `src/generator`, the leaves (`src/annotation`, `src/naming`, `src/prisma`, `src/literal`, `src/list`, `src/network`) or `src/diagram` reads the clock, draws a random value, reads `process`, logs, waits or is `async` (`custom/generator-pure`); and a helper imports nothing of `src/generator` (`custom/helper-no-generator-import`). The values a generator needs are read in `src/core` and passed in.
+- **A generator returns the same text for the same schema.** Nothing in `src/helper`, `src/generator`, the leaves (`src/annotation`, `src/naming`, `src/prisma`, `src/literal`, `src/list`, `src/network`) reads the clock, draws a random value, reads `process`, logs, waits or is `async` (`custom/generator-pure`); and a helper imports nothing of `src/generator` (`custom/helper-no-generator-import`). The values a generator needs are read in `src/core` and passed in.
 - **A test asserts what it means, unconditionally.** The jest plugin's rules hold the tests (oxlint reads `describe` / `it` / `expect` by name): no `.only` or `.skip` left behind, no title twice, an `expect` outside a branch (only `test/db`, where a scenario runs on four servers, branches on the server), `toStrictEqual` and never `toEqual`, `toBe` for a primitive, and no snapshot — the expected text is written in the test. A matcher that looks at a part of the value (`toContain`, `toMatch`, `toMatchObject`, `toHaveProperty`, `toSatisfy`, and `expect.objectContaining` and its kin inside `toStrictEqual`) is reported, as is one that passes on almost anything (`toBeTruthy`, `toBeDefined`, `toBeTypeOf`); `lint/oxlint.ts` names what stays beside `toBe` and `toStrictEqual`. Every `it` sits in a `describe` named for what it tests.
 - **A generator's options are its README row.** An option `src/core/<target>.ts` reads from `options.generator.config` is listed in the row of `hekireki-<target>` in the README's tables, and the row lists none it does not read (`custom/generator-option-documented`). `src/bin/index.test.ts` holds every provider to a shim, a `bin` entry, a row of the README's tables and a block of `example/schema.prisma`, so the golden files cover it.
 - **Generated SQL carries no comment of ours.** `hekireki migrate plan` writes statements and one marker line, `-- hekireki migrate plan`; what a person needs to know goes to the CLI's notes.

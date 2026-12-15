@@ -1,11 +1,12 @@
 import { Button } from '@heroui/react'
+import { ResultTable } from 'er-data-react'
 import type { InferResponseType } from 'hono/client'
 import { useState } from 'react'
 import { LuEye, LuTableProperties } from 'react-icons/lu'
 
 import type { migrateClient } from '../../api/index.js'
-import { ResultTable } from '../../components/result-table.js'
 import { usePostDbSql } from '../../hooks/index.js'
+import { useUiStore } from '../../lib/index.js'
 import { useMessages } from './language.js'
 import { PREVIEWS } from './messages.js'
 
@@ -17,6 +18,7 @@ type Plan = InferResponseType<typeof migrateClient.migrate.plan.$post, 200>
  * so the result can be looked at before a single statement has run.
  */
 function Preview({ preview }: { readonly preview: Plan['previews'][number] }) {
+  const theme = useUiStore((state) => state.theme)
   const t = useMessages(PREVIEWS)
   const [open, setOpen] = useState(false)
   const rows = usePostDbSql()
@@ -41,7 +43,7 @@ function Preview({ preview }: { readonly preview: Plan['previews'][number] }) {
       </div>
       {open && rows.data !== undefined ? (
         <div className="border-t border-line">
-          <ResultTable columns={rows.data.columns} rows={rows.data.rows} />
+          <ResultTable columns={rows.data.columns} rows={rows.data.rows} theme={theme} />
         </div>
       ) : null}
       {rows.isError ? (

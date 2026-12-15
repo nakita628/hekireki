@@ -370,13 +370,26 @@ created with `Schema::create_table_from_entity` either.
 
 ### Database and documents
 
-| Provider           | Writes                              | Options                                                                                         |
-| ------------------ | ----------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `hekireki-atlas`   | Atlas HCL                           | `schemaName` (`public`, `main` on SQLite)                                                       |
-| `hekireki-openapi` | OpenAPI 3.1 (`.yaml`, `.json`)      | `title`, `version`, `paths`: the CRUD of each model                                             |
-| `hekireki-er`      | ER diagram                          | `outputs`: files, one per extension (`.md`, `.dbml`, `.png`, `.svg`); `theme` (`light`, `dark`) |
-| `hekireki-docs`    | Schema docs (`README.md`, diagrams) | `output`: the directory; `theme` (`light`, `dark`)                                              |
-| `hekireki-seed`    | Schema module for `hekireki seed`   |                                                                                                 |
+| Provider           | Writes                              | Options                                                                                                                               |
+| ------------------ | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `hekireki-atlas`   | Atlas HCL                           | `schemaName` (`public`, `main` on SQLite)                                                                                             |
+| `hekireki-openapi` | OpenAPI 3.1 (`.yaml`, `.json`)      | `title`, `version`, `paths`: the CRUD of each model                                                                                   |
+| `hekireki-er`      | ER diagram                          | `outputs`: files, one per extension (`.md`, `.dbml`, `.png`, `.svg`); `theme` (`light`, `dark`); `wireStyle` (`curved`, `orthogonal`) |
+| `hekireki-docs`    | Schema docs (`README.md`, diagrams) | `output`: the directory; `theme` (`light`, `dark`); `wireStyle` (`curved`, `orthogonal`)                                              |
+| `hekireki-seed`    | Schema module for `hekireki seed`   |                                                                                                                                       |
+
+`hekireki-er` and `hekireki-docs` draw with [er-chart](https://github.com/nakita628/er-kit), as
+Studio's canvas does. `wireStyle` says how the wires between the cards run: `curved`, the default,
+is a smooth curve from field to field, which may cross a card or another wire; `orthogonal` runs
+them straight along the grid, turning at right angles, round the cards and apart from each other.
+
+```prisma
+generator ER {
+  provider  = "hekireki-er"
+  outputs   = ["../docs/er.svg", "../docs/er.png"]
+  wireStyle = "orthogonal"
+}
+```
 
 `hekireki-atlas` writes the tables as Prisma Migrate makes them, so `atlas schema diff` against a
 database Prisma made has nothing to change. `hekireki-openapi` writes them as the

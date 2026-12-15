@@ -5,16 +5,15 @@ import { Effect } from 'effect'
 
 import { emitRaw } from '../emit/index.js'
 import { dbmlContent, erDiagramPng, erDiagramSvg } from '../generator/dbml.js'
+import type { DiagramStyle } from '../generator/dbml.js'
 import { erContent } from '../generator/mermaid-er.js'
 import { getString, getStrings } from '../prisma/config.js'
+import { diagramStyle } from './diagram-style.js'
 import { GeneratorConfigError } from './errors.js'
 
-function themeOf(options: GeneratorOptions) {
-  return getString(options.generator.config['theme']) === 'dark' ? 'dark' : 'light'
-}
-
 /**
- * The four ways the ER model of a schema is written out, each with the options it reads.
+ * The four ways the ER model of a schema is written out, each with the options it reads: a
+ * drawing takes its `theme` and its `wireStyle`, the two text formats nothing.
  *
  * The extension of each file picks one, so the file the caller names is the file they get: an
  * extension with no format behind it, and an option no chosen format reads, are both errors
@@ -30,19 +29,21 @@ const FORMATS = {
     render: (options: GeneratorOptions) => dbmlContent(options.dmmf.datamodel),
   },
   '.png': {
-    options: ['theme'],
-    render: (options: GeneratorOptions) => erDiagramPng(options.dmmf.datamodel, themeOf(options)),
+    options: ['theme', 'wireStyle'],
+    render: (options: GeneratorOptions, style: DiagramStyle) =>
+      erDiagramPng(options.dmmf.datamodel, style),
   },
   '.svg': {
-    options: ['theme'],
-    render: (options: GeneratorOptions) => erDiagramSvg(options.dmmf.datamodel, themeOf(options)),
+    options: ['theme', 'wireStyle'],
+    render: (options: GeneratorOptions, style: DiagramStyle) =>
+      erDiagramSvg(options.dmmf.datamodel, style),
   },
 } as const satisfies Record<
   string,
   {
     readonly options: readonly string[]
     /** A drawing is bytes; the two text formats are strings. `emitRaw` writes either. */
-    readonly render: (options: GeneratorOptions) => string | Uint8Array
+    readonly render: (options: GeneratorOptions, style: DiagramStyle) => string | Uint8Array
   }
 >
 
@@ -142,10 +143,14 @@ export function er(options: GeneratorOptions) {
         }; ${extensions.map((extension) => `${extension} ${accepts(FORMATS[extension].options)}`).join(', ')}.`,
       })
     }
+    const style = yield* diagramStyle(
+      { theme: getString(config['theme']), wireStyle: getString(config['wireStyle']) },
+      'Hekireki-ER',
+    )
     return yield* Effect.forEach(
       files,
       ({ file, extension }) =>
-        emitRaw(FORMATS[extension].render(options), path.dirname(file), file),
+        emitRaw(FORMATS[extension].render(options, style), path.dirname(file), file),
       { discard: true, concurrency: 1 },
     )
   })

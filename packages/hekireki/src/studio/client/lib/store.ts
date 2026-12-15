@@ -1,45 +1,43 @@
+import type { Theme } from 'er-chart-react'
+import {
+  applyTheme,
+  loadString,
+  nextTheme,
+  prefersDark,
+  resolveTheme,
+  saveString,
+} from 'er-studio-react'
 import { create } from 'zustand'
 
-import { loadString, saveString } from './storage.js'
-import { nextTheme, resolveTheme, THEME_KEY } from './theme.js'
-import type { Theme } from './theme.js'
+import { nextWireStyle, resolveWireStyle, WIRE_STYLE_KEY } from './wire-style.js'
+import type { WireStyle } from './wire-style.js'
 
 type Connection = 'connecting' | 'live' | 'offline'
 
 type UiStore = {
   readonly theme: Theme
+  /** How the ER diagram's wires run, on every canvas and in what it downloads. */
+  readonly wireStyle: WireStyle
   readonly connection: Connection
-  readonly sidebarOpen: boolean
   readonly paletteOpen: boolean
   readonly toggleTheme: () => void
+  readonly toggleWireStyle: () => void
   readonly setConnection: (connection: Connection) => void
-  readonly toggleSidebar: () => void
-  readonly openPalette: () => void
-  readonly closePalette: () => void
+  readonly setPaletteOpen: (open: boolean) => void
 }
 
-// The sidebar is open until someone folds it away, and then it stays folded.
-const SIDEBAR_KEY = 'hekireki-studio:sidebar'
-
-function applyTheme(theme: Theme) {
-  if (typeof document === 'undefined') return
-  document.documentElement.classList.toggle('dark', theme === 'dark')
-  document.documentElement.style.colorScheme = theme
-}
+const THEME_KEY = 'hekireki-studio:theme'
 
 function initialTheme() {
-  const prefersDark =
-    typeof globalThis.matchMedia === 'function' &&
-    globalThis.matchMedia('(prefers-color-scheme: dark)').matches
-  const theme = resolveTheme(loadString(THEME_KEY), prefersDark)
+  const theme = resolveTheme(loadString(THEME_KEY), prefersDark())
   applyTheme(theme)
   return theme
 }
 
 export const useUiStore = create<UiStore>()((set, get) => ({
   theme: initialTheme(),
+  wireStyle: resolveWireStyle(loadString(WIRE_STYLE_KEY)),
   connection: 'connecting',
-  sidebarOpen: loadString(SIDEBAR_KEY) !== 'closed',
   // The palette is a moment, not a setting: it opens on the shortcut and is gone again.
   paletteOpen: false,
   toggleTheme: () => {
@@ -48,18 +46,15 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     applyTheme(theme)
     set({ theme })
   },
+  toggleWireStyle: () => {
+    const wireStyle = nextWireStyle(get().wireStyle)
+    saveString(WIRE_STYLE_KEY, wireStyle)
+    set({ wireStyle })
+  },
   setConnection: (connection) => {
     set({ connection })
   },
-  toggleSidebar: () => {
-    const sidebarOpen = !get().sidebarOpen
-    saveString(SIDEBAR_KEY, sidebarOpen ? 'open' : 'closed')
-    set({ sidebarOpen })
-  },
-  openPalette: () => {
-    set({ paletteOpen: true })
-  },
-  closePalette: () => {
-    set({ paletteOpen: false })
+  setPaletteOpen: (paletteOpen) => {
+    set({ paletteOpen })
   },
 }))
