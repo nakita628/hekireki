@@ -194,10 +194,21 @@ function relationsOf(model: Model, relations: readonly Relation[]) {
   )
 }
 
-// The SQL a query sends as a fenced block, why the compiler refused it, or nothing.
-function sqlOf(statements: DocsQuery['statements'], error: DocsQuery['error']) {
+/** What builds the SQL of each library's queries, as the docs name it when it refuses one. */
+const SQL_BUILDER = {
+  prisma: 'The query compiler',
+  drizzle: 'drizzle-orm',
+  kysely: 'Kysely',
+} as const
+
+// The SQL a query sends as a fenced block, why its library refused it, or nothing.
+function sqlOf(
+  statements: DocsQuery['statements'],
+  error: DocsQuery['error'],
+  client: keyof typeof SQL_BUILDER,
+) {
   if (statements === null) {
-    return error === null ? [] : [`> The query compiler refused it: ${error}`]
+    return error === null ? [] : [`> ${SQL_BUILDER[client]} refused it: ${error}`]
   }
   return [
     `\`\`\`sql\n${statements
@@ -208,13 +219,12 @@ function sqlOf(statements: DocsQuery['statements'], error: DocsQuery['error']) {
   ]
 }
 
-// Each query in Prisma Client beside the SQL it sends, folded; the calls alone where no query
-// has SQL to show.
-function queriesOf(queries: readonly DocsQuery[]) {
+// Each query beside the SQL it sends, folded; the calls alone where no query has SQL to show.
+function queriesOf(queries: readonly DocsQuery[], client: keyof typeof SQL_BUILDER) {
   if (queries.length === 0) return []
   const withSql = queries.some((query) => query.statements !== null)
   const blocks = queries.map(({ example, statements, error }) => {
-    const sql = sqlOf(statements, error)
+    const sql = sqlOf(statements, error, client)
     return [
       `**${example.name}**: ${example.description}`,
       `\`\`\`ts\n${example.code}\n\`\`\``,
@@ -231,6 +241,7 @@ function modelSection(
   relations: readonly Relation[],
   ddl: ReadonlyMap<string, readonly string[]>,
   queries: readonly DocsQuery[],
+  client: keyof typeof SQL_BUILDER,
 ) {
   const table = model.dbName ?? model.name
   const intro = [
@@ -249,7 +260,7 @@ function modelSection(
     ...(indexes.length === 0 ? [] : [`#### Indexes\n\n${indexes.join('\n')}`]),
     ...relationsOf(model, relations),
     ...sqlBlock('Definition', ddl.get(`table:${table}`)),
-    ...queriesOf(queries),
+    ...queriesOf(queries, client),
   ].join('\n\n')
 }
 
@@ -272,19 +283,21 @@ function enumSection(value: Schema['enums'][number], ddl: ReadonlyMap<string, re
 /**
  * The schema's documentation as Markdown: the ER diagram of the same directory and the whole
  * schema as SQL (folded) at the top, then every model with its own diagram, its fields,
- * constraints, defaults, indexes, relations both ways, `CREATE TABLE` and Prisma Client queries
- * beside the SQL they send, and every enum, each described by the `///` comment above it.
+ * constraints, defaults, indexes, relations both ways, `CREATE TABLE` and queries beside the SQL
+ * they send, and every enum, each described by the `///` comment above it.
  *
  * @param input.datamodel - the models and enums Prisma parsed
  * @param input.statements - the statements that make the schema in an empty database; each table
  *   and enum shows its own. Empty for a database hekireki writes no SQL for
  * @param input.queries - each model's queries, with the statements they send where there are any
+ * @param input.client - the library the queries are written in, Prisma Client unless given
  * @returns the README.md of a docs directory
  */
 export function docsMarkdown(input: {
   readonly datamodel: DMMF.Datamodel
   readonly statements: readonly string[]
   readonly queries: readonly DocsQuery[]
+  readonly client?: keyof typeof SQL_BUILDER
 }) {
   const schema = makeSchema({
     dmmf: { datamodel: input.datamodel },
@@ -321,7 +334,13 @@ export function docsMarkdown(input: {
         ]),
     '## Models',
     ...schema.models.map((model) =>
-      modelSection(model, schema.relations, ddl, queriesByModel.get(model.name) ?? []),
+      modelSection(
+        model,
+        schema.relations,
+        ddl,
+        queriesByModel.get(model.name) ?? [],
+        input.client ?? 'prisma',
+      ),
     ),
     ...(schema.enums.length === 0
       ? []

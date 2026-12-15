@@ -47,6 +47,7 @@ const SHIMS = [
   'sqlalchemy',
   'typebox',
   'valibot',
+  'void',
   'zod',
   'zod-openapi-hono',
 ] as const
@@ -85,6 +86,7 @@ describe('registerGenerator', () => {
     ['sqlalchemy', 'Hekireki-SQLAlchemy'],
     ['typebox', 'Hekireki-TypeBox'],
     ['valibot', 'Hekireki-Valibot'],
+    ['void', 'Hekireki-Void'],
     ['zod', 'Hekireki-Zod'],
     ['zod-openapi-hono', 'Hekireki-ZodOpenAPIHono'],
   ] as const)('announces %s to prisma as its pretty name', (name, prettyName) => {
@@ -175,7 +177,8 @@ registerGenerator('${name}')
     const providers = [...schema.matchAll(/^\s*provider\s*=\s*"hekireki-([a-z-]+)"/gmu)].map(
       (match) => firstGroup(match),
     )
-    expect(providers.toSorted(byName)).toStrictEqual(SHIMS.toSorted(byName))
+    // hekireki-docs is there once per library it writes the queries in.
+    expect([...new Set(providers)].toSorted(byName)).toStrictEqual(SHIMS.toSorted(byName))
   })
 
   it('builds every shim into dist', () => {

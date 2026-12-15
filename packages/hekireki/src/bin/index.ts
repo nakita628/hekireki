@@ -26,6 +26,7 @@ import { seed } from '../core/seed.js'
 import { sqlalchemy } from '../core/sqlalchemy.js'
 import { typebox } from '../core/typebox.js'
 import { valibot } from '../core/valibot.js'
+import { voidCloud } from '../core/void.js'
 import { zodOpenapiHono } from '../core/zod-openapi-hono.js'
 import { zod } from '../core/zod.js'
 
@@ -55,6 +56,8 @@ const GENERATORS = {
   sqlalchemy: { prettyName: 'Hekireki-SQLAlchemy', handler: sqlalchemy },
   typebox: { prettyName: 'Hekireki-TypeBox', handler: typebox },
   valibot: { prettyName: 'Hekireki-Valibot', handler: valibot },
+  // Drizzle tables as a Void project reads them, from the modules Void hands drizzle-orm out as.
+  void: { prettyName: 'Hekireki-Void', handler: voidCloud },
   zod: { prettyName: 'Hekireki-Zod', handler: zod },
   // The OpenAPI document of the CRUD, and the Hono app Hono Takibi's template makes of it.
   'zod-openapi-hono': { prettyName: 'Hekireki-ZodOpenAPIHono', handler: zodOpenapiHono },

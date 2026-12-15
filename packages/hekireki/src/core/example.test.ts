@@ -34,6 +34,7 @@ import { seed } from './seed.js'
 import { sqlalchemy } from './sqlalchemy.js'
 import { typebox } from './typebox.js'
 import { valibot } from './valibot.js'
+import { voidCloud } from './void.js'
 import { zodOpenapiHono } from './zod-openapi-hono.js'
 import { zod } from './zod.js'
 
@@ -74,6 +75,7 @@ const HANDLERS: Record<
   'hekireki-sqlalchemy': sqlalchemy,
   'hekireki-typebox': typebox,
   'hekireki-valibot': valibot,
+  'hekireki-void': voidCloud,
   'hekireki-zod': zod,
   'hekireki-zod-openapi-hono': zodOpenapiHono,
 }
@@ -228,10 +230,18 @@ describe('example/schema.prisma', () => {
     rmSync(outDir, { recursive: true, force: true })
   })
 
-  it('declares every generator the package ships, once each', () => {
+  // hekireki-docs is declared once per library it writes the queries in.
+  it('declares every generator the package ships, once each and the docs once per client', () => {
     const providers = parsed.config.generators.map((generator) => generator.provider.value)
     expect(new Set(providers)).toStrictEqual(new Set(Object.keys(HANDLERS)))
-    expect(providers).toHaveLength(Object.keys(HANDLERS).length)
+    expect(providers.filter((provider) => provider !== 'hekireki-docs')).toHaveLength(
+      Object.keys(HANDLERS).length - 1,
+    )
+    expect(
+      parsed.config.generators
+        .filter((generator) => generator.provider.value === 'hekireki-docs')
+        .map((generator) => generator.config['client']),
+    ).toStrictEqual(['prisma', 'drizzle', 'kysely'])
   })
 
   describe.each(parsed.config.generators.map((generator) => [generator.name, generator] as const))(

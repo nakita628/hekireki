@@ -28,6 +28,7 @@ import { seaOrm } from './sea-orm.js'
 import { sqlalchemy } from './sqlalchemy.js'
 import { typebox } from './typebox.js'
 import { valibot } from './valibot.js'
+import { voidCloud } from './void.js'
 import { zodOpenapiHono } from './zod-openapi-hono.js'
 import { zod } from './zod.js'
 
@@ -253,6 +254,7 @@ describe('core generators', () => {
     ['sqlalchemy', sqlalchemy, 'Hekireki-SQLAlchemy'],
     ['typebox', typebox, 'Hekireki-TypeBox'],
     ['valibot', valibot, 'Hekireki-Valibot'],
+    ['void', voidCloud, 'Hekireki-Void'],
     ['zod', zod, 'Hekireki-Zod'],
     ['zod-openapi-hono', zodOpenapiHono, 'Hekireki-ZodOpenAPIHono'],
   ])('%s', (_name, generator, prettyName) => {
@@ -285,6 +287,7 @@ describe('core generators', () => {
     ['sqlalchemy', sqlalchemy, 'models.py'],
     ['typebox', typebox, 'index.ts'],
     ['valibot', valibot, 'index.ts'],
+    ['void', voidCloud, 'schema.ts'],
     ['zod', zod, 'index.ts'],
   ])('%s', (_name, generator, defaultFile) => {
     it(`writes ${defaultFile} when the output names a directory`, async () => {
@@ -1288,6 +1291,14 @@ file sealed class RoleConverter : ValueConverter<Role, string>
     }
 }
 `)
+    })
+
+    it('names the provider Void has no database for, and writes nothing', async () => {
+      const dir = tmp()
+      expect(failure(await run(voidCloud, dir, {}, 'sqlserver'))).toBe(
+        'Cause([Fail(GeneratorConfigError: Unsupported provider for Hekireki-Void: sqlserver. Supported providers are sqlite (D1), postgresql, cockroachdb, and mysql.)])',
+      )
+      expect(readdirSync(dir)).toStrictEqual([])
     })
 
     it.each(['mysql', 'sqlite', 'sqlserver', 'cockroachdb', 'mongodb'])(

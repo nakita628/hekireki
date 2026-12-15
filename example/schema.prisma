@@ -52,6 +52,12 @@ generator Hekireki-Drizzle {
   output   = "generated/drizzle/schema.ts"
 }
 
+generator Hekireki-Void {
+  provider = "hekireki-void"
+  output   = "generated/void/schema.ts"
+  relation = true
+}
+
 generator Hekireki-Kysely {
   provider = "hekireki-kysely"
   output   = "generated/kysely/types.ts"
@@ -153,10 +159,26 @@ generator Hekireki-ER {
   outputs  = ["generated/er/er.md", "generated/er/schema.dbml", "generated/er/er.png", "generated/er/er.svg"]
 }
 
-// The schema's docs: every model with its SQL and queries, and the diagrams they show.
+// The schema's docs: every model with its SQL and queries, and the diagrams they show. The
+// queries are in Prisma Client here, and in Drizzle and Kysely in the two blocks after.
 generator Hekireki-Docs {
   provider = "hekireki-docs"
   output   = "generated/docs"
+  client   = "prisma"
+}
+
+// The same docs with the queries in Drizzle, over the tables Hekireki-Drizzle writes.
+generator Hekireki-Docs-Drizzle {
+  provider = "hekireki-docs"
+  output   = "generated/docs-drizzle"
+  client   = "drizzle"
+}
+
+// And in Kysely, over the DB Hekireki-Kysely writes.
+generator Hekireki-Docs-Kysely {
+  provider = "hekireki-docs"
+  output   = "generated/docs-kysely"
+  client   = "kysely"
 }
 
 /// User role. No @map: the value names are stored verbatim.
