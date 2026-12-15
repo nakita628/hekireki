@@ -12,7 +12,6 @@ import {
   drizzleSqlModule,
   kyselyQueries,
   kyselySqlModule,
-  voidQueries,
 } from '../generator/client-queries.js'
 import { erDiagramSvg, neighborhood, schemaSvg } from '../generator/dbml.js'
 import type { DiagramStyle } from '../generator/dbml.js'
@@ -20,9 +19,8 @@ import { DOCS_FILES, docsMarkdown, modelDiagramPath } from '../generator/docs.js
 import { drizzleSchema, parsePrismaProvider } from '../generator/drizzle.js'
 import type { PlannedStatement } from '../generator/query-examples.js'
 import { queryExamples } from '../generator/query-examples.js'
-import type { ExternalTables } from '../helper/drizzle.js'
 import { schemaSql } from '../migrate/adapter/schema-sql.js'
-import { getBool, getString, getStrings } from '../prisma/config.js'
+import { getString } from '../prisma/config.js'
 import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
 import { dialectOf, parseSchema, readSchemaFiles, schemaText } from '../schema/index.js'
 import type { SchemaFile } from '../schema/index.js'
@@ -32,17 +30,13 @@ import type { BuiltQuery } from './client-sql.js'
 import { clientSql } from './client-sql.js'
 import { diagramStyle } from './diagram-style.js'
 import { GeneratorConfigError } from './errors.js'
-import { blockExternal, checkedExternal } from './external.js'
 import { requireOutput } from './output.js'
 import { compileQueries } from './query-compiler.js'
 import { schemaFiles } from './schema-source.js'
 
-const OPTIONS = new Set(['theme', 'wireStyle', 'client', 'relation', 'external', 'externalModule'])
+const OPTIONS = new Set(['theme', 'wireStyle', 'client'])
 
-/** The options that say what a Void project's `db/schema.ts` holds, read with `client = "void"`. */
-const VOID_OPTIONS = ['relation', 'external', 'externalModule'] as const
-
-const CLIENTS = ['prisma', 'drizzle', 'kysely', 'void'] as const
+const CLIENTS = ['prisma', 'drizzle', 'kysely'] as const
 
 /** One file of a docs directory: its path from the directory, and what it holds. */
 export type DocsFile = { readonly path: string; readonly content: string | Uint8Array }
@@ -58,13 +52,8 @@ type DocsSource = {
   readonly text: string
 }
 
-/** How the docs are written: the library of the queries, the drawings, a Void project's tables. */
-type DocsSettings = {
-  readonly client: QueryClient
-  readonly style: DiagramStyle
-  readonly relation: boolean
-  readonly external: ExternalTables | undefined
-}
+/** How the docs are written: the library of the queries, and the drawings. */
+type DocsSettings = { readonly client: QueryClient; readonly style: DiagramStyle }
 
 // CockroachDB reads as PostgreSQL elsewhere, but its tables are not PostgreSQL's to write.
 function sqlDialect(provider: string | null) {
@@ -89,7 +78,7 @@ function docsFiles(source: DocsSource, settings: DocsSettings) {
     const built =
       client === 'prisma'
         ? yield* prismaQueries(source.dmmf, dialect, schemaText(source.files))
-        : yield* clientQueries(source, client, dialect, settings)
+        : yield* clientQueries(source, client, dialect)
     const queries = yield* Effect.forEach(
       built,
       ({ example, statements: planned, error }) =>
@@ -129,9 +118,8 @@ function docsFiles(source: DocsSource, settings: DocsSettings) {
  *
  * `output` names the directory, so a path with an extension is refused rather than written into
  * as one; `theme` (`light`, `dark`), `wireStyle` (`curved`, `orthogonal`) and `client` (`prisma`,
- * `drizzle`, `kysely`, `void`: the library the queries are written in) are the options, with
- * `relation`, `external` and `externalModule` of `hekireki-void` beside `client = "void"`, and any
- * other is refused.
+ * `drizzle`, `kysely`: the library the queries are written in) are the options, and any other is
+ * refused.
  */
 export function docs(options: GeneratorOptions) {
   return Effect.gen(function* () {
@@ -145,21 +133,12 @@ export function docs(options: GeneratorOptions) {
     const unread = Object.keys(config).filter((name) => !OPTIONS.has(name))
     if (unread.length > 0) {
       return yield* new GeneratorConfigError({
-        message: `Hekireki-Docs does not read ${unread.map((name) => `"${name}"`).join(', ')}; it takes ${[...OPTIONS].join(', ')}.`,
+        message: `Hekireki-Docs does not read ${unread.map((name) => `"${name}"`).join(', ')}; it takes theme, wireStyle, client.`,
       })
     }
     const client = yield* queryClient(getString(config['client']))
-    yield* voidOnly(
-      client,
-      VOID_OPTIONS.filter((name) => config[name] !== undefined),
-    )
     const style = yield* diagramStyle(
       { theme: getString(config['theme']), wireStyle: getString(config['wireStyle']) },
-      'Hekireki-Docs',
-    )
-    const external = yield* blockExternal(
-      getString(config['externalModule']),
-      getStrings(config['external']) ?? [],
       'Hekireki-Docs',
     )
     const provider = options.datasources[0]?.activeProvider ?? null
@@ -169,12 +148,7 @@ export function docs(options: GeneratorOptions) {
       files: sqlDialect(provider) === null ? [] : yield* readSchemaFiles(options.schemaPath),
       text: options.datamodel,
     }
-    const files = yield* docsFiles(source, {
-      client,
-      style,
-      relation: getBool(config['relation']),
-      external,
-    })
+    const files = yield* docsFiles(source, { client, style })
     const modelsDir = path.join(dir, DOCS_FILES.models)
     const prefix = `${DOCS_FILES.models}/`
     const kept = new Set(
@@ -210,10 +184,6 @@ export type SchemaDocsOptions = {
   readonly wireStyle?: 'curved' | 'orthogonal'
   /** The library the queries are written in; Prisma Client when left out. */
   readonly client?: QueryClient
-  /** With `client: 'void'`: whether `db/schema.ts` holds each table's `relations`. */
-  readonly relation?: boolean
-  /** With `client: 'void'`: the tables another module declares, named by their exports. */
-  readonly external?: ExternalTables
 }
 
 /**
@@ -224,20 +194,15 @@ export type SchemaDocsOptions = {
 export function schemaDocsFiles(options: SchemaDocsOptions) {
   return Effect.gen(function* () {
     const client = yield* queryClient(options.client)
-    yield* voidOnly(
-      client,
-      (['relation', 'external'] as const).filter((name) => options[name] !== undefined),
-    )
     const style = yield* diagramStyle(
       { theme: options.theme, wireStyle: options.wireStyle },
       'Hekireki-Docs',
     )
-    const external = yield* checkedExternal(options.external, 'Hekireki-Docs')
     const files = yield* schemaFiles(options.schema)
     const parsed = yield* parseSchema(files)
     return yield* docsFiles(
       { dmmf: parsed.dmmf, provider: parsed.provider, files, text: schemaText(files) },
-      { client, style, relation: options.relation ?? false, external },
+      { client, style },
     )
   })
 }
@@ -258,18 +223,6 @@ function queryClient(setting: string | undefined) {
       )
 }
 
-// What says how a Void project's `db/schema.ts` is written is read for its queries alone, and
-// refused beside another client rather than ignored.
-function voidOnly(client: QueryClient, given: readonly string[]) {
-  return client === 'void' || given.length === 0
-    ? Effect.void
-    : Effect.fail(
-        new GeneratorConfigError({
-          message: `Hekireki-Docs reads ${given.map((name) => `"${name}"`).join(', ')} with client "void" only; client is "${client}".`,
-        }),
-      )
-}
-
 // Prisma Client's queries, compiled by the query compiler of the `@prisma/client` hekireki
 // depends on; the calls alone for a database hekireki writes no SQL for.
 function prismaQueries(
@@ -286,17 +239,15 @@ function prismaQueries(
 }
 
 // Drizzle's or Kysely's queries over what `hekireki-drizzle` or `hekireki-kysely` writes for the
-// schema, or a Void project's over what `hekireki-void` writes, built by hekireki's own
-// drizzle-orm or kysely; the calls alone for a database hekireki writes no SQL for.
+// schema, built by hekireki's own drizzle-orm or kysely; the calls alone for a database hekireki
+// writes no SQL for.
 function clientQueries(
   source: DocsSource,
-  client: 'drizzle' | 'kysely' | 'void',
+  client: 'drizzle' | 'kysely',
   dialect: 'postgresql' | 'mysql' | 'sqlite' | null,
-  settings: DocsSettings,
 ) {
   return Effect.gen(function* () {
-    // Without a datasource, a Void project is on the D1 Void makes by default.
-    const provider = source.provider ?? (client === 'void' ? 'sqlite' : 'postgresql')
+    const provider = source.provider ?? 'postgresql'
     const parsed = parsePrismaProvider(provider)
     if (!parsed.ok) {
       return yield* new GeneratorConfigError({
@@ -306,25 +257,23 @@ function clientQueries(
     const { datamodel } = source.dmmf
     const blocks = prismaBlocks(source.text)
     const views = viewNames(blocks)
-    const examples = {
-      drizzle: () => drizzleQueries(datamodel, parsed.value, views),
-      kysely: () => kyselyQueries(datamodel, parsed.value, views),
-      void: () => voidQueries(datamodel, parsed.value, views, settings.relation, settings.external),
-    }[client]()
+    const examples =
+      client === 'drizzle'
+        ? drizzleQueries(datamodel, parsed.value, views)
+        : kyselyQueries(datamodel, parsed.value, views)
     if (dialect === null) {
       return examples.map((example): BuiltQuery => ({ example, statements: null, error: null }))
     }
-    // The library evaluates each query's own call, in a module imported from memory. A Void
-    // project's queries are built over the tables `hekireki-drizzle` writes for the schema.
+    // The library evaluates each query's own call, in a module imported from memory.
     const module =
-      client === 'kysely'
-        ? kyselySqlModule(dialect, examples, (specifier) => import.meta.resolve(specifier))
-        : drizzleSqlModule(
+      client === 'drizzle'
+        ? drizzleSqlModule(
             drizzleSchema(datamodel, parsed.value, datamodel.indexes, views, blocks),
             parsed.value,
             examples,
             (specifier) => import.meta.resolve(specifier),
           )
+        : kyselySqlModule(dialect, examples, (specifier) => import.meta.resolve(specifier))
     return yield* clientSql({ module, examples })
   })
 }

@@ -199,7 +199,6 @@ const SQL_BUILDER = {
   prisma: 'The query compiler',
   drizzle: 'drizzle-orm',
   kysely: 'Kysely',
-  void: 'drizzle-orm',
 } as const
 
 // The SQL a query sends as a fenced block, why its library refused it, or nothing.

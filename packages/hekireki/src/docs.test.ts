@@ -34,8 +34,6 @@ model Post {
 }
 `
 
-const EXTERNAL = { module: '@auth-schema', tables: { user: 'userTable' } }
-
 describe('schemaDocs', () => {
   afterEach(() => {
     for (const dir of dirs.splice(0)) {
@@ -43,15 +41,8 @@ describe('schemaDocs', () => {
     }
   })
 
-  // The queries of a Void project: the external table by its export and without `db.query`, the
-  // project's own with the relations `relation` writes, and no SQL beside a relational query.
   it('returns the docs of a Prisma schema given as text, written nowhere', async () => {
-    const files = await schemaDocs({
-      schema: SCHEMA,
-      client: 'void',
-      relation: true,
-      external: EXTERNAL,
-    })
+    const files = await schemaDocs({ schema: SCHEMA, client: 'drizzle' })
     expect(files.map((file) => file.path)).toStrictEqual([
       'README.md',
       'er.svg',
@@ -118,7 +109,7 @@ CREATE TABLE "user" (
 **select**: Every row
 
 \`\`\`ts
-await db.select().from(userTable);
+await db.select().from(user);
 \`\`\`
 
 \`\`\`sql
@@ -131,7 +122,7 @@ from
 **count**: How many rows there are
 
 \`\`\`ts
-await db.select({ count: count() }).from(userTable);
+await db.select({ count: count() }).from(user);
 \`\`\`
 
 \`\`\`sql
@@ -141,10 +132,55 @@ from
   "user"
 \`\`\`
 
+**findMany**: Every row with its relations
+
+\`\`\`ts
+await db.query.user.findMany({ with: { posts: true } });
+\`\`\`
+
+\`\`\`sql
+select
+  "d0"."id" as "id",
+  (
+    select
+      json_group_array(json_object('id', "id", 'authorId', "authorId")) as "r"
+    from
+      (
+        select
+          "d1"."id" as "id",
+          "d1"."author_id" as "authorId"
+        from
+          "app_post" as "d1"
+        where
+          "d0"."id" = "d1"."author_id"
+      ) as "t"
+  ) as "posts"
+from
+  "user" as "d0"
+\`\`\`
+
+**findFirst**: One row by what is unique to it
+
+\`\`\`ts
+await db.query.user.findFirst({ where: { id: "example" } });
+\`\`\`
+
+\`\`\`sql
+select
+  "d0"."id" as "id"
+from
+  "user" as "d0"
+where
+  "d0"."id" = ?
+limit
+  ?
+-- params: ["example",1]
+\`\`\`
+
 **insert**: Create a row
 
 \`\`\`ts
-await db.insert(userTable).values({ id: "example" });
+await db.insert(user).values({ id: "example" });
 \`\`\`
 
 \`\`\`sql
@@ -158,7 +194,7 @@ values
 **delete**: Delete a row
 
 \`\`\`ts
-await db.delete(userTable).where(eq(userTable.id, "example"));
+await db.delete(user).where(eq(user.id, "example"));
 \`\`\`
 
 \`\`\`sql
@@ -233,10 +269,47 @@ from
 await db.query.appPost.findMany({ with: { author: true } });
 \`\`\`
 
+\`\`\`sql
+select
+  "d0"."id" as "id",
+  "d0"."author_id" as "authorId",
+  (
+    select
+      json_object('id', "id") as "r"
+    from
+      (
+        select
+          "d1"."id" as "id"
+        from
+          "user" as "d1"
+        where
+          "d0"."author_id" = "d1"."id"
+        limit
+          ?
+      ) as "t"
+  ) as "author"
+from
+  "app_post" as "d0"
+-- params: [1]
+\`\`\`
+
 **findFirst**: One row by what is unique to it
 
 \`\`\`ts
-await db.query.appPost.findFirst({ where: eq(appPost.id, "example") });
+await db.query.appPost.findFirst({ where: { id: "example" } });
+\`\`\`
+
+\`\`\`sql
+select
+  "d0"."id" as "id",
+  "d0"."author_id" as "authorId"
+from
+  "app_post" as "d0"
+where
+  "d0"."id" = ?
+limit
+  ?
+-- params: ["example",1]
 \`\`\`
 
 **insert**: Create a row
@@ -287,24 +360,8 @@ where
 
   it('rejects a client it does not write queries in', async () => {
     await expect(schemaDocs({ schema: SCHEMA, client: 'typeorm' as never })).rejects.toThrow(
-      new Error('client for Hekireki-Docs is "typeorm"; it takes prisma, drizzle, kysely, void.'),
+      new Error('client for Hekireki-Docs is "typeorm"; it takes prisma, drizzle, kysely.'),
     )
-  })
-
-  it('rejects what describes a Void project beside another client', async () => {
-    await expect(
-      schemaDocs({ schema: SCHEMA, client: 'drizzle', relation: true, external: EXTERNAL }),
-    ).rejects.toThrow(
-      new Error(
-        'Hekireki-Docs reads "relation", "external" with client "void" only; client is "drizzle".',
-      ),
-    )
-  })
-
-  it('rejects external tables with no module to import them from', async () => {
-    await expect(
-      schemaDocs({ schema: SCHEMA, client: 'void', external: { module: '', tables: {} } }),
-    ).rejects.toThrow(new Error('Hekireki-Docs: the module of the external tables is empty.'))
   })
 
   it('rejects with the path of a schema that is not there', async () => {

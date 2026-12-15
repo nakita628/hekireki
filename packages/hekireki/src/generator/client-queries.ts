@@ -1,25 +1,23 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { tableExportNames, voidTables } from '../helper/drizzle.js'
-import type { ExternalTables } from '../helper/drizzle.js'
+import { tableExportNames } from '../helper/drizzle.js'
 import { isDbGenerated } from '../helper/kysely.js'
 import { tsString } from '../literal/typescript.js'
 
 /** The library the docs write each model's queries in. */
-export type QueryClient = 'prisma' | 'drizzle' | 'kysely' | 'void'
+export type QueryClient = 'prisma' | 'drizzle' | 'kysely'
 
 /**
  * One query of a model as the docs show it: the call, and `build`, the same call as the
  * expression that returns its statement (`.toSQL()` of Drizzle, `.compile()` of Kysely) in place
- * of running it. The library itself evaluates `build`, so the SQL is the call's own. `build` is
- * null for a call hekireki has no library to build the SQL of, which the docs show alone.
+ * of running it. The library itself evaluates `build`, so the SQL is the call's own.
  */
 export type ClientQuery = {
   readonly model: string
   readonly name: string
   readonly description: string
   readonly code: string
-  readonly build: string | null
+  readonly build: string
 }
 
 const INSTANT = '2026-01-01T00:00:00.000Z'
@@ -228,122 +226,6 @@ export function drizzleQueries(
 }
 
 /**
- * Each model's queries in a Void project (https://void.cloud), over the tables `hekireki-void`
- * writes: the queries `drizzleQueries` writes, as Void's drizzle-orm 0.45 takes them. A table
- * another module declares is named by its export there, and has no relational query, its
- * `relations` being that module's to write. The rows with their relations are read only where
- * `relation` writes the `relations`, and name the ones written.
- *
- * The SQL of a query through `db.select`, `db.insert`, `db.update` and `db.delete` is built over
- * the tables `hekireki-drizzle` writes for the same schema, which `build` names. A relational
- * query (`db.query`) has no `build`: drizzle-orm 1.0, which hekireki builds with, no longer holds
- * the relational queries of 0.45.
- *
- * @param datamodel - the models and enums Prisma parsed
- * @param provider - the provider of the datasource, which the table exports turn on
- * @param views - the names of the schema's `view` blocks
- * @param relation - whether the schema holds each table's `relations`
- * @param external - the tables another module declares
- * @returns the queries, model by model; each `code` reads `db`, the tables, and drizzle-orm's
- *   `eq`, `and` and `count`
- */
-export function voidQueries(
-  datamodel: DMMF.Datamodel,
-  provider: 'postgresql' | 'cockroachdb' | 'mysql' | 'sqlite',
-  views: ReadonlySet<string>,
-  relation: boolean,
-  external?: ExternalTables,
-): readonly ClientQuery[] {
-  const built = tableExportNames(datamodel.models, datamodel.enums, provider)
-  const tables = voidTables(datamodel.models, datamodel.enums, provider, views, external)
-  return datamodel.models.flatMap((model) => {
-    const entry = tables.get(model.name)
-    const table = entry?.table ?? model.name
-    const builtTable = built.get(model.name) ?? model.name
-    const { where, insert, set } = partsOf(model, datamodel.enums, views, DRIZZLE)
-    // `call` takes the table's name: the export of `db/schema.ts` in the docs, and the export of
-    // `hekireki-drizzle` where the SQL is built.
-    const query = (
-      name: string,
-      description: string,
-      call: (name: string) => string,
-    ): ClientQuery => ({
-      model: model.name,
-      name,
-      description,
-      code: `await ${call(table)}`,
-      build: `${call(builtTable)}.toSQL()`,
-    })
-    const relational = (name: string, description: string, call: string): ClientQuery => ({
-      model: model.name,
-      name,
-      description,
-      code: `await ${call}`,
-      build: null,
-    })
-    const found = (name: string) => {
-      const conditions = (where ?? []).map((part) => `eq(${name}.${part.key}, ${part.code})`)
-      return conditions.length === 1 ? conditions.join('') : `and(${conditions.join(', ')})`
-    }
-    const isExternal = entry?.isExternal ?? false
-    const included = (relation ? (entry?.relations ?? []) : [])
-      .map((name) => `${name}: true`)
-      .join(', ')
-    const keyed =
-      where === null
-        ? []
-        : [
-            ...(set === null
-              ? []
-              : [
-                  query(
-                    'update',
-                    'Update a row',
-                    (name) => `db.update(${name}).set(${objectCode(set)}).where(${found(name)})`,
-                  ),
-                ]),
-            query('delete', 'Delete a row', (name) => `db.delete(${name}).where(${found(name)})`),
-          ]
-    return [
-      query('select', 'Every row', (name) => `db.select().from(${name})`),
-      query(
-        'count',
-        'How many rows there are',
-        (name) => `db.select({ count: count() }).from(${name})`,
-      ),
-      ...(included === ''
-        ? []
-        : [
-            relational(
-              'findMany',
-              'Every row with its relations',
-              `db.query.${table}.findMany({ with: { ${included} } })`,
-            ),
-          ]),
-      ...(where === null || isExternal
-        ? []
-        : [
-            relational(
-              'findFirst',
-              'One row by what is unique to it',
-              `db.query.${table}.findFirst({ where: ${found(table)} })`,
-            ),
-          ]),
-      ...(insert === null
-        ? []
-        : [
-            query(
-              'insert',
-              'Create a row',
-              (name) => `db.insert(${name}).values(${objectCode(insert)})`,
-            ),
-          ]),
-      ...keyed,
-    ]
-  })
-}
-
-/**
  * Each model's queries in Kysely, over the `DB` `hekireki-kysely` writes: every row, how many,
  * one row by what is unique to it, and an insert, update and delete, with a value of each
  * column's type. Kysely reads no relations, so there is no query with them. A query the model
@@ -462,9 +344,9 @@ const PROXY_MODULE = {
   sqlite: 'drizzle-orm/sqlite-proxy',
 } as const
 
-// One function per query that has a `build`, each returning the statement its call builds.
+// One function per query, each returning the statement its call builds.
 function statementLines(queries: readonly ClientQuery[]) {
-  return queries.flatMap((query) => (query.build === null ? [] : [`  () => ${query.build},`]))
+  return queries.map((query) => `  () => ${query.build},`)
 }
 
 /**

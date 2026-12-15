@@ -5,7 +5,6 @@ import { schemaDocsFiles } from './core/docs.js'
 import type { DocsFile, SchemaDocsOptions } from './core/docs.js'
 
 export type { DocsFile, SchemaDocsOptions } from './core/docs.js'
-export type { ExternalTables } from './helper/drizzle.js'
 
 /**
  * The docs of a Prisma schema: the files `hekireki-docs` writes into its directory on
@@ -16,9 +15,8 @@ export type { ExternalTables } from './helper/drizzle.js'
  * ```ts
  * const files = await schemaDocs({
  *   schema: 'prisma/schema.prisma',
- *   client: 'void',
- *   relation: true,
- *   external: { module: '@auth-schema', tables: { user: 'userTable' } },
+ *   theme: 'dark',
+ *   client: 'drizzle',
  * })
  * ```
  */

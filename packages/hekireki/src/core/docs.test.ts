@@ -198,29 +198,13 @@ await prisma.user.delete({ where: { id: 1 } });
 
   it('refuses an option it does not read', async () => {
     expect(failure(await run(path.join(tmp(), 'docs'), { outputs: 'x', nope: '1' }))).toBe(
-      'Cause([Fail(GeneratorConfigError: Hekireki-Docs does not read "outputs", "nope"; it takes theme, wireStyle, client, relation, external, externalModule.)])',
+      'Cause([Fail(GeneratorConfigError: Hekireki-Docs does not read "outputs", "nope"; it takes theme, wireStyle, client.)])',
     )
   })
 
   it('refuses a client it does not write queries in', async () => {
     expect(failure(await run(path.join(tmp(), 'docs'), { client: 'typeorm' }))).toBe(
-      'Cause([Fail(GeneratorConfigError: client for Hekireki-Docs is "typeorm"; it takes prisma, drizzle, kysely, void.)])',
-    )
-  })
-
-  it('refuses what describes a Void project beside another client', async () => {
-    expect(
-      failure(await run(path.join(tmp(), 'docs'), { client: 'drizzle', relation: 'true' })),
-    ).toBe(
-      'Cause([Fail(GeneratorConfigError: Hekireki-Docs reads "relation" with client "void" only; client is "drizzle".)])',
-    )
-  })
-
-  it('refuses external tables with no module named for them', async () => {
-    expect(
-      failure(await run(path.join(tmp(), 'docs'), { client: 'void', external: 'User:userTable' })),
-    ).toBe(
-      'Cause([Fail(GeneratorConfigError: Hekireki-Docs: `external` needs `externalModule`, the module that exports the tables (externalModule = "@auth-schema").)])',
+      'Cause([Fail(GeneratorConfigError: client for Hekireki-Docs is "typeorm"; it takes prisma, drizzle, kysely.)])',
     )
   })
 
@@ -245,20 +229,5 @@ await prisma.user.delete({ where: { id: 1 } });
     expect(
       [...readme.matchAll(/```ts\n(.*)\n```/gu)].map((match) => match[1]).slice(0, 2),
     ).toStrictEqual(calls)
-  })
-
-  // The table is the export of the module `externalModule` names, as `db/schema.ts` imports it,
-  // and nothing reads it through `db.query`.
-  it('writes the queries of a Void project over the tables another module declares', async () => {
-    const dir = path.join(tmp(), 'docs')
-    const config = { client: 'void', externalModule: '@auth-schema', external: 'User:userTable' }
-    expect(Exit.isSuccess(await run(dir, config))).toBe(true)
-    const readme = readFileSync(path.join(dir, 'README.md'), 'utf8')
-    expect([...readme.matchAll(/```ts\n(.*)\n```/gu)].map((match) => match[1])).toStrictEqual([
-      'await db.select().from(userTable);',
-      'await db.select({ count: count() }).from(userTable);',
-      'await db.insert(userTable).values({ id: 1 });',
-      'await db.delete(userTable).where(eq(userTable.id, 1));',
-    ])
   })
 })
