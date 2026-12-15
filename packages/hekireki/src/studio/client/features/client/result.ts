@@ -2,28 +2,24 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** What a run or a preview sent, as er-studio-react's result pane names it: `statements`. */
+export function sentOf<Statement>(data: {
+  readonly queries: readonly Statement[]
+  readonly durationMs: number
+}) {
+  return { statements: data.queries, durationMs: data.durationMs }
+}
+
 /**
- * The result as a table, when it is one: an array of objects is a row per object, a single
- * object is one row, and a nested value (an included relation, an aggregate) is its JSON text in
- * the cell. Anything else — a count, a list of numbers, null — has no columns to show.
+ * A bound value as the SQL page takes it in its address: text, a number, a boolean or null as it
+ * is, anything else (a date, bytes, JSON) as its JSON text.
  */
-export function tableOf(value: unknown) {
-  const items = Array.isArray(value) ? value : [value]
-  if (items.length === 0 || !items.every((item) => isRecord(item))) return null
-  const columns = [...new Set(items.flatMap((item) => Object.keys(item)))]
-  const rows = items.map((item) =>
-    Object.fromEntries(
-      columns.map((column): [string, string | number | boolean | null] => {
-        const cell = item[column]
-        if (cell === null || cell === undefined) return [column, null]
-        if (typeof cell === 'string' || typeof cell === 'number' || typeof cell === 'boolean') {
-          return [column, cell]
-        }
-        return [column, JSON.stringify(cell)]
-      }),
-    ),
-  )
-  return { columns, rows }
+export function bindable(value: unknown) {
+  if (value === null || value === undefined) return null
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return value
+  }
+  return JSON.stringify(value)
 }
 
 /**

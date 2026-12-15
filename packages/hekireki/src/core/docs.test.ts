@@ -196,7 +196,7 @@ await prisma.user.delete({ where: { id: 1 } });
 
   it('refuses an option it does not read', async () => {
     expect(failure(await run(path.join(tmp(), 'docs'), { outputs: 'x', nope: '1' }))).toBe(
-      'Cause([Fail(GeneratorConfigError: Hekireki-Docs does not read "outputs", "nope"; it takes theme.)])',
+      'Cause([Fail(GeneratorConfigError: Hekireki-Docs does not read "outputs", "nope"; it takes theme, wireStyle.)])',
     )
   })
 })

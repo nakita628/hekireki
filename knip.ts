@@ -85,8 +85,6 @@ const config: KnipConfig = {
         'src/studio/server/routes/index.ts': ['exports', 'types'],
         'src/studio/client/hooks/index.ts': ['exports', 'types'],
         'src/studio/client/routeTree.gen.ts': ['exports', 'types'],
-        // EDGE_OFFSET is GRID by value and a different length by meaning.
-        'src/constants/diagram.ts': ['duplicates'],
       },
     },
     test: {

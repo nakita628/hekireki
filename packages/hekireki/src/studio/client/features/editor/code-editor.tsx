@@ -1,9 +1,9 @@
 import { Editor } from '@monaco-editor/react'
 import type { OnMount } from '@monaco-editor/react'
+import type { Theme } from 'er-chart-react'
 import type { editor as MonacoEditor } from 'monaco-editor/editor/editor.api.js'
 import { useCallback, useEffect, useRef } from 'react'
 
-import type { Theme } from '../../lib/index.js'
 import {
   applyMarkers,
   bindEditorContext,

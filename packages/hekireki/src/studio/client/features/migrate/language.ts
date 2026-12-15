@@ -1,7 +1,6 @@
+import { loadString, saveString } from 'er-studio-react'
 import * as z from 'zod'
 import { create } from 'zustand'
-
-import { loadString, saveString } from '../../lib/index.js'
 
 // The Migrate page speaks English or Japanese: a migration is the one place Studio asks a person
 // to decide what becomes of their data, and those decisions have to be read to be made. The rest

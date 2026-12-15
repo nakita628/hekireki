@@ -3,6 +3,7 @@
 // Every language feature is a Monaco provider that relays the Prisma language server's answer
 // through the Studio API; the providers only translate LSP shapes into Monaco's.
 import { loader } from '@monaco-editor/react'
+import type { Theme } from 'er-chart-react'
 // oxlint-disable-next-line import/no-namespace -- the React wrapper takes the whole Monaco API object
 import * as monacoApi from 'monaco-editor/editor/editor.api.js'
 import {
@@ -15,12 +16,12 @@ import {
   Range,
   Uri,
 } from 'monaco-editor/editor/editor.api.js'
-// oxlint-disable-next-line import/default -- Vite's `?worker` module has a default export the resolver cannot see
-import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker'
 
 // oxlint-disable-next-line import/no-unassigned-import -- registers the editor features for their side effects
 import './monaco-features.js'
-import type { Theme } from '../../lib/index.js'
+// oxlint-disable-next-line import/default -- Vite's `?worker` module has a default export the resolver cannot see
+import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker'
+
 import { symbolKindName, toCompletions, toMarkers } from './lsp.js'
 import type { Completion, PlainDiagnostic, PlainRange } from './lsp.js'
 import {

@@ -41,6 +41,59 @@ const MODEL = {
   uniqueIndexes: [],
 }
 
+const FIELD = {
+  kind: 'scalar',
+  isList: false,
+  isRequired: true,
+  isUnique: false,
+  isId: false,
+  isReadOnly: false,
+  hasDefaultValue: false,
+  type: 'Int',
+  isGenerated: false,
+  isUpdatedAt: false,
+}
+
+/** A user and the posts they wrote: the smallest schema with a wire to draw. */
+const RELATED = [
+  {
+    ...MODEL,
+    fields: [
+      ...MODEL.fields,
+      {
+        ...FIELD,
+        name: 'posts',
+        kind: 'object',
+        type: 'Post',
+        isList: true,
+        relationName: 'PostToUser',
+      },
+    ],
+  },
+  {
+    ...MODEL,
+    name: 'Post',
+    fields: [
+      { ...FIELD, name: 'id', isId: true },
+      { ...FIELD, name: 'authorId', isReadOnly: true },
+      {
+        ...FIELD,
+        name: 'author',
+        kind: 'object',
+        type: 'User',
+        relationName: 'PostToUser',
+        relationFromFields: ['authorId'],
+        relationToFields: ['id'],
+      },
+    ],
+  },
+]
+
+/** The path of the one wire a drawing of `RELATED` holds. */
+function wireOf(svg: string) {
+  return /<g class="relation-edge"><path d="(?<path>[^"]*)"/u.exec(svg)?.groups?.['path'] ?? ''
+}
+
 /**
  * The slice of `GeneratorOptions` this generator reads. Like Prisma, a block without `output`
  * still gets one — the directory of the schema file that declares it — just not a custom one.
@@ -49,6 +102,7 @@ function options(
   output: string | null,
   config: Record<string, string | string[]>,
   schemaDir: string,
+  models: readonly unknown[] = [MODEL],
 ) {
   return {
     generator: {
@@ -57,7 +111,7 @@ function options(
       config,
       sourceFilePath: path.join(schemaDir, 'schema.prisma'),
     },
-    dmmf: { datamodel: { models: [MODEL], enums: [], types: [], indexes: [] } },
+    dmmf: { datamodel: { models, enums: [], types: [], indexes: [] } },
   } as unknown as GeneratorOptions
 }
 
@@ -65,9 +119,10 @@ function run(
   output: string | null,
   config: Record<string, string | string[]> = {},
   schemaDir = tmpdir(),
+  models: readonly unknown[] = [MODEL],
 ) {
   return Effect.runPromiseExit(
-    Effect.provide(er(options(output, config, schemaDir)), NodeFileSystem.layer),
+    Effect.provide(er(options(output, config, schemaDir, models)), NodeFileSystem.layer),
   )
 }
 
@@ -155,6 +210,36 @@ describe('er', () => {
     expect(readFileSync(dark, 'utf8')).not.toBe(readFileSync(light, 'utf8'))
   })
 
+  // The wires are curves unless the block says otherwise, and the same drawing either way but
+  // for them: `orthogonal` runs each along the grid.
+  it('reads the wire style of a drawing', async () => {
+    const dir = tmp()
+    const unset = path.join(dir, 'unset.svg')
+    const curved = path.join(dir, 'curved.svg')
+    const orthogonal = path.join(dir, 'orthogonal.svg')
+    expect(Exit.isSuccess(await run(unset, {}, dir, RELATED))).toBe(true)
+    expect(Exit.isSuccess(await run(curved, { wireStyle: 'curved' }, dir, RELATED))).toBe(true)
+    expect(Exit.isSuccess(await run(orthogonal, { wireStyle: 'orthogonal' }, dir, RELATED))).toBe(
+      true,
+    )
+    expect(wireOf(readFileSync(unset, 'utf8'))).toBe(
+      'M380 115L400 115C580 115 580 117 760 117L780 117',
+    )
+    expect(readFileSync(curved, 'utf8')).toBe(readFileSync(unset, 'utf8'))
+    expect(wireOf(readFileSync(orthogonal, 'utf8'))).toBe(
+      'M380 115L400 115L 419,115Q 420,115 420,116L 420,116Q 420,117 421,117L760 117L780 117',
+    )
+  })
+
+  it.each([
+    ['er.svg', 'straight'],
+    ['er.png', ''],
+  ])('refuses %s with a wire style that is neither', async (name, wireStyle) => {
+    expect(failure(await run(path.join(tmp(), name), { wireStyle }))).toBe(
+      `Cause([Fail(GeneratorConfigError: wireStyle for Hekireki-ER is "curved" or "orthogonal"; "${wireStyle}" is neither.)])`,
+    )
+  })
+
   // An option the chosen format cannot read is a mistake in the schema, not something to skip
   // over: `theme` on a `.md` output would otherwise look like it did something.
   it.each([
@@ -177,12 +262,12 @@ describe('er', () => {
     [
       'er.svg',
       { mapToDbSchema: 'false' },
-      'Hekireki-ER does not read "mapToDbSchema" for a .svg output; .svg takes theme.',
+      'Hekireki-ER does not read "mapToDbSchema" for a .svg output; .svg takes theme, wireStyle.',
     ],
     [
       'er.png',
       { nope: '1' },
-      'Hekireki-ER does not read "nope" for a .png output; .png takes theme.',
+      'Hekireki-ER does not read "nope" for a .png output; .png takes theme, wireStyle.',
     ],
   ])('refuses %s carrying an option it cannot read', async (name, config, message) => {
     expect(failure(await run(path.join(tmp(), name), config))).toBe(
@@ -245,7 +330,7 @@ describe('er', () => {
 
   it('names every format when it refuses an option none of them reads', async () => {
     expect(failure(await run(null, { outputs: ['er.md', 'er.svg'], nope: '1' }, tmp()))).toBe(
-      'Cause([Fail(GeneratorConfigError: Hekireki-ER does not read "nope" for the .md, .svg outputs; .md takes no options, .svg takes theme.)])',
+      'Cause([Fail(GeneratorConfigError: Hekireki-ER does not read "nope" for the .md, .svg outputs; .md takes no options, .svg takes theme, wireStyle.)])',
     )
   })
 

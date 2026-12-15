@@ -1,13 +1,13 @@
 import { Button } from '@heroui/react'
+import { downloadBlob } from 'er-chart-react'
+import { ResultTable, toCsv } from 'er-data-react'
 import type { InferResponseType } from 'hono/client'
 import { useState } from 'react'
 import { LuCircleCheck, LuDownload, LuEye, LuTriangleAlert } from 'react-icons/lu'
 
 import type { dbClient, migrateClient } from '../../api/index.js'
-import { ResultTable } from '../../components/result-table.js'
 import { usePostDbSql } from '../../hooks/index.js'
-import { downloadFile } from '../../lib/index.js'
-import { toCsv } from '../data/cells.js'
+import { useUiStore } from '../../lib/index.js'
 import { useMessages } from './language.js'
 import { losesData } from './loss.js'
 import { CANDIDATES, IMPACT } from './messages.js'
@@ -30,6 +30,7 @@ function LostRows({
   readonly data: SqlRows | undefined
   readonly subject: string
 }) {
+  const theme = useUiStore((state) => state.theme)
   const t = useMessages(IMPACT)
   if (pending) {
     return <p className="m-0 border-t border-line px-3 py-2 text-code text-muted">{t.reading}</p>
@@ -52,7 +53,7 @@ function LostRows({
           size="sm"
           variant="ghost"
           onPress={() => {
-            downloadFile(
+            downloadBlob(
               `${subject.replaceAll(/[^\w.-]/gu, '_')}-lost.csv`,
               new Blob([toCsv(data.columns, data.rows)], { type: 'text/csv' }),
             )
@@ -62,7 +63,7 @@ function LostRows({
           {t.csv}
         </Button>
       </div>
-      <ResultTable columns={data.columns} rows={data.rows} />
+      <ResultTable columns={data.columns} rows={data.rows} theme={theme} />
     </div>
   )
 }

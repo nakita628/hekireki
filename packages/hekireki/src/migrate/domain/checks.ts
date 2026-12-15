@@ -1,5 +1,6 @@
+import { placeholder, qualifiedName, quoteIdentifier } from 'er-sql'
+
 import type { Dialect } from '../../database/url.js'
-import { placeholder, qualifiedName, quoteIdentifier } from '../../sql/index.js'
 import { makeConversions } from './conversion.js'
 import type { ModelFixes } from './decisions.js'
 import { resolveFixes } from './fixes/index.js'

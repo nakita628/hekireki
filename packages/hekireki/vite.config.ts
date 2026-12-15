@@ -1,12 +1,6 @@
 import { defineConfig } from 'vite-plus'
 
-import {
-  BASE_RULES,
-  JEST_RULES,
-  LINT_CATEGORIES,
-  LINT_OPTIONS,
-  RESTRICTED_MATCHERS,
-} from '../../lint/oxlint.ts'
+import { BASE_RULES, JEST_RULES, LINT_CATEGORIES, LINT_OPTIONS } from '../../lint/oxlint.ts'
 
 export default defineConfig({
   pack: {
@@ -117,6 +111,7 @@ export default defineConfig({
       'custom/schema-property-meta': 'error',
       'custom/schema-example': 'error',
       'custom/schema-example-type': 'error',
+      'custom/schema-example-shape': 'error',
       'custom/logic-camel-case': 'error',
       'custom/layer-suffix-pascal-case': 'error',
       'custom/layer-namespace-import': 'error',
@@ -600,8 +595,9 @@ export default defineConfig({
         },
       },
       {
-        // `src/sql` is the pure SQL analyzer: text and a schema in, a picture out. It knows
-        // nothing about files, the server or the browser.
+        // `src/sql` is what er-sql (the analyzer, and the words every dialect is written in) leaves
+        // to this package: laying a statement out for reading, and SQLite's type affinity. Pure;
+        // it knows nothing about files, the server or the browser.
         files: ['src/sql/**'],
         rules: {
           'no-restricted-imports': [
@@ -698,7 +694,6 @@ export default defineConfig({
           'src/literal/**',
           'src/list/**',
           'src/network/**',
-          'src/diagram/**',
         ],
         rules: { 'custom/generator-pure': 'error' },
       },
@@ -735,6 +730,7 @@ export default defineConfig({
           'custom/no-class': 'error',
           'custom/no-type-assertion': 'error',
           'custom/match-exhaustive': 'error',
+          'custom/match-status-order': 'error',
           'custom/catch-must-log': 'error',
           'custom/effect-run-at-edge': 'error',
           'custom/require-tsdoc': 'error',
@@ -844,12 +840,23 @@ export default defineConfig({
         },
       },
       {
+        // The Studio server says what is missing as null or undefined (lint/absence.js): a missing
+        // value is refused where it enters or handed on as null, never turned into `''` for the
+        // receiver to make something of. The generators and the client's labels are left out:
+        // they build text, where nothing to write is the empty string.
+        files: ['src/studio/server/**'],
+        rules: { 'custom/no-empty-string-fallback': 'error' },
+      },
+      {
         // The studio client is browser code bundled by Vite: it only takes the contract types
         // from the server side.
         files: ['src/studio/client/**'],
         env: { browser: true, node: false },
         plugins: ['react', 'jsx-a11y'],
         rules: {
+          // The markup (lint/client.js): no button inside a link, nothing shown on hover alone.
+          'custom/client-no-interactive-nesting': 'error',
+          'custom/client-hover-only-visibility': 'error',
           // Vite never exposes `process` to the browser bundle.
           'no-restricted-globals': ['error', 'process'],
           // The automatic JSX runtime does not import React.
@@ -918,34 +925,8 @@ export default defineConfig({
         },
       },
       {
-        // The ER diagram renderer is shared by the generator (PNG output) and the studio client
-        // (export): pure layout and SVG text, with the resvg rasteriser as its only Node-side.
-        files: ['src/diagram/**'],
-        rules: {
-          'no-restricted-imports': [
-            'error',
-            {
-              paths: [
-                { name: 'node:fs', message: 'file I/O belongs in src/file' },
-                { name: 'node:fs/promises', message: 'file I/O belongs in src/file' },
-              ],
-              patterns: [
-                {
-                  regex:
-                    '^(\\.\\./)+(bin|cli|core|emit|format|file|generator|helper|annotation|naming|prisma|literal|list|network|studio/client|studio/server)(/.*)?$',
-                  message:
-                    'diagram is pure: it only takes the contract types from studio/server/routes',
-                  allowTypeImports: true,
-                },
-              ],
-            },
-          ],
-        },
-      },
-      {
-        // The shapes and measures of the ER diagram, shared by the renderer, the generator and
-        // Studio's canvas: they read none of those, so any of them can read these. The constants
-        // may name a shape; the shapes take only React Flow's, for the canvas's nodes and edges.
+        // The words the schema's relations are described in and the constants the layers share:
+        // they read none of the layers, so any of them can read these.
         files: ['src/types/**', 'src/constants/**'],
         rules: {
           'no-restricted-imports': [
@@ -1071,15 +1052,14 @@ export default defineConfig({
           'src/literal/**',
           'src/list/**',
           'src/network/**',
-          'src/sql/**',
           'src/studio/client/**',
         ],
         rules: {
           'custom/no-let': 'off',
           'custom/no-mutation': 'off',
           'custom/logic-camel-case': 'off',
-          // The SQL parser and analyzer advance a cursor object they are handed: writing through
-          // that parameter is the design, not an accident.
+          // A helper that fills in a tree it is handed (the locale tree of helper/activerecord)
+          // writes through that parameter by design, not by accident.
           'no-param-reassign': ['error', { props: false }],
         },
       },
@@ -1144,22 +1124,6 @@ export default defineConfig({
         files: ['**/*.test.ts'],
         rules: {
           'no-restricted-imports': 'off',
-        },
-      },
-      {
-        // The SVG renderer is to be replaced by a module, and these tests go with it: until then
-        // they keep naming the element they are about (`toContain('<marker id="one"')`) instead
-        // of being rewritten around whole documents. Only `toContain` is let through.
-        files: ['src/diagram/svg.test.ts'],
-        rules: {
-          'jest/no-restricted-matchers': [
-            'error',
-            Object.fromEntries(
-              Object.entries(RESTRICTED_MATCHERS).filter(
-                ([matcher]) => matcher !== 'toContain' && matcher !== 'not.toContain',
-              ),
-            ),
-          ],
         },
       },
     ],

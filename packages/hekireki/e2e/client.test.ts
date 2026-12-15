@@ -77,6 +77,16 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeEnabled()
 })
 
+/** A value bound to a placeholder of a statement the call sent: the chip that names both. */
+function boundValue(page: Page, placeholder: string) {
+  return page.locator('span.rounded-full').filter({ hasText: placeholder })
+}
+
+/** Why a call was refused, where the result or the SQL would have been. */
+function refusal(page: Page) {
+  return page.locator('pre.whitespace-pre-wrap')
+}
+
 test('runs a call and shows its rows and the SQL Prisma Client sent, which opens on the SQL page', async ({
   page,
 }) => {
@@ -86,7 +96,7 @@ test('runs a call and shows its rows and the SQL Prisma Client sent, which opens
   )
   await page.keyboard.press('ControlOrMeta+Enter')
 
-  const grid = page.getByRole('grid', { name: 'Query result' })
+  const grid = page.getByRole('grid', { name: 'Rows' })
   await expect(grid).toContainText('bob@example.com')
   await expect(grid).toContainText('cy@example.com')
   await expect(grid).not.toContainText('ada@example.com')
@@ -101,7 +111,7 @@ test('runs a call and shows its rows and the SQL Prisma Client sent, which opens
     '\nFROM\n  `main`.`User`\nWHERE\n  `main`.`User`.`role` = ?\n',
   )
   // The value bound to the placeholder, as Prisma Client logged it.
-  await expect(page.locator('.pill').filter({ hasText: '?1' })).toHaveText('?1"VIEWER"')
+  await expect(boundValue(page, '?1')).toHaveText('?1"VIEWER"')
   await page.getByRole('button', { name: 'As sent' }).click()
   await expect(statement).toContainText(
     /^SELECT `main`\.`User`\.`id`, .+ FROM `main`\.`User` WHERE /u,
@@ -115,7 +125,7 @@ test('runs a call and shows its rows and the SQL Prisma Client sent, which opens
   const role = page.getByLabel('Parameter ?').filter({ hasText: '.`role` = ?' })
   await expect(role.getByRole('textbox')).toHaveValue('VIEWER')
   await page.getByRole('button', { name: 'Run', exact: true }).click()
-  await expect(page.getByRole('grid', { name: 'Query result' })).toContainText('bob@example.com')
+  await expect(page.getByRole('grid', { name: 'Rows' })).toContainText('bob@example.com')
 })
 
 test('completes, colours and checks the call against the types prisma generate wrote', async ({
@@ -192,12 +202,12 @@ test('shows the SQL as the call is written, the result once it runs, and a write
   await typeQuery(page, 'prisma.user.findMany({ where: { role: "ADMIN" } })')
   await expect(state).toHaveText('Updating…')
   updated()
-  await expect(page.locator('.pill').filter({ hasText: '?1' })).toHaveText('?1"ADMIN"')
+  await expect(boundValue(page, '?1')).toHaveText('?1"ADMIN"')
 
   // Running it brings the result; writing again, the SQL.
   await page.keyboard.press('ControlOrMeta+Enter')
   await expect(resultTab).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByRole('grid', { name: 'Query result' })).toContainText('ada@example.com')
+  await expect(page.getByRole('grid', { name: 'Rows' })).toContainText('ada@example.com')
   await typeQuery(page, 'prisma.post.count()')
   await expect(sqlTab).toHaveAttribute('aria-selected', 'true')
   await expect(statement).toContainText('`main`.`Post`')
@@ -215,7 +225,7 @@ test('shows the SQL as the call is written, the result once it runs, and a write
   await page.keyboard.press('ControlOrMeta+Enter')
   const dialog = page.getByRole('alertdialog', { name: 'Run a write?' })
   await dialog.getByRole('button', { name: 'Run', exact: true }).click()
-  await expect(page.getByRole('grid', { name: 'Query result' })).toContainText('count')
+  await expect(page.getByRole('grid', { name: 'Rows' })).toContainText('count')
   await sqlTab.click()
   await expect(page.locator('pre').filter({ hasText: 'UPDATE `main`.`Post`' })).toBeVisible()
   expect(previewed.filter((body) => body.includes('updateMany'))).toStrictEqual([])
@@ -228,9 +238,9 @@ test('shows the SQL the run sent for the text it ran, without waiting on a previ
   const answered = await hold(page, '/client/preview')
   await typeQuery(page, 'prisma.user.findMany({ where: { role: "ADMIN" } })')
   await page.keyboard.press('ControlOrMeta+Enter')
-  await expect(page.getByRole('grid', { name: 'Query result' })).toContainText('ada@example.com')
+  await expect(page.getByRole('grid', { name: 'Rows' })).toContainText('ada@example.com')
   await page.getByRole('tab', { name: 'SQL · 1' }).click()
-  await expect(page.locator('.pill').filter({ hasText: '?1' })).toHaveText('?1"ADMIN"')
+  await expect(boundValue(page, '?1')).toHaveText('?1"ADMIN"')
   await expect(page.getByRole('status', { name: 'SQL status' })).toHaveText(
     /^1 statement · .+ ms$/u,
   )
@@ -266,16 +276,17 @@ test('keeps a wide result inside its pane when the pane is narrowed, scrolling i
 }) => {
   await typeQuery(page, 'prisma.user.findMany({ include: { posts: true } })')
   await page.keyboard.press('ControlOrMeta+Enter')
-  await expect(page.getByRole('grid', { name: 'Query result' })).toContainText('ada@example.com')
+  await expect(page.getByRole('grid', { name: 'Rows' })).toContainText('ada@example.com')
 
-  // Narrowed after the result is drawn: the pane shrinks around the table, which scrolls.
+  // Narrowed after the result is drawn: the pane shrinks around the result, which is laid out
+  // again for the room it has.
   const handle = page.getByRole('button', { name: 'Resize the schema' })
   await handle.press('Home')
   const edge = await leftOf(handle)
   expect(edge).toBeGreaterThan(0)
   for (const locator of [
     page.getByRole('status', { name: 'Run status' }),
-    page.locator('.table__scroll-container'),
+    page.getByRole('searchbox', { name: 'Filter the rows' }),
     page.getByText(/^1 lines · /u),
   ]) {
     await expect.poll(() => rightOf(locator)).toBeLessThanOrEqual(edge)
@@ -300,7 +311,7 @@ test('asks before a write, and runs it only once it is confirmed', async ({ page
   await dialog.getByRole('button', { name: 'Run', exact: true }).click()
   await expect(dialog).toBeHidden()
   // No post has id -1: the write touches nothing, and says so.
-  await expect(page.getByRole('grid', { name: 'Query result' })).toContainText('count')
+  await expect(page.getByRole('grid', { name: 'Rows' })).toContainText('count')
   await page.getByRole('tab', { name: /^SQL/u }).click()
   await expect(page.locator('pre').filter({ hasText: 'UPDATE `main`.`Post`' })).toBeVisible()
 })
@@ -314,13 +325,13 @@ test('shows a single value as JSON, and rows as a table or as JSON', async ({ pa
 
   await typeQuery(page, 'prisma.user.findMany({ orderBy: { id: "asc" }, take: 2 })')
   await page.keyboard.press('ControlOrMeta+Enter')
-  await expect(page.getByRole('grid', { name: 'Query result' })).toContainText('ada@example.com')
+  await expect(page.getByRole('grid', { name: 'Rows' })).toContainText('ada@example.com')
   await page.getByRole('button', { name: 'JSON' }).click()
   const json = page.locator('pre').filter({ hasText: '"email": "ada@example.com"' })
   await expect(json).toContainText('"email": "bob@example.com"')
   await expect(json).not.toContainText('cy@example.com')
   await page.getByRole('button', { name: 'Table' }).click()
-  await expect(page.getByRole('grid', { name: 'Query result' })).toBeVisible()
+  await expect(page.getByRole('grid', { name: 'Rows' })).toBeVisible()
 })
 
 test('colours every part of a call, and the SQL Prisma Client sent', async ({ page }) => {
@@ -344,7 +355,10 @@ test('colours every part of a call, and the SQL Prisma Client sent', async ({ pa
   await page.keyboard.press('ControlOrMeta+Enter')
   await page.getByRole('tab', { name: /^SQL · 1$/u }).click()
   const statement = page.locator('pre').filter({ hasText: 'FROM `main`.`User`' })
-  await expect(statement.locator('.tok-keyword').first()).toHaveText('SELECT')
+  // The palette's keyword colour (`--c-tok-keyword`), as er-studio-react's code block reads it.
+  const keyword = statement.locator('span').first()
+  await expect(keyword).toHaveText('SELECT')
+  await expect(keyword).toHaveCSS('color', 'rgb(124, 58, 237)')
 })
 
 test('explains the call: the type under the pointer, the signature being filled in, the detail of a completion', async ({
@@ -454,7 +468,7 @@ test.describe('when a call is refused', () => {
   test('shows what Prisma Client said, not the status line', async ({ page }) => {
     await typeQuery(page, 'prisma.user.findMany({ where: { nope: 1 } })')
     await page.keyboard.press('ControlOrMeta+Enter')
-    const error = page.locator('pre.error-box')
+    const error = refusal(page)
     await expect(error).toContainText('Unknown argument `nope`')
     await expect(error).not.toContainText('422')
   })
@@ -465,7 +479,7 @@ test.describe('when a call is refused', () => {
     // TypeScript has nothing against it; only the database knows there is no such row.
     await typeQuery(page, 'prisma.user.findUniqueOrThrow({ where: { id: 999 } })')
     await expect(page.getByRole('tab', { name: /^SQL/u })).toHaveAttribute('aria-selected', 'true')
-    await expect(page.locator('pre.error-box')).toContainText(/No record was found/u)
+    await expect(refusal(page)).toContainText(/No record was found/u)
     await expect(page.getByRole('status', { name: 'SQL status' })).toBeEmpty()
   })
 
@@ -474,8 +488,6 @@ test.describe('when a call is refused', () => {
   }) => {
     await typeQuery(page, 'prisma.user.findMany({ where: { id } })')
     await page.keyboard.press('ControlOrMeta+Enter')
-    await expect(page.locator('pre.error-box')).toHaveText(
-      '"id" is a variable: write "id: <value>"',
-    )
+    await expect(refusal(page)).toHaveText('"id" is a variable: write "id: <value>"')
   })
 })

@@ -1,8 +1,8 @@
 import { Button } from '@heroui/react'
+import { ConfirmDialog } from 'er-data-react'
 import { useState } from 'react'
 import { LuArchive, LuArchiveRestore } from 'react-icons/lu'
 
-import { ConfirmDialog } from '../../components/confirm-dialog.js'
 import { useMigrateBackups } from '../../hooks/index.js'
 import { useMessages } from './language.js'
 import { BACKUPS } from './messages.js'

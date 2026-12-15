@@ -1,8 +1,8 @@
 import { Effect } from 'effect'
+import { splitStatements } from 'er-sql'
 
 import type { Driver } from '../../database/driver.js'
 import type { Dialect } from '../../database/url.js'
-import { splitStatements } from '../../sql/index.js'
 import { COLUMN_TYPE, columnTypeOfNative, columnTypeOfValue } from './column-types.js'
 
 /**

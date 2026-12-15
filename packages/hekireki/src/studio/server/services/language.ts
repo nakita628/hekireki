@@ -279,6 +279,8 @@ function makeWorkspace(input: z.infer<typeof EditedSchemaInput>) {
   loadedDocuments.set(input.files, loaded)
   const others = [...loaded].filter(([file]) => file !== edited)
   const paths = new Map([
+    // A lone in-memory document has no file: the contract (main.tsp) writes its path as ''.
+    // oxlint-disable-next-line custom/no-empty-string-fallback -- '' is the wire's path of the document that is no file
     [editedUri, edited ?? ''],
     ...others.map(([file, other]): readonly [string, string] => [other.textDocument.uri, file]),
   ])
@@ -392,7 +394,7 @@ export function lintSchema(input: z.infer<typeof EditedSchemaInput>) {
   return askServer('lint the schema', [], () => {
     const workspace = makeWorkspace(input)
     return diagnosticsOf(workspace)
-      .filter((diagnostic) => diagnostic.path === (input.path ?? ''))
+      .filter((diagnostic) => diagnostic.path === workspace.pathOf(workspace.document.uri))
       .map(({ range, message, severity }) => ({ range, message, severity }))
   })
 }
@@ -787,7 +789,10 @@ function formatFix(input: z.infer<typeof CodeActionsSchemaInput>, workspace: Wor
     {
       title: `Format with Prisma (fixes ${fixed} ${fixed === 1 ? 'error' : 'errors'})`,
       changes: [
-        { path: input.path ?? '', edits: [{ range: rangeOf(edit.range), newText: edit.newText }] },
+        {
+          path: workspace.pathOf(workspace.document.uri),
+          edits: [{ range: rangeOf(edit.range), newText: edit.newText }],
+        },
       ],
       isPreferred: true,
     },

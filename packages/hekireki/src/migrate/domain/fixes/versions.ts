@@ -1,5 +1,6 @@
+import { qualifiedName, quoteIdentifier } from 'er-sql'
+
 import type { Dialect } from '../../../database/url.js'
-import { qualifiedName, quoteIdentifier } from '../../../sql/index.js'
 import type { makeExpectedTables } from '../tables.js'
 import type { resolveTable } from './resolve-table.js'
 

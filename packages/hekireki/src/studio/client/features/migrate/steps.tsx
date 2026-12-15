@@ -1,4 +1,5 @@
 import { Button } from '@heroui/react'
+import { CodeBlock } from 'er-studio-react'
 import type { InferResponseType } from 'hono/client'
 import { useState } from 'react'
 import {
@@ -13,7 +14,6 @@ import {
 } from 'react-icons/lu'
 
 import type { migrateClient } from '../../api/index.js'
-import { CodeBlock } from '../../components/code-block.js'
 import { useMessages } from './language.js'
 import { STEPS } from './messages.js'
 import { outcomeOf } from './outcome.js'

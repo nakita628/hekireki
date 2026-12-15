@@ -1,15 +1,15 @@
-import { Button } from '@heroui/react'
 import { Link, Outlet, useLocation } from '@tanstack/react-router'
+import { SchemaErrorBanner, StudioShell } from 'er-studio-react'
 import type { InferResponseType } from 'hono/client'
-import { LuPanelLeft } from 'react-icons/lu'
 
 import type { schemaClient } from '../../api/index.js'
-import { SchemaErrorBanner } from '../../components/schema-error-banner.js'
 import { useStudioEvents } from '../../hooks/events.js'
 import { useSchema } from '../../hooks/index.js'
-import { useUiStore } from '../../lib/index.js'
-import { CommandPalette, PaletteButton } from '../palette/palette.js'
+import { StudioPalette } from '../palette/palette.js'
 import { Sidebar } from '../sidebar/sidebar.js'
+
+// Whether the sidebar is folded away, as er-studio-react's shell remembers it.
+const SIDEBAR_KEY = 'hekireki-studio:sidebar'
 
 type Snapshot = InferResponseType<typeof schemaClient.schema.$get, 200>
 
@@ -51,41 +51,31 @@ function StaleSchemaBanner({
   )
 }
 
-/** The Studio frame around every page: the sidebar, the schema-error banner and the routed page. */
+/**
+ * The Studio frame around every page, on er-studio-react's shell: the sidebar (a drawer on a
+ * narrow screen), the schema-error banner and the routed page.
+ */
 export function Shell() {
   useStudioEvents()
   const snapshot = useSchema().data ?? null
   const schema = snapshot?.schema ?? null
   const pathname = useLocation({ select: (location) => location.pathname })
-  const open = useUiStore((s) => s.sidebarOpen)
-  const toggleSidebar = useUiStore((s) => s.toggleSidebar)
   return (
-    <div
-      className={`grid h-full ${open ? 'grid-cols-[250px_minmax(0,1fr)]' : 'grid-cols-[40px_minmax(0,1fr)]'}`}
-    >
-      {open ? (
-        <Sidebar schema={schema} schemaPath={snapshot?.files[0]?.path ?? null} />
-      ) : (
-        // Folded away, the sidebar leaves a rail behind: the page keeps its place and the way
-        // back is where the way out was.
-        <div className="flex flex-col items-center gap-1 border-r border-line bg-surface pt-3">
-          <Button
-            variant="ghost"
-            isIconOnly
-            className="text-muted"
-            aria-label="Show the sidebar"
-            onPress={toggleSidebar}
-          >
-            <LuPanelLeft />
-          </Button>
-          <PaletteButton compact />
-        </div>
-      )}
-      <main className="flex min-h-0 min-w-0 flex-col overflow-hidden">
-        <StaleSchemaBanner snapshot={snapshot} pathname={pathname} />
-        <Outlet />
-      </main>
-      <CommandPalette schema={schema} />
-    </div>
+    <>
+      <StudioShell
+        storageKey={SIDEBAR_KEY}
+        bar={<strong className="truncate text-lead">Hekireki Studio</strong>}
+        // oxlint-disable-next-line react/no-unstable-nested-components -- StudioShell takes its sidebar as a function of `hide`, not as a component
+        sidebar={({ hide }) => (
+          <Sidebar schema={schema} schemaPath={snapshot?.files[0]?.path ?? null} onHide={hide} />
+        )}
+      >
+        <main className="flex min-h-0 min-w-0 flex-col overflow-hidden">
+          <StaleSchemaBanner snapshot={snapshot} pathname={pathname} />
+          <Outlet />
+        </main>
+      </StudioShell>
+      <StudioPalette schema={schema} />
+    </>
   )
 }

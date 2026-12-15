@@ -82,10 +82,11 @@ const GENERATED_DEFAULT = /^(?<name>uuid|cuid|nanoid|ulid|now)\((?<argument>[^)]
 // What the client fills a left-out field with: the function of its `@default(...)`, the time for
 // `@updatedAt`, an empty list for a required list with no default, or null for nothing.
 function generatorOf(field: DefaultedField) {
-  const generated = GENERATED_DEFAULT.exec(field.default ?? '')?.groups
-  if (generated !== undefined) {
-    return generatorCalled(generated['name'] ?? '', generated['argument']?.trim() ?? '')
-  }
+  const generated =
+    field.default === null ? undefined : GENERATED_DEFAULT.exec(field.default)?.groups
+  const name = generated?.['name']
+  const argument = generated?.['argument']
+  if (name !== undefined && argument !== undefined) return generatorCalled(name, argument.trim())
   if (field.isUpdatedAt) return { kind: 'now' } as const
   if (field.isList && field.isRequired && field.default === null) {
     return { kind: 'literal', value: '[]' } as const

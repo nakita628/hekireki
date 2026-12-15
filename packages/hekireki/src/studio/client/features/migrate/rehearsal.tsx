@@ -1,9 +1,9 @@
 import { Button } from '@heroui/react'
+import { CodeBlock } from 'er-studio-react'
 import type { InferResponseType } from 'hono/client'
 import { LuCircleAlert, LuCircleCheck, LuCircleDashed, LuFlaskConical } from 'react-icons/lu'
 
 import type { migrateClient } from '../../api/index.js'
-import { CodeBlock } from '../../components/code-block.js'
 import { useMessages } from './language.js'
 import { REHEARSAL } from './messages.js'
 import { RowCounts } from './row-counts.js'

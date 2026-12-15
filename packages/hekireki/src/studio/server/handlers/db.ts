@@ -477,21 +477,6 @@ export const postDbSqlRouteHandler: RouteHandler<typeof postDbSqlRoute> = (c) =>
               ),
             ),
           ),
-          Match.tag('DatabaseUnavailableError', ({ reason }) =>
-            Effect.succeed(
-              c.json(
-                {
-                  type: '/problems/service-unavailable',
-                  title: 'Service Unavailable',
-                  status: 503,
-                  detail: reason,
-                  instance: c.req.path,
-                } as const,
-                503,
-                { 'Content-Type': 'application/problem+json' },
-              ),
-            ),
-          ),
           Match.tag('DatabaseError', ({ cause }) =>
             Effect.succeed(
               c.json(
@@ -504,6 +489,21 @@ export const postDbSqlRouteHandler: RouteHandler<typeof postDbSqlRoute> = (c) =>
                   errors: [{ field: 'sql', message: cause }],
                 } as const,
                 422,
+                { 'Content-Type': 'application/problem+json' },
+              ),
+            ),
+          ),
+          Match.tag('DatabaseUnavailableError', ({ reason }) =>
+            Effect.succeed(
+              c.json(
+                {
+                  type: '/problems/service-unavailable',
+                  title: 'Service Unavailable',
+                  status: 503,
+                  detail: reason,
+                  instance: c.req.path,
+                } as const,
+                503,
                 { 'Content-Type': 'application/problem+json' },
               ),
             ),
@@ -577,21 +577,6 @@ export const postDbExplainRouteHandler: RouteHandler<typeof postDbExplainRoute> 
               ),
             ),
           ),
-          Match.tag('DatabaseUnavailableError', ({ reason }) =>
-            Effect.succeed(
-              c.json(
-                {
-                  type: '/problems/service-unavailable',
-                  title: 'Service Unavailable',
-                  status: 503,
-                  detail: reason,
-                  instance: c.req.path,
-                } as const,
-                503,
-                { 'Content-Type': 'application/problem+json' },
-              ),
-            ),
-          ),
           Match.tag('DatabaseError', ({ cause }) =>
             Effect.succeed(
               c.json(
@@ -604,6 +589,21 @@ export const postDbExplainRouteHandler: RouteHandler<typeof postDbExplainRoute> 
                   errors: [{ field: 'sql', message: cause }],
                 } as const,
                 422,
+                { 'Content-Type': 'application/problem+json' },
+              ),
+            ),
+          ),
+          Match.tag('DatabaseUnavailableError', ({ reason }) =>
+            Effect.succeed(
+              c.json(
+                {
+                  type: '/problems/service-unavailable',
+                  title: 'Service Unavailable',
+                  status: 503,
+                  detail: reason,
+                  instance: c.req.path,
+                } as const,
+                503,
                 { 'Content-Type': 'application/problem+json' },
               ),
             ),

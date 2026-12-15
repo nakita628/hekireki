@@ -1,5 +1,6 @@
+import { quoteIdentifier } from 'er-sql'
+
 import type { Dialect } from '../../database/url.js'
-import { quoteIdentifier } from '../../sql/index.js'
 import { databaseFamily, prismaFamily } from './types.js'
 
 /** The integer ranges of the database types a Prisma `Int`, `BigInt` or MySQL `Boolean` lands in. */

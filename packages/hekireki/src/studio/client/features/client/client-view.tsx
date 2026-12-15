@@ -1,23 +1,28 @@
 import { Button, Kbd, Tooltip } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
+import { ConfirmDialog } from 'er-data-react'
+import {
+  CopyButton,
+  DiagnosticsList,
+  ResultPane,
+  SplitPane,
+  touchedHighlight,
+  useDebounced,
+} from 'er-studio-react'
 import type { InferResponseType } from 'hono/client'
 import type { editor as MonacoEditor } from 'monaco-editor/editor/editor.api.js'
 import { useCallback, useMemo, useState } from 'react'
 import { LuCopy, LuPlay, LuWandSparkles } from 'react-icons/lu'
 
 import type { clientClient, dbClient } from '../../api/index.js'
-import { ConfirmDialog } from '../../components/confirm-dialog.js'
-import { DiagnosticsList } from '../../components/diagnostics-list.js'
-import { SplitPane } from '../../components/split-pane.js'
 import { useCopy } from '../../hooks/copy.js'
-import { useDebounced } from '../../hooks/debounce.js'
 import { useClient, useDb, usePostClientRun, useSchema } from '../../hooks/index.js'
+import { useUiStore } from '../../lib/index.js'
 import { SchemaCanvas } from '../schema/schema-view.js'
 import { ClientEditor } from './client-editor.js'
 import { readAnalysis, useClientAnalysis, useClientPreview, useTypeCheck } from './queries.js'
-import { ResultPane } from './result-pane.js'
-import { touchedHighlight } from './touched.js'
+import { bindable, problemMessage, sentOf } from './result.js'
 
 // How the page is shared out: the editor above its result and SQL, and the schema the whole
 // height of the other side, to be looked at while the call is written.
@@ -223,14 +228,21 @@ function useSqlView(view: {
 }) {
   const ran = view.result !== null && view.ranQuery === view.settled
   const preview = useClientPreview(view.settled, !ran && !view.checking && view.note === null)
-  if (ran) return { data: view.result, error: null, note: null, stale: false, updating: false }
+  if (ran) {
+    return { data: sentOf(view.result), error: null, note: null, stale: false, updating: false }
+  }
   return {
-    data: preview.data ?? null,
-    error: preview.isError ? preview.error : null,
+    data: preview.data === undefined ? null : sentOf(preview.data),
+    error: preview.isError ? problemMessage(preview.error) : null,
     note: view.note,
     stale: view.problems,
     updating: view.checking || preview.isFetching,
   }
+}
+
+/** The copy button of a statement the call sent. */
+function copyButton(text: string, what: string) {
+  return <CopyButton text={text} what={what} />
 }
 
 /** The page's title bar: where the client comes from, and Format, Copy and Run. */
@@ -330,6 +342,7 @@ function WritesDialog({
 export function ClientView() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const theme = useUiStore((state) => state.theme)
   const database = useDb().data ?? null
   const schema = useSchema().data?.schema ?? null
   const status = useClient().data ?? null
@@ -358,6 +371,11 @@ export function ClientView() {
     },
   })
   const result = run.data ?? null
+  // The run as er-studio-react's result pane reads it: the statements the call sent, by that name.
+  const shown = useMemo(
+    () => (result === null ? null : { ...result, statements: result.queries }),
+    [result],
+  )
   const problems = markers.length > 0
   const sql = useSqlView({
     settled,
@@ -424,22 +442,25 @@ export function ClientView() {
     <ResultPane
       tab={tab}
       onTab={setTab}
-      result={result}
+      result={shown}
       running={run.isPending}
-      error={run.isError ? run.error : null}
+      error={run.isError ? problemMessage(run.error) : null}
       asJson={asJson}
       onAsJson={setAsJson}
       sql={sql}
       asSent={asSent}
       onAsSent={setAsSent}
       dialect={database?.dialect ?? null}
+      copy={copyButton}
+      theme={theme}
+      empty="Run the call to see what it returns."
       // The SQL page opens the statement the way it is shown here, with the values it was bound with.
       onOpen={(statement) => {
         void navigate({
           to: '/sql',
           search: {
-            sql: asSent ? statement.sql : statement.formatted,
-            params: [...statement.params],
+            sql: asSent ? statement.sql : (statement.formatted ?? statement.sql),
+            params: statement.params.map((value) => bindable(value)),
           },
         })
       }}

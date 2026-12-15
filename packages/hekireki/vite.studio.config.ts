@@ -53,13 +53,18 @@ function studioApi(): Plugin {
 }
 
 const MONACO_CHUNK = 'monaco'
+// er-chart in the browser is one WebAssembly module carried inside its JavaScript: the pages that
+// draw the ER diagram load it, and there is nothing in it to split.
+const ER_CHART_CHUNK = 'er-chart'
+const WHOLE_CHUNKS = new Set([MONACO_CHUNK, ER_CHART_CHUNK])
 
 /** The size past which a chunk slows the first visit to a page down (Vite's default). */
 const CHUNK_SIZE_LIMIT = 500 * 1024
 
 /**
- * The build's chunk size warning for every chunk but the Monaco core, which is as large as it is
- * and loads only with the editor pages.
+ * The build's chunk size warning for every chunk but the two that are whole by nature: the Monaco
+ * core, which loads only with the editor pages, and er-chart's WebAssembly module, which loads
+ * only with the pages that draw the ER diagram.
  */
 function chunkSizeWarning(): Plugin {
   return {
@@ -67,7 +72,7 @@ function chunkSizeWarning(): Plugin {
     apply: 'build',
     generateBundle(_options, bundle) {
       for (const chunk of Object.values(bundle)) {
-        if (chunk.type !== 'chunk' || chunk.name === MONACO_CHUNK) continue
+        if (chunk.type !== 'chunk' || WHOLE_CHUNKS.has(chunk.name)) continue
         const size = Buffer.byteLength(chunk.code)
         if (size > CHUNK_SIZE_LIMIT) {
           this.warn(
@@ -107,7 +112,10 @@ export default defineConfig({
           // The Monaco core in one chunk of a known name: the two editor pages load it, nothing
           // else does, and it cannot be cut further — its services register themselves in module
           // order, and split across chunks the editor fails to start (`serviceIds` of undefined).
-          groups: [{ name: MONACO_CHUNK, test: /node_modules[\\/]monaco-editor[\\/]/u }],
+          groups: [
+            { name: MONACO_CHUNK, test: /node_modules[\\/]monaco-editor[\\/]/u },
+            { name: ER_CHART_CHUNK, test: /node_modules[\\/]er-chart[\\/]/u },
+          ],
         },
       },
     },

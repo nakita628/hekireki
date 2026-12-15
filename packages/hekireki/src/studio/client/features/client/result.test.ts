@@ -1,36 +1,22 @@
 import { describe, expect, it } from 'vite-plus/test'
 
-import { problemMessage, tableOf } from './result.js'
+import { bindable, problemMessage, sentOf } from './result.js'
 
-describe('tableOf', () => {
-  it('lays rows of objects out under every key they have, nested values as JSON', () => {
+describe('sentOf', () => {
+  it('names the statements of a run as the result pane does', () => {
+    const run = { queries: ['SELECT 1'], durationMs: 3, result: [] }
+    expect(sentOf(run)).toStrictEqual({
+      statements: ['SELECT 1'],
+      durationMs: 3,
+    })
+  })
+})
+
+describe('bindable', () => {
+  it('keeps what an address can carry, and writes the rest as JSON', () => {
     expect(
-      tableOf([
-        { id: 1, email: 'ann@example.com', posts: [{ title: 'a' }] },
-        { id: 2, email: null, profile: { bio: 'hi' } },
-      ]),
-    ).toStrictEqual({
-      columns: ['id', 'email', 'posts', 'profile'],
-      rows: [
-        { id: 1, email: 'ann@example.com', posts: '[{"title":"a"}]', profile: null },
-        { id: 2, email: null, posts: null, profile: '{"bio":"hi"}' },
-      ],
-    })
-  })
-
-  it('shows one object as one row', () => {
-    expect(tableOf({ _count: { _all: 3 }, published: true })).toStrictEqual({
-      columns: ['_count', 'published'],
-      rows: [{ _count: '{"_all":3}', published: true }],
-    })
-  })
-
-  it('has no table for a scalar, an empty array or an array of scalars', () => {
-    expect(tableOf(3)).toBeNull()
-    expect(tableOf(null)).toBeNull()
-    expect(tableOf([])).toBeNull()
-    expect(tableOf([1, 2])).toBeNull()
-    expect(tableOf([{ id: 1 }, [2]])).toBeNull()
+      ['a', 1, true, null, undefined, { at: 1 }, [1, 2]].map((value) => bindable(value)),
+    ).toStrictEqual(['a', 1, true, null, null, '{"at":1}', '[1,2]'])
   })
 })
 

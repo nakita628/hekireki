@@ -1,5 +1,6 @@
+import { quoteIdentifier } from 'er-sql'
+
 import type { Dialect } from '../../database/url.js'
-import { quoteIdentifier } from '../../sql/index.js'
 
 /** The dialect as far as the SQL it writes goes: CockroachDB is PostgreSQL that spells some apart. */
 type Flavour = 'mysql' | 'sqlite' | 'postgresql' | 'cockroach'

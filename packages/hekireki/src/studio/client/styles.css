@@ -1,6 +1,11 @@
 @import 'tailwindcss';
 @import '@heroui/react/styles';
-@import '@xyflow/react/dist/style.css';
+/* er-kit's views carry their own utility classes: the ER diagram's canvas (React Flow's own
+   stylesheet comes with it), the data grid and result table, the SQL views and Studio's frame. */
+@import 'er-chart-react/tailwind.css';
+@import 'er-data-react/tailwind.css';
+@import 'er-sql-react/tailwind.css';
+@import 'er-studio-react/tailwind.css';
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -27,9 +32,9 @@
   --c-node-text: #f4f5fa;
   --c-edge: #9095ab;
   --c-dots: #d4d4dc;
-  /* The three marks a card carries. One value each, because the exported drawing writes the same
-     colours literally (constants/diagram.ts) and a canvas that disagrees with its own download is the
-     bug this palette exists to prevent. */
+  /* The three marks a card carries, in the colours the ER diagram draws them in (er-chart-react's
+     PALETTES): a fields table that disagrees with the diagram beside it is the bug this palette
+     exists to prevent. */
   --c-key: #b45309;
   --c-unique: #0f766e;
   --c-enum: #7c3aed;
@@ -95,6 +100,49 @@
   --c-kind-output-soft: #26204a;
   --c-kind-write: #fb923c;
   --c-kind-write-soft: #3a2113;
+}
+
+/* er-kit's views read `--erk-*`. They are pointed at the palette above, on the root, so a view
+   that is handed no theme of its own — a pure part, a dialog drawn outside the page — is in
+   Studio's colours and follows the theme switch with everything else. The values are the ones
+   er-chart-react's PALETTES hold (lib/palette.test.ts). */
+:root {
+  --erk-canvas: var(--c-canvas);
+  --erk-surface: var(--c-surface);
+  --erk-surface2: var(--c-surface-2);
+  --erk-ink: var(--c-ink);
+  --erk-muted: var(--c-muted);
+  --erk-faint: var(--c-faint);
+  --erk-line: var(--c-line);
+  --erk-line-strong: var(--c-line-strong);
+  --erk-accent: var(--c-accent);
+  --erk-accent-soft: var(--c-accent-soft);
+  --erk-accent-text: var(--c-accent-text);
+  --erk-danger: var(--c-danger);
+  --erk-warn: var(--c-warn);
+  --erk-node: var(--c-node);
+  --erk-node-text: var(--c-node-text);
+  --erk-edge: var(--c-edge);
+  --erk-dots: var(--c-dots);
+  --erk-key: var(--c-key);
+  --erk-unique: var(--c-unique);
+  --erk-enum: var(--c-enum);
+  --erk-tok-keyword: var(--c-tok-keyword);
+  --erk-tok-string: var(--c-tok-string);
+  --erk-tok-number: var(--c-tok-number);
+  --erk-tok-definition: var(--c-tok-definition);
+  --erk-kind-source: var(--c-kind-source);
+  --erk-kind-source-soft: var(--c-kind-source-soft);
+  --erk-kind-shape: var(--c-kind-shape);
+  --erk-kind-shape-soft: var(--c-kind-shape-soft);
+  --erk-kind-filter: var(--c-kind-filter);
+  --erk-kind-filter-soft: var(--c-kind-filter-soft);
+  --erk-kind-output: var(--c-kind-output);
+  --erk-kind-output-soft: var(--c-kind-output-soft);
+  --erk-kind-write: var(--c-kind-write);
+  --erk-kind-write-soft: var(--c-kind-write-soft);
+  --erk-font-sans: var(--font-sans);
+  --erk-font-mono: var(--font-mono);
 }
 
 /* HeroUI reads its own variables. They are pointed at the palette above rather than left on their
@@ -541,16 +589,6 @@
   display: none;
 }
 
-.model-handle.react-flow__handle {
-  width: 6px;
-  height: 6px;
-  min-width: 0;
-  min-height: 0;
-  border: 0;
-  background: transparent;
-  pointer-events: none;
-}
-
 /* The data-flow picture of a statement: rows travel left to right along a solid edge, and a
    subquery evaluated inside an expression feeds its clause along a dashed one. */
 .flow-handle.react-flow__handle {
@@ -570,62 +608,6 @@
 
 .react-flow__edge.flow-edge--lookup .react-flow__edge-path {
   stroke-dasharray: 4 4;
-}
-
-.react-flow__edge.relation-edge .react-flow__edge-path {
-  stroke: var(--c-edge);
-  stroke-width: 1.4;
-}
-
-/* Edge captions live in React Flow's label layer. That layer is painted under the models, so a
-   caption is lifted over them (1000 is what React Flow elevates a selected node to): the geometry
-   pass keeps a chip off the cards where it can, and where it cannot the label still reads. */
-.relation-label {
-  position: absolute;
-  z-index: 1001;
-  @apply rounded border border-line bg-surface px-[5px] py-px font-mono text-caption whitespace-nowrap text-muted;
-}
-
-.relation-label.is-dimmed {
-  opacity: 0.3;
-}
-
-/* An enum-typed field is linked to the card that lists its values, in the colour the type is
-   written in. The finer `2 4` dots are what tell this apart from the `5 4` dashes below: those
-   are relations, this is not one. */
-.react-flow__edge.enum-edge .react-flow__edge-path {
-  stroke: var(--c-enum);
-  stroke-width: 1.2;
-  stroke-dasharray: 2 4;
-  opacity: 0.75;
-}
-
-/* The crow's foot markers sit in a zero-sized svg; they take the colour of the edge that uses
-   them where `context-stroke` is supported, and the plain edge colour where it is not. */
-.er-markers {
-  position: absolute;
-  width: 0;
-  height: 0;
-}
-
-.er-symbol {
-  fill: none;
-  stroke: var(--c-edge);
-  stroke: context-stroke;
-  stroke-width: 1.4;
-}
-
-.er-symbol-open {
-  fill: var(--c-surface);
-}
-
-/* A relation no foreign key backs: declared in a `/// @relation` comment, or an implicit
-   many-to-many whose pairs live in a join table of Prisma's own. Dashed is about that, not about
-   cardinality — an explicit many-to-many written as a join model is two ordinary foreign keys and
-   stays solid. `RelationOrigin` (types/diagram.ts) is where the three origins are spelled out. */
-.react-flow__edge.relation-edge--annotated .react-flow__edge-path,
-.react-flow__edge.relation-edge--implicit-many-to-many .react-flow__edge-path {
-  stroke-dasharray: 5 4;
 }
 
 .react-flow__edge.is-highlighted .react-flow__edge-path {

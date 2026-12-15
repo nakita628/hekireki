@@ -3,11 +3,11 @@ import path from 'node:path'
 
 import { layer as nodeFileSystemLayer } from '@effect/platform-node/NodeFileSystem'
 import { Effect } from 'effect'
+import { quoteIdentifier, stringLiteral } from 'er-sql'
 import * as z from 'zod'
 
 import { DISCONNECTED, NO_SQLITE, READ_STATEMENT } from '../constants/index.js'
 import { importFromProject, removePath } from '../file/index.js'
-import { quoteIdentifier, stringLiteral } from '../sql/index.js'
 import type { Dialect, UrlSource } from '../types/index.js'
 import {
   LibsqlResultSet,

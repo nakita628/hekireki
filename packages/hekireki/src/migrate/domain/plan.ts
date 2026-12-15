@@ -1,5 +1,6 @@
+import { splitStatements } from 'er-sql'
+
 import type { Dialect } from '../../database/url.js'
-import { splitStatements } from '../../sql/index.js'
 import { fieldOf } from './checks.js'
 import { CHOICES } from './decisions.js'
 import { rewriteMigration } from './rewrite.js'

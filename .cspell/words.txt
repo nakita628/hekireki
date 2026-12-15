@@ -74,6 +74,7 @@ documenso
 DOUB
 drizzler
 dunder
+edgelabel
 efcore
 EFCORE
 enumlabel

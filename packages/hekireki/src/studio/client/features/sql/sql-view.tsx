@@ -1,25 +1,28 @@
 import { Button, Kbd, Tabs } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
+import { ResultTable } from 'er-data-react'
+import {
+  bindValues,
+  ColumnsView,
+  FlowView,
+  paramInputsOf,
+  ParamsPanel,
+  PlanView,
+  SqlEditor,
+  TypeView,
+} from 'er-sql-react'
+import { copyText, DiagnosticsList, rowSummary, SplitPane, useDebounced } from 'er-studio-react'
 import type { InferResponseType } from 'hono/client'
 import { useCallback, useMemo, useState } from 'react'
 import { LuPlay } from 'react-icons/lu'
 
 import type { dbClient } from '../../api/index.js'
-import { DiagnosticsList } from '../../components/diagnostics-list.js'
 import { fieldTypeLabel } from '../../components/labels.js'
-import { ResultTable } from '../../components/result-table.js'
-import { SplitPane } from '../../components/split-pane.js'
-import { useDebounced } from '../../hooks/debounce.js'
 import { useDb, usePostDbExplain, usePostDbSql, useSchema } from '../../hooks/index.js'
+import { useUiStore } from '../../lib/index.js'
 import { SchemaCanvas } from '../schema/schema-view.js'
 import { useAnalysis } from './analysis.js'
-import { ColumnsView } from './columns-view.js'
-import { FlowView } from './flow-view.js'
-import { ParamsPanel } from './params-panel.js'
-import { bindValues, paramInputsOf } from './params.js'
-import { PlanView } from './plan-view.js'
-import { SqlEditor } from './sql-editor.js'
-import { TypeView } from './type-view.js'
 
 // How the page is shared out: the editor beside the schema, and the editor above the views.
 const PANES_KEY = 'hekireki-studio:sql-panes'
@@ -27,13 +30,6 @@ const EDITOR_KEY = 'hekireki-studio:sql-editor-height'
 const ANALYZE_DEBOUNCE_MS = 250
 
 type Tab = 'flow' | 'columns' | 'type' | 'result' | 'plan'
-
-// The server sends only the first page of a large result, so the count of what matched and the
-// number of rows on screen can differ; say so rather than showing a wrong total.
-function rowSummary(shown: number, matched: number) {
-  const rows = `${matched.toLocaleString()} ${matched === 1 ? 'row' : 'rows'}`
-  return shown < matched ? `first ${shown.toLocaleString()} of ${rows}` : rows
-}
 
 function problemDetail(error: unknown) {
   if (error instanceof Error) return error.message
@@ -153,10 +149,12 @@ function ResultView({
   failed,
   error,
   result,
+  theme,
 }: {
   readonly failed: boolean
   readonly error: unknown
   readonly result: SqlResult | null
+  readonly theme: 'light' | 'dark'
 }) {
   if (failed) return <div className="error-box m-4">{problemDetail(error)}</div>
   if (result === null) {
@@ -167,11 +165,14 @@ function ResultView({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="border-b border-line bg-surface-2 px-4 py-1.5 text-code text-muted">
         {reads
-          ? rowSummary(result.rows.length, result.rowCount)
+          ? // Only the first page of a large result is sent: the summary says so, not a wrong total.
+            rowSummary({ result: result.rows, rowCount: result.rowCount })
           : `${result.rowCount} ${result.rowCount === 1 ? 'row' : 'rows'} affected`}{' '}
         · {result.durationMs} ms
       </div>
-      {reads ? <ResultTable columns={result.columns} rows={result.rows} /> : null}
+      {reads ? (
+        <ResultTable columns={result.columns} rows={result.rows} theme={theme} fileName="result" />
+      ) : null}
     </div>
   )
 }
@@ -260,19 +261,24 @@ function NoDatabase({ database }: { readonly database: Database | null }) {
   )
 }
 
+/** Puts the inferred types on the clipboard, and says so. */
+function copyTypes(snippet: string) {
+  copyText(snippet, 'Types')
+}
+
 /** The columns and type tabs, which only have something to show for a statement. */
 function StatementDetail({
   tab,
   statement,
-  modelOf,
+  onOpenTable,
 }: {
   readonly tab: Tab
   readonly statement: Statement | null
-  readonly modelOf: (table: string) => string | null
+  readonly onOpenTable: (table: string) => void
 }) {
   if (statement === null) return null
-  if (tab === 'columns') return <ColumnsView statement={statement} modelOf={modelOf} />
-  return tab === 'type' ? <TypeView statement={statement} /> : null
+  if (tab === 'columns') return <ColumnsView statement={statement} onOpenTable={onOpenTable} />
+  return tab === 'type' ? <TypeView statement={statement} onCopy={copyTypes} /> : null
 }
 
 /** The SQL page: the editor and what the analysis says on the left, the models it runs against on the right. */
@@ -284,6 +290,8 @@ export function SqlView({
   readonly initialParams: readonly (string | number | boolean | null)[]
 }) {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const theme = useUiStore((s) => s.theme)
   const database = useDb().data ?? null
   const schema = useSchema().data?.schema ?? null
   // The editor is empty on every visit, unless a page hands a statement over (the Prisma Client
@@ -307,16 +315,18 @@ export function SqlView({
 
   const touched = useMemo(() => highlightOf(statement), [statement])
 
-  // The database knows tables; the pages know models. `@@map` is what tells the two apart.
-  const modelOf = useCallback(
+  // The database knows tables; the pages know models. `@@map` is what tells the two apart: a
+  // table no model maps (a CTE, a join table of Prisma's own) has no page to open.
+  const onOpenTable = useCallback(
     (table: string) => {
       const key = table.toLowerCase()
-      return (
-        schema?.models.find((model) => (model.dbName ?? model.name).toLowerCase() === key)?.name ??
-        null
+      const model = schema?.models.find(
+        (candidate) => (candidate.dbName ?? candidate.name).toLowerCase() === key,
       )
+      if (model === undefined) return
+      void navigate({ to: '/models/$name', params: { name: model.name } })
     },
-    [schema],
+    [schema, navigate],
   )
 
   const run = usePostDbSql({
@@ -362,6 +372,7 @@ export function SqlView({
           tables={tables}
           highlight={highlight}
           diagnostics={parts.diagnostics}
+          theme={theme}
         />
       </div>
       <ParamsPanel
@@ -418,11 +429,12 @@ export function SqlView({
           edges={parts.edges}
           selected={selectedNode}
           onSelect={setSelectedNode}
+          theme={theme}
         />
       ) : null}
-      <StatementDetail tab={tab} statement={statement} modelOf={modelOf} />
+      <StatementDetail tab={tab} statement={statement} onOpenTable={onOpenTable} />
       {tab === 'result' ? (
-        <ResultView failed={run.isError} error={run.error} result={result} />
+        <ResultView failed={run.isError} error={run.error} result={result} theme={theme} />
       ) : null}
       {tab === 'plan' ? (
         <PlanView

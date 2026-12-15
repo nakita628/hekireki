@@ -15,6 +15,7 @@ import { getString } from '../prisma/config.js'
 import { dialectOf, readSchemaFiles, schemaText } from '../schema/index.js'
 import { formatSql } from '../sql/index.js'
 import { makeSchema } from '../studio/server/domain/schema.js'
+import { diagramStyle } from './diagram-style.js'
 import { GeneratorConfigError } from './errors.js'
 import { requireOutput } from './output.js'
 import { compileQueries } from './query-compiler.js'
@@ -27,7 +28,8 @@ import { compileQueries } from './query-compiler.js'
  * removed, so a directory written again holds none that is stale.
  *
  * `output` names the directory, so a path with an extension is refused rather than written into
- * as one; `theme` (`light`, `dark`) is the one option, and any other is refused.
+ * as one; `theme` (`light`, `dark`) and `wireStyle` (`curved`, `orthogonal`) are the options, and
+ * any other is refused.
  */
 export function docs(options: GeneratorOptions) {
   return Effect.gen(function* () {
@@ -38,13 +40,16 @@ export function docs(options: GeneratorOptions) {
       })
     }
     const config = options.generator.config
-    const unread = Object.keys(config).filter((name) => name !== 'theme')
+    const unread = Object.keys(config).filter((name) => name !== 'theme' && name !== 'wireStyle')
     if (unread.length > 0) {
       return yield* new GeneratorConfigError({
-        message: `Hekireki-Docs does not read ${unread.map((name) => `"${name}"`).join(', ')}; it takes theme.`,
+        message: `Hekireki-Docs does not read ${unread.map((name) => `"${name}"`).join(', ')}; it takes theme, wireStyle.`,
       })
     }
-    const theme = getString(config['theme']) === 'dark' ? 'dark' : 'light'
+    const style = yield* diagramStyle(
+      { theme: getString(config['theme']), wireStyle: getString(config['wireStyle']) },
+      'Hekireki-Docs',
+    )
     // CockroachDB reads as PostgreSQL elsewhere, but its tables are not PostgreSQL's to write.
     const provider = options.datasources[0]?.activeProvider ?? null
     const dialect = provider === 'cockroachdb' ? null : dialectOf(provider)
@@ -90,7 +95,7 @@ export function docs(options: GeneratorOptions) {
       .filter((model) => related.has(model.name))
       .map((model) => ({
         name: modelDiagramPath(model.name),
-        data: schemaSvg(neighborhood(schema, model.name), theme),
+        data: schemaSvg(neighborhood(schema, model.name), style),
       }))
     const modelsDir = path.join(dir, DOCS_FILES.models)
     const kept = new Set(diagrams.map(({ name }) => path.basename(name)))
@@ -103,7 +108,7 @@ export function docs(options: GeneratorOptions) {
     return yield* Effect.forEach(
       [
         { name: 'README.md', data: readme },
-        { name: DOCS_FILES.diagram, data: erDiagramSvg(options.dmmf.datamodel, theme) },
+        { name: DOCS_FILES.diagram, data: erDiagramSvg(options.dmmf.datamodel, style) },
         ...diagrams,
       ],
       ({ name, data }) => {

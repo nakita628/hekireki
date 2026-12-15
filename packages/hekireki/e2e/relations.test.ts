@@ -54,7 +54,9 @@ function readHidden() {
         .filter((card) => wire.points.some((point) => inside(point, inset(card.box))))
         .map((card) => `${wire.id} behind ${card.id}`),
     ),
-    captionsOverCards: [...document.querySelectorAll('.relation-label')].flatMap((label) =>
+    captionsOverCards: [
+      ...document.querySelectorAll('.react-flow__edgelabel-renderer > div'),
+    ].flatMap((label) =>
       cards
         .filter((card) => overlaps(boxOf(label), card.box))
         .map((card) => `${label.textContent} over ${card.id}`),
@@ -71,14 +73,24 @@ async function hidden(page: Page) {
   return page.evaluate(readHidden)
 }
 
-/** Each edge's id and the markers at its two ends, sorted by id, read in the browser. */
+/**
+ * Each edge's id, the symbols at its two ends and how its wire is dashed, sorted by id, read in the
+ * browser. A canvas names its markers under a prefix of its own (`erk-<id>-zero-one`), so a
+ * symbol is read by what its marker's name ends in; an enum link has none.
+ */
 function edgeEnds(edges: Element[]) {
+  const symbol = (marker: string) =>
+    /-(?<symbol>zero-one|zero-many|one|many)['"]?\)$/u.exec(marker)?.groups?.['symbol'] ?? ''
   return edges
-    .map((edge) => [
-      edge.getAttribute('data-id') ?? '',
-      edge.querySelector('.react-flow__edge-path')?.getAttribute('marker-start') ?? '',
-      edge.querySelector('.react-flow__edge-path')?.getAttribute('marker-end') ?? '',
-    ])
+    .map((edge) => {
+      const wire = edge.querySelector('.react-flow__edge-path')
+      return [
+        edge.getAttribute('data-id') ?? '',
+        symbol(wire?.getAttribute('marker-start') ?? ''),
+        symbol(wire?.getAttribute('marker-end') ?? ''),
+        wire === null ? '' : (document.defaultView?.getComputedStyle(wire).strokeDasharray ?? ''),
+      ]
+    })
     .toSorted((a, b) => ((a[0] ?? '') < (b[0] ?? '') ? -1 : 1))
 }
 
@@ -104,39 +116,53 @@ test('the diagram draws every cardinality in IE notation', async ({ page, reques
   await expect(page.locator('.react-flow__edge')).toHaveCount(10)
 
   // Both ends of every edge, as the browser resolved them: the parent end says whether the
-  // foreign key may be null, and the child end whether the back relation is a list.
-  const ends = await page.locator('.react-flow__edge.relation-edge').evaluateAll(edgeEnds)
+  // foreign key may be null, and the child end whether the back relation is a list. The dashed
+  // wires are the ones Prisma did not derive from a foreign key; an enum-typed field is linked to
+  // the card that lists its values by a finer dotted one, with no symbol at either end.
+  const ends = await page.locator('.react-flow__edge').evaluateAll(edgeEnds)
   expect(ends).toStrictEqual([
-    ['Category.id->Category.parentId', "url('#er-zero-one')", "url('#er-zero-many')"],
-    ['Post.id->Comment.postId', "url('#er-one')", "url('#er-zero-many')"],
-    ['Post.tags->Tag.posts', "url('#er-zero-many')", "url('#er-zero-many')"],
-    ['User.id->Comment.authorId', "url('#er-zero-one')", "url('#er-zero-many')"],
-    ['User.id->Membership.userId', "url('#er-one')", "url('#er-many')"],
-    ['User.id->Post.authorId', "url('#er-one')", "url('#er-zero-many')"],
-    ['User.id->Profile.userId', "url('#er-one')", "url('#er-zero-one')"],
-    ['User.id->Settings.userId', "url('#er-zero-one')", "url('#er-zero-one')"],
+    ['Category.id->Category.parentId', 'zero-one', 'zero-many', 'none'],
+    ['Membership.role->Role', '', '', '2px, 4px'],
+    ['Post.id->Comment.postId', 'one', 'zero-many', 'none'],
+    ['Post.tags->Tag.posts', 'zero-many', 'zero-many', '5px, 4px'],
+    ['User.id->Comment.authorId', 'zero-one', 'zero-many', 'none'],
+    ['User.id->Membership.userId', 'one', 'many', '5px, 4px'],
+    ['User.id->Post.authorId', 'one', 'zero-many', 'none'],
+    ['User.id->Profile.userId', 'one', 'zero-one', 'none'],
+    ['User.id->Settings.userId', 'zero-one', 'zero-one', 'none'],
+    ['User.role->Role', '', '', '2px, 4px'],
   ])
-
-  // The dashed edges are the ones Prisma did not derive from a foreign key.
-  await expect(page.locator('.relation-edge--implicit-many-to-many')).toHaveCount(1)
-  await expect(page.locator('.relation-edge--annotated')).toHaveCount(1)
 
   // Every relation says what it is, in the label layer that is lifted over the models, so a
   // caption can no longer end up behind a card.
-  await expect(page.locator('.relation-label')).toHaveCount(8)
-  await expect(page.locator('.relation-label').first()).toBeVisible()
+  const captions = page.locator('.react-flow__edgelabel-renderer > div')
+  await expect(captions).toHaveCount(8)
+  await expect(captions.first()).toBeVisible()
 
-  // What the diagram is for: every relation has to be followable. A wire that runs behind a card
-  // and a chip that sits across one both break that, and the screenshot alone would not say so.
-  expect(await hidden(page)).toStrictEqual({ wiresBehindCards: [], captionsOverCards: [] })
+  // The enum is a card of its own.
+  const role = page.locator('.react-flow__node-enum')
+  await expect(role).toHaveCount(1)
+  await expect(role.getByText('VIEWER')).toBeVisible()
 
-  // The enum is a card of its own, linked to the two fields that hold one of its values.
-  await expect(page.locator('.enum-node')).toHaveCount(1)
-  await expect(page.locator('.enum-node').getByText('VIEWER')).toBeVisible()
-  await expect(page.locator('.react-flow__edge.enum-edge')).toHaveCount(2)
-
+  // The wires are curves until someone asks for the other kind: a curve runs from field to field
+  // and is routed round nothing.
   await expect(page).toHaveScreenshot('relations.png', {
     animations: 'disabled',
     maxDiffPixelRatio: 0.02,
   })
+
+  // Along the grid every relation has to be followable. A wire that runs behind a card and a chip
+  // that sits across one both break that, and the screenshot alone would not say so. The choice
+  // is kept, so it is put back for the tests that follow.
+  await page.getByRole('button', { name: 'Straight wires' }).click()
+  await expect(page.getByRole('button', { name: 'Curved wires' })).toBeVisible()
+  await expect
+    .poll(() => hidden(page))
+    .toStrictEqual({ wiresBehindCards: [], captionsOverCards: [] })
+  await expect(page).toHaveScreenshot('relations-orthogonal.png', {
+    animations: 'disabled',
+    maxDiffPixelRatio: 0.02,
+  })
+  await page.getByRole('button', { name: 'Curved wires' }).click()
+  await expect(page.getByRole('button', { name: 'Straight wires' })).toBeVisible()
 })

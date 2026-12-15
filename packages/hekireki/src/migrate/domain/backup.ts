@@ -1,4 +1,4 @@
-import { quoteIdentifier, stringLiteral } from '../../sql/index.js'
+import { quoteIdentifier, stringLiteral } from 'er-sql'
 
 /**
  * The columns of the current schema whose type is an enum, or an array of one. A copy that keeps

@@ -1,11 +1,12 @@
-import type { Dialect } from '../../database/url.js'
 import {
   qualifiedName,
   quoteIdentifier,
   splitStatements,
   splitTopLevel,
   stringLiteral,
-} from '../../sql/index.js'
+} from 'er-sql'
+
+import type { Dialect } from '../../database/url.js'
 import { caseMap } from './fixes/values.js'
 
 /** The dollar quote of the DO block a PostgreSQL plan runs in. */

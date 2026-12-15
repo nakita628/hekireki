@@ -71,8 +71,8 @@ test('the palette reaches a field and opens its model on it', async ({ page }) =
   await expect(page).toHaveURL(/\/models\/User\?(?=.*tab=fields)(?=.*field=email)/u)
   // The fields tab, opened on the row that was asked for and pointing at it.
   const row = page.getByRole('row').filter({ hasText: 'Login address' })
-  await expect(row.getByRole('rowheader')).toHaveText('email')
-  await expect(row).toHaveClass(/bg-accent-soft/u)
+  await expect(row.getByRole('rowheader')).toContainText('email')
+  await expect(row).toHaveClass(/accent-soft/u)
 })
 
 test('the arrow keys move the highlight and a query with no match says so', async ({ page }) => {

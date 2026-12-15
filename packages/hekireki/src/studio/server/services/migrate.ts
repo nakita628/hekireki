@@ -13,7 +13,7 @@ import {
   findSchemaEngineBinary,
   openNativeSchemaEngine,
 } from '../../../migrate/adapter/native-engine.js'
-import { MigrateConfigError } from '../../../migrate/errors.js'
+import { MigrateConfigError, MigrateEngineError } from '../../../migrate/errors.js'
 
 const CreateMigratePathsInput = z
   .object({
@@ -87,7 +87,7 @@ const FindMigrateEngineInput = z
     driver: z
       .custom<Driver>((value) => typeof value === 'object' && value !== null)
       .meta({ description: 'The open connection the engine reads and writes through.' }),
-    url: z.string().nullable().meta({
+    url: z.string().meta({
       description: 'The URL as found, for the PostgreSQL schema it names.',
       example: 'postgresql://localhost/app?schema=app',
     }),
@@ -135,14 +135,14 @@ export function findMigrateEngine(input: z.infer<typeof FindMigrateEngineInput>)
     // The wasm engine Studio runs in its own process has no MySQL connector at all, and given a
     // connection rather than a URL it asks PostgreSQL's catalogue for `public` by name, so every
     // table of another schema would read as missing.
-    const namespace = input.url === null ? null : makePostgresSchema({ url: input.url })
+    const namespace = makePostgresSchema({ url: input.url })
     const needsNative =
       input.driver.dialect === 'mysql' ||
       (input.driver.dialect === 'postgresql' && namespace !== null && namespace !== 'public')
     const binary = needsNative ? yield* findSchemaEngineBinary(input.cwd) : null
-    if (needsNative && (binary === null || input.url === null)) {
+    if (needsNative && binary === null) {
       return yield* new MigrateConfigError({
-        message: `${input.driver.dialect === 'mysql' ? 'MySQL' : `The PostgreSQL schema "${namespace ?? ''}"`} is migrated through Prisma's native schema engine, which was not found: install \`@prisma/engines\` (it comes with \`prisma\`, and has to be allowed to run its install script), or name the binary with PRISMA_SCHEMA_ENGINE_BINARY.`,
+        message: `${namespace === null || input.driver.dialect === 'mysql' ? 'MySQL' : `The PostgreSQL schema "${namespace}"`} is migrated through Prisma's native schema engine, which was not found: install \`@prisma/engines\` (it comes with \`prisma\`, and has to be allowed to run its install script), or name the binary with PRISMA_SCHEMA_ENGINE_BINARY.`,
       })
     }
     return {
@@ -157,7 +157,7 @@ export function findMigrateEngine(input: z.infer<typeof FindMigrateEngineInput>)
               openNativeSchemaEngine({
                 binary,
                 files: input.files,
-                url: input.url ?? '',
+                url: input.url,
                 cwd: input.schemaDir,
               }),
             ),
@@ -178,12 +178,19 @@ function rehearsalEngineOf(binary: string | null, input: z.infer<typeof FindMigr
   }
   if (input.driver.dialect !== 'mysql') return null
   return (target: Driver & { readonly url?: string }) =>
-    Effect.succeed(
-      openNativeSchemaEngine({
-        binary,
-        files: input.files,
-        url: target.url ?? '',
-        cwd: input.schemaDir,
-      }),
-    )
+    target.url === undefined
+      ? Effect.fail(
+          new MigrateEngineError({
+            message:
+              'The rehearsal ran on a copy with no URL for the native schema engine to read.',
+          }),
+        )
+      : Effect.succeed(
+          openNativeSchemaEngine({
+            binary,
+            files: input.files,
+            url: target.url,
+            cwd: input.schemaDir,
+          }),
+        )
 }

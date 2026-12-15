@@ -1,4 +1,5 @@
-import { splitStatements } from '../../sql/index.js'
+import { splitStatements } from 'er-sql'
+
 import { batchedStatements, isDestructiveStep, isLossyFix, lostInRebuild } from './plan.js'
 import type { Report } from './plan.js'
 import { BLOCK_QUOTE, rewriteMigration } from './rewrite.js'

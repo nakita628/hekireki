@@ -1,5 +1,7 @@
 import { Button, Tabs, toast, Tooltip } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
+import { loadString, saveString, SchemaErrorStatus, schemaProblems } from 'er-studio-react'
+import type { FileDiagnostic } from 'er-studio-react'
 import { parseResponse } from 'hono/client'
 import type { editor as MonacoEditor } from 'monaco-editor/editor/editor.api.js'
 import { useMemo, useRef, useState } from 'react'
@@ -7,13 +9,10 @@ import { LuCopy, LuWandSparkles } from 'react-icons/lu'
 
 import type { Cardinality, RelationOrigin } from '../../../../types/index.js'
 import { prismaClient } from '../../api/index.js'
-import { SchemaErrorStatus } from '../../components/schema-error-status.js'
-import { schemaProblems } from '../../components/schema-problems.js'
-import type { PlainFileDiagnostic } from '../../components/schema-problems.js'
 import { useCopy } from '../../hooks/copy.js'
 import { getSchemaQueryKey, usePutSchemaFiles } from '../../hooks/index.js'
 import { useSteady } from '../../hooks/steady.js'
-import { loadString, saveString, useUiStore } from '../../lib/index.js'
+import { useUiStore } from '../../lib/index.js'
 import { SchemaCanvas } from '../schema/schema-view.js'
 import { blockAtLine } from './blocks.js'
 import { CodeEditor } from './code-editor.js'
@@ -74,7 +73,7 @@ type Snapshot = {
     }[]
   } | null
   readonly error: string | null
-  readonly diagnostics: readonly PlainFileDiagnostic[]
+  readonly diagnostics: readonly FileDiagnostic[]
   readonly files: readonly { readonly path: string; readonly content: string }[]
 }
 
@@ -106,8 +105,8 @@ function focusLocation(schema: Snapshot['schema'], focus: string | null): Locati
 
 /** The datasource provider after the line count, when the schema names one. */
 function providerSuffix(schema: Snapshot['schema']) {
-  const provider = schema?.provider ?? ''
-  return provider === '' ? '' : ` · ${provider}`
+  const provider = schema?.provider ?? null
+  return provider === null || provider === '' ? '' : ` · ${provider}`
 }
 
 /** The file to show: the first one asked for, else the first file of the schema. */

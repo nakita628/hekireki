@@ -1,9 +1,9 @@
 import path from 'node:path'
 
 import { Effect } from 'effect'
+import { splitStatements } from 'er-sql'
 
 import type { Dialect } from '../../database/url.js'
-import { splitStatements } from '../../sql/index.js'
 import { MigrateConfigError } from '../errors.js'
 import { makeOfflineSchemaEngineAdapter } from './engine-adapter.js'
 import { engineCommand, openSchemaEngine } from './engine.js'
