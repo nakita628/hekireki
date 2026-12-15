@@ -66,9 +66,9 @@ const config: KnipConfig = {
       ignoreDependencies: [
         // test/lang runs these from this package's node_modules, by the path of their bin.
         'drizzle-kit',
-        // The docs build each query's SQL with these: drizzle-orm from the schema module they
-        // import from memory, `@prisma/client` by the path of its query compiler, and kysely by
-        // a name the type checker does not follow (src/core/client-sql.ts).
+        // The docs build each query's SQL with these: drizzle-orm and kysely from the module of
+        // the queries they import from memory (src/core/client-sql.ts), and `@prisma/client` by
+        // the path of its query compiler.
         '@prisma/client',
         'drizzle-orm',
         'kysely',

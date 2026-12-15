@@ -177,7 +177,8 @@ registerGenerator('${name}')
     const providers = [...schema.matchAll(/^\s*provider\s*=\s*"hekireki-([a-z-]+)"/gmu)].map(
       (match) => firstGroup(match),
     )
-    expect(providers.toSorted(byName)).toStrictEqual(SHIMS.toSorted(byName))
+    // hekireki-docs is there once per library it writes the queries in.
+    expect([...new Set(providers)].toSorted(byName)).toStrictEqual(SHIMS.toSorted(byName))
   })
 
   it('builds every shim into dist', () => {

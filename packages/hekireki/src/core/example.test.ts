@@ -230,10 +230,18 @@ describe('example/schema.prisma', () => {
     rmSync(outDir, { recursive: true, force: true })
   })
 
-  it('declares every generator the package ships, once each', () => {
+  // hekireki-docs is declared once per library it writes the queries in.
+  it('declares every generator the package ships, once each and the docs once per client', () => {
     const providers = parsed.config.generators.map((generator) => generator.provider.value)
     expect(new Set(providers)).toStrictEqual(new Set(Object.keys(HANDLERS)))
-    expect(providers).toHaveLength(Object.keys(HANDLERS).length)
+    expect(providers.filter((provider) => provider !== 'hekireki-docs')).toHaveLength(
+      Object.keys(HANDLERS).length - 1,
+    )
+    expect(
+      parsed.config.generators
+        .filter((generator) => generator.provider.value === 'hekireki-docs')
+        .map((generator) => generator.config['client']),
+    ).toStrictEqual(['prisma', 'drizzle', 'kysely'])
   })
 
   describe.each(parsed.config.generators.map((generator) => [generator.name, generator] as const))(

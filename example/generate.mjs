@@ -72,6 +72,8 @@ const EXPECTED = [
   { name: 'er (png)', kind: 'file', path: 'generated/er/er.png' },
   { name: 'er (svg)', kind: 'file', path: 'generated/er/er.svg' },
   { name: 'docs', kind: 'dir', path: 'generated/docs' },
+  { name: 'docs (drizzle)', kind: 'dir', path: 'generated/docs-drizzle' },
+  { name: 'docs (kysely)', kind: 'dir', path: 'generated/docs-kysely' },
 ]
 
 if (!existsSync(join(dist, 'zod.js'))) {

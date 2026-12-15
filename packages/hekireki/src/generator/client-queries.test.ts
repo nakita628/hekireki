@@ -2,7 +2,12 @@ import { getDMMF } from '@prisma/get-dmmf'
 import { describe, expect, it } from 'vite-plus/test'
 
 import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
-import { drizzleProbeModule, drizzleQueries, kyselyQueries } from './client-queries.js'
+import {
+  drizzleQueries,
+  drizzleSqlModule,
+  kyselyQueries,
+  kyselySqlModule,
+} from './client-queries.js'
 import { drizzleSchema } from './drizzle.js'
 
 const MODELS = `generator client {
@@ -133,50 +138,20 @@ describe('drizzleQueries', () => {
     ])
   })
 
-  it('says what each query does, for drizzle-orm to build it from', () => {
+  it('writes each call as the expression that returns its statement', () => {
     const { datamodel, views } = schemaOf('postgresql')
     expect(
       drizzleQueries(datamodel, 'postgresql', views)
         .filter((query) => query.model === 'Post')
-        .map((query) => query.operation),
+        .map((query) => query.build),
     ).toStrictEqual([
-      {
-        kind: 'select',
-        table: 'post',
-      },
-      {
-        kind: 'count',
-        table: 'post',
-      },
-      {
-        kind: 'with',
-        table: 'post',
-        relations: ['author'],
-      },
-      {
-        kind: 'find',
-        table: 'post',
-        where: [['id', 1]],
-      },
-      {
-        kind: 'insert',
-        table: 'post',
-        values: [
-          ['title', 'example'],
-          ['authorId', 'example'],
-        ],
-      },
-      {
-        kind: 'update',
-        table: 'post',
-        set: [['title', 'example']],
-        where: [['id', 1]],
-      },
-      {
-        kind: 'delete',
-        table: 'post',
-        where: [['id', 1]],
-      },
+      'db.select().from(post).toSQL()',
+      'db.select({ count: count() }).from(post).toSQL()',
+      'db.query.post.findMany({ with: { author: true } }).toSQL()',
+      'db.query.post.findFirst({ where: { id: 1 } }).toSQL()',
+      "db.insert(post).values({ title: 'example', authorId: 'example' }).toSQL()",
+      "db.update(post).set({ title: 'example' }).where(eq(post.id, 1)).toSQL()",
+      'db.delete(post).where(eq(post.id, 1)).toSQL()',
     ])
   })
 })
@@ -287,6 +262,22 @@ describe('kyselyQueries', () => {
     ])
   })
 
+  it('writes each call as the expression that returns its statement', () => {
+    const { datamodel, views } = schemaOf('postgresql')
+    expect(
+      kyselyQueries(datamodel, 'postgresql', views)
+        .filter((query) => query.model === 'Post')
+        .map((query) => query.build),
+    ).toStrictEqual([
+      "db.selectFrom('Post').selectAll().compile()",
+      "db.selectFrom('Post').select((eb) => eb.fn.countAll().as('count')).compile()",
+      "db.selectFrom('Post').selectAll().where('id', '=', 1).compile()",
+      "db.insertInto('Post').values({ title: 'example', author_id: 'example' }).compile()",
+      "db.updateTable('Post').set({ title: 'example' }).where('id', '=', 1).compile()",
+      "db.deleteFrom('Post').where('id', '=', 1).compile()",
+    ])
+  })
+
   // better-sqlite3 binds no Date, and hekireki-kysely types a DateTime there as its text.
   it('gives a SQLite DateTime as the text Prisma writes', () => {
     const { datamodel, views } = schemaOf('sqlite')
@@ -300,13 +291,14 @@ describe('kyselyQueries', () => {
   })
 })
 
-describe('drizzleProbeModule', () => {
+describe('drizzleSqlModule', () => {
   // The module is imported from memory: plain JavaScript, every drizzle-orm module named by
   // where it is, and no id generator imported or called.
-  it('writes the schema as JavaScript with its computed defaults held still', () => {
+  it('writes the schema as JavaScript, its computed defaults held still, and each query over it', () => {
     const { datamodel, blocks, views } = schemaOf('sqlite')
     const schema = drizzleSchema(datamodel, 'sqlite', datamodel.indexes, views, blocks)
-    expect(drizzleProbeModule(schema, 'sqlite', (specifier) => `file:///${specifier}.js`))
+    const queries = drizzleQueries(datamodel, 'sqlite', views).filter((q) => q.model === 'Report')
+    expect(drizzleSqlModule(schema, 'sqlite', queries, (specifier) => `file:///${specifier}.js`))
       .toBe(`import { customType, foreignKey, integer, primaryKey, sqliteTable, sqliteView, text, uniqueIndex } from "file:///drizzle-orm/sqlite-core.js"
 import { defineRelations } from "file:///drizzle-orm.js"
 
@@ -350,8 +342,42 @@ export const log = sqliteTable('Log', { day: text('day').notNull(), line: text('
 export const report = sqliteView('Report', { id: integer('id').notNull(), total: integer('total').notNull() }).existing()
 
 export const relations = defineRelations({ users, post, stock, log, report }, (r) => ({ users: { posts: r.many.post() }, post: { author: r.one.users({ from: r.post.authorId, to: r.users.id, optional: false }) } }))
-export { drizzle as __drizzle } from "file:///drizzle-orm/sqlite-proxy.js"
-export { and as __and, count as __count, eq as __eq } from "file:///drizzle-orm.js"
+import { drizzle as __drizzle } from "file:///drizzle-orm/sqlite-proxy.js"
+import { and as __and, count as __count, eq as __eq } from "file:///drizzle-orm.js"
+
+export default ((db, and, count, eq) => [
+  () => db.select().from(report).toSQL(),
+  () => db.select({ count: count() }).from(report).toSQL(),
+])(
+  __drizzle(() => Promise.resolve({ rows: [] }), typeof relations === 'undefined' ? {} : { relations }),
+  __and,
+  __count,
+  __eq,
+)
+`)
+  })
+})
+
+describe('kyselySqlModule', () => {
+  it('writes a db that runs nothing, and each query over it', () => {
+    const { datamodel, views } = schemaOf('mysql')
+    const queries = kyselyQueries(datamodel, 'mysql', views).filter((q) => q.model === 'Report')
+    expect(kyselySqlModule('mysql', queries, (specifier) => `file:///${specifier}.js`))
+      .toBe(`import { DummyDriver, Kysely, MysqlAdapter, MysqlIntrospector, MysqlQueryCompiler } from "file:///kysely.js"
+
+const db = new Kysely({
+  dialect: {
+    createAdapter: () => new MysqlAdapter(),
+    createDriver: () => new DummyDriver(),
+    createIntrospector: (instance) => new MysqlIntrospector(instance),
+    createQueryCompiler: () => new MysqlQueryCompiler(),
+  },
+})
+
+export default [
+  () => db.selectFrom('Report').selectAll().compile(),
+  () => db.selectFrom('Report').select((eb) => eb.fn.countAll().as('count')).compile(),
+]
 `)
   })
 })

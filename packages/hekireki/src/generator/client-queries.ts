@@ -7,84 +7,63 @@ import { tsString } from '../literal/typescript.js'
 /** The library the docs write each model's queries in. */
 export type QueryClient = 'prisma' | 'drizzle' | 'kysely'
 
-/** Columns with a value each, in the order the query names them. */
-type Columns = readonly (readonly [column: string, value: unknown])[]
-
 /**
- * What a query does, for the library to build it from: `table` and the columns are the names the
- * library knows them by (the export and keys of `hekireki-drizzle`'s tables, the keys of
- * `hekireki-kysely`'s `DB`).
+ * One query of a model as the docs show it: the call, and `build`, the same call as the
+ * expression that returns its statement (`.toSQL()` of Drizzle, `.compile()` of Kysely) in place
+ * of running it. The library itself evaluates `build`, so the SQL is the call's own.
  */
-export type ClientOperation =
-  | { readonly kind: 'select' | 'count'; readonly table: string }
-  | { readonly kind: 'with'; readonly table: string; readonly relations: readonly string[] }
-  | { readonly kind: 'find' | 'delete'; readonly table: string; readonly where: Columns }
-  | { readonly kind: 'insert'; readonly table: string; readonly values: Columns }
-  | {
-      readonly kind: 'update'
-      readonly table: string
-      readonly set: Columns
-      readonly where: Columns
-    }
-
-/** One query of a model as the docs show it: the call, and what the library builds its SQL from. */
 export type ClientQuery = {
   readonly model: string
   readonly name: string
   readonly description: string
   readonly code: string
-  readonly operation: ClientOperation
+  readonly build: string
 }
-
-type Sample = { readonly code: string; readonly value: unknown }
 
 const INSTANT = '2026-01-01T00:00:00.000Z'
 
-/** A value of each scalar type as a Drizzle column of `hekireki-drizzle` takes it. */
-const DRIZZLE_SAMPLES: Readonly<Record<string, Sample>> = {
-  String: { code: "'example'", value: 'example' },
-  Int: { code: '1', value: 1 },
-  BigInt: { code: '1n', value: 1n },
-  Float: { code: '1.5', value: 1.5 },
-  Decimal: { code: "'9.99'", value: '9.99' },
-  Boolean: { code: 'true', value: true },
-  DateTime: { code: `new Date('${INSTANT}')`, value: new Date(INSTANT) },
-  Json: { code: '{}', value: {} },
-  Bytes: { code: 'Uint8Array.from([1, 2, 3])', value: Uint8Array.from([1, 2, 3]) },
+/** A value of each scalar type as a Drizzle column of `hekireki-drizzle` takes it, as code. */
+const DRIZZLE_SAMPLES: Readonly<Record<string, string>> = {
+  String: "'example'",
+  Int: '1',
+  BigInt: '1n',
+  Float: '1.5',
+  Decimal: "'9.99'",
+  Boolean: 'true',
+  DateTime: `new Date('${INSTANT}')`,
+  Json: '{}',
+  Bytes: 'Uint8Array.from([1, 2, 3])',
 }
 
-/** A value of each scalar type as a column of `hekireki-kysely`'s `DB` takes it. */
-const KYSELY_SAMPLES: Readonly<Record<string, Sample>> = {
+/** A value of each scalar type as a column of `hekireki-kysely`'s `DB` takes it, as code. */
+const KYSELY_SAMPLES: Readonly<Record<string, string>> = {
   ...DRIZZLE_SAMPLES,
-  Json: { code: 'JSON.stringify({})', value: '{}' },
-  Bytes: { code: 'Buffer.from([1, 2, 3])', value: Buffer.from([1, 2, 3]) },
+  Json: 'JSON.stringify({})',
+  Bytes: 'Buffer.from([1, 2, 3])',
 }
 
 // better-sqlite3 binds no boolean, and a DateTime there is the text Prisma writes.
-const KYSELY_SQLITE_SAMPLES: Readonly<Record<string, Sample>> = {
+const KYSELY_SQLITE_SAMPLES: Readonly<Record<string, string>> = {
   ...KYSELY_SAMPLES,
-  Boolean: { code: '1', value: 1 },
-  DateTime: {
-    code: `'${INSTANT.replace('Z', '+00:00')}'`,
-    value: INSTANT.replace('Z', '+00:00'),
-  },
+  Boolean: '1',
+  DateTime: `'${INSTANT.replace('Z', '+00:00')}'`,
 }
 
-// One value of the field's type: a sample of its scalar, or the first value of its enum as the
-// database stores it.
+// One value of the field's type, as code: a sample of its scalar, or the first value of its enum
+// as the database stores it.
 function elementSample(
   field: DMMF.Field,
   enums: readonly DMMF.DatamodelEnum[],
-  samples: Readonly<Record<string, Sample>>,
-): Sample | undefined {
+  samples: Readonly<Record<string, string>>,
+) {
   if (field.kind === 'scalar') return samples[field.type]
   if (field.kind !== 'enum') return undefined
   const first = enums.find((e) => e.name === field.type)?.values[0]
   const stored = first?.dbName ?? first?.name
-  return stored === undefined ? undefined : { code: tsString(stored), value: stored }
+  return stored === undefined ? undefined : tsString(stored)
 }
 
-type Named = { readonly key: string; readonly sample: Sample }
+type Named = { readonly key: string; readonly code: string }
 
 const IDENTIFIER = /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u
 
@@ -92,14 +71,9 @@ const IDENTIFIER = /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u
 function objectCode(entries: readonly Named[]) {
   if (entries.length === 0) return '{}'
   const written = entries.map(
-    (entry) =>
-      `${IDENTIFIER.test(entry.key) ? entry.key : tsString(entry.key)}: ${entry.sample.code}`,
+    (entry) => `${IDENTIFIER.test(entry.key) ? entry.key : tsString(entry.key)}: ${entry.code}`,
   )
   return `{ ${written.join(', ')} }`
-}
-
-function columnsOf(entries: readonly Named[]): Columns {
-  return entries.map((entry) => [entry.key, entry.sample.value] as const)
 }
 
 function isColumn(field: DMMF.Field) {
@@ -134,7 +108,7 @@ function updatedField(model: DMMF.Model, key: readonly DMMF.Field[]) {
 }
 
 type Library = {
-  readonly samples: Readonly<Record<string, Sample>>
+  readonly samples: Readonly<Record<string, string>>
   /** The name the library knows a field's column by. */
   readonly column: (field: DMMF.Field) => string
   /** Whether an insert has to give the field. */
@@ -153,8 +127,7 @@ function partsOf(
     const entries = fields.flatMap((field): Named[] => {
       const element = elementSample(field, enums, library.samples)
       if (element === undefined) return []
-      const sample = field.isList ? { code: `[${element.code}]`, value: [element.value] } : element
-      return [{ key: library.column(field), sample }]
+      return [{ key: library.column(field), code: field.isList ? `[${element}]` : element }]
     })
     return entries.length === fields.length ? entries : null
   }
@@ -201,15 +174,14 @@ export function drizzleQueries(
   return datamodel.models.flatMap((model) => {
     const table = exports.get(model.name) ?? model.name
     const { where, insert, set, relations } = partsOf(model, datamodel.enums, views, DRIZZLE)
-    const query = (
-      name: string,
-      description: string,
-      code: string,
-      operation: ClientOperation,
-    ): ClientQuery => ({ model: model.name, name, description, code: `await ${code}`, operation })
-    const conditions = (where ?? []).map(
-      (entry) => `eq(${table}.${entry.key}, ${entry.sample.code})`,
-    )
+    const query = (name: string, description: string, call: string): ClientQuery => ({
+      model: model.name,
+      name,
+      description,
+      code: `await ${call}`,
+      build: `${call}.toSQL()`,
+    })
+    const conditions = (where ?? []).map((entry) => `eq(${table}.${entry.key}, ${entry.code})`)
     const found = conditions.length === 1 ? conditions.join('') : `and(${conditions.join(', ')})`
     const included = relations.map((field) => `${field.name}: true`).join(', ')
     const keyed =
@@ -220,7 +192,6 @@ export function drizzleQueries(
               'findFirst',
               'One row by what is unique to it',
               `db.query.${table}.findFirst({ where: ${objectCode(where)} })`,
-              { kind: 'find', table, where: columnsOf(where) },
             ),
             ...(set === null
               ? []
@@ -229,21 +200,13 @@ export function drizzleQueries(
                     'update',
                     'Update a row',
                     `db.update(${table}).set(${objectCode(set)}).where(${found})`,
-                    { kind: 'update', table, set: columnsOf(set), where: columnsOf(where) },
                   ),
                 ]),
-            query('delete', 'Delete a row', `db.delete(${table}).where(${found})`, {
-              kind: 'delete',
-              table,
-              where: columnsOf(where),
-            }),
+            query('delete', 'Delete a row', `db.delete(${table}).where(${found})`),
           ]
     return [
-      query('select', 'Every row', `db.select().from(${table})`, { kind: 'select', table }),
-      query('count', 'How many rows there are', `db.select({ count: count() }).from(${table})`, {
-        kind: 'count',
-        table,
-      }),
+      query('select', 'Every row', `db.select().from(${table})`),
+      query('count', 'How many rows there are', `db.select({ count: count() }).from(${table})`),
       ...(relations.length === 0
         ? []
         : [
@@ -251,19 +214,12 @@ export function drizzleQueries(
               'findMany',
               'Every row with its relations',
               `db.query.${table}.findMany({ with: { ${included} } })`,
-              { kind: 'with', table, relations: relations.map((field) => field.name) },
             ),
           ]),
       ...keyed.slice(0, 1),
       ...(insert === null
         ? []
-        : [
-            query('insert', 'Create a row', `db.insert(${table}).values(${objectCode(insert)})`, {
-              kind: 'insert',
-              table,
-              values: columnsOf(insert),
-            }),
-          ]),
+        : [query('insert', 'Create a row', `db.insert(${table}).values(${objectCode(insert)})`)]),
       ...keyed.slice(1),
     ]
   })
@@ -293,17 +249,23 @@ export function kyselyQueries(
       field.isRequired && field.isGenerated !== true && !isDbGenerated(field, provider),
   }
   return datamodel.models.flatMap((model) => {
-    const table = model.dbName ?? model.name
-    const from = tsString(table)
+    const from = tsString(model.dbName ?? model.name)
     const { where, insert, set } = partsOf(model, datamodel.enums, views, library)
+    // `run` is the method that sends the call, where `compile` returns its statement instead.
     const query = (
       name: string,
       description: string,
-      code: string,
-      operation: ClientOperation,
-    ): ClientQuery => ({ model: model.name, name, description, code: `await ${code}`, operation })
+      call: string,
+      run: 'execute' | 'executeTakeFirst' | 'executeTakeFirstOrThrow' = 'execute',
+    ): ClientQuery => ({
+      model: model.name,
+      name,
+      description,
+      code: `await ${call}.${run}()`,
+      build: `${call}.compile()`,
+    })
     const found = (where ?? [])
-      .map((entry) => `.where(${tsString(entry.key)}, '=', ${entry.sample.code})`)
+      .map((entry) => `.where(${tsString(entry.key)}, '=', ${entry.code})`)
       .join('')
     const keyed =
       where === null
@@ -312,8 +274,8 @@ export function kyselyQueries(
             query(
               'selectFrom',
               'One row by what is unique to it',
-              `db.selectFrom(${from}).selectAll()${found}.executeTakeFirst()`,
-              { kind: 'find', table, where: columnsOf(where) },
+              `db.selectFrom(${from}).selectAll()${found}`,
+              'executeTakeFirst',
             ),
             ...(set === null
               ? []
@@ -321,26 +283,18 @@ export function kyselyQueries(
                   query(
                     'updateTable',
                     'Update a row',
-                    `db.updateTable(${from}).set(${objectCode(set)})${found}.execute()`,
-                    { kind: 'update', table, set: columnsOf(set), where: columnsOf(where) },
+                    `db.updateTable(${from}).set(${objectCode(set)})${found}`,
                   ),
                 ]),
-            query('deleteFrom', 'Delete a row', `db.deleteFrom(${from})${found}.execute()`, {
-              kind: 'delete',
-              table,
-              where: columnsOf(where),
-            }),
+            query('deleteFrom', 'Delete a row', `db.deleteFrom(${from})${found}`),
           ]
     return [
-      query('selectFrom', 'Every row', `db.selectFrom(${from}).selectAll().execute()`, {
-        kind: 'select',
-        table,
-      }),
+      query('selectFrom', 'Every row', `db.selectFrom(${from}).selectAll()`),
       query(
         'count',
         'How many rows there are',
-        `db.selectFrom(${from}).select((eb) => eb.fn.countAll().as('count')).executeTakeFirstOrThrow()`,
-        { kind: 'count', table },
+        `db.selectFrom(${from}).select((eb) => eb.fn.countAll().as('count'))`,
+        'executeTakeFirstOrThrow',
       ),
       ...keyed.slice(0, 1),
       ...(insert === null
@@ -349,8 +303,7 @@ export function kyselyQueries(
             query(
               'insertInto',
               'Create a row',
-              `db.insertInto(${from}).values(${objectCode(insert)}).execute()`,
-              { kind: 'insert', table, values: columnsOf(insert) },
+              `db.insertInto(${from}).values(${objectCode(insert)})`,
             ),
           ]),
       ...keyed.slice(1),
@@ -391,19 +344,30 @@ const PROXY_MODULE = {
   sqlite: 'drizzle-orm/sqlite-proxy',
 } as const
 
+// One function per query, each returning the statement its call builds.
+function statementLines(queries: readonly ClientQuery[]) {
+  return queries.map((query) => `  () => ${query.build},`)
+}
+
 /**
- * The module the docs import to build Drizzle's SQL: the schema `hekireki-drizzle` writes as
- * JavaScript, its computed defaults held still, with drizzle-orm's proxy driver (which builds SQL
- * and needs no database) and the operators the queries call. It is imported from memory, where
- * no package name resolves, so each drizzle-orm module is named by where it is.
+ * The module that builds each Drizzle query's SQL: the schema `hekireki-drizzle` writes as
+ * JavaScript, its computed defaults held still, a `db` of drizzle-orm's proxy driver (which
+ * builds SQL and needs no database), and each query's `build` over them, as its default export. It
+ * is imported from memory, where no package name resolves, so each drizzle-orm module is named
+ * by where it is.
+ *
+ * `db` and the operators are parameters of the function the queries are written in, so the names
+ * the docs' calls read are theirs whatever the schema exports.
  *
  * @param schema - the schema module, as `drizzleSchema` writes it
  * @param provider - the provider of the datasource, which picks the proxy driver
+ * @param queries - the queries, as `drizzleQueries` writes them
  * @param resolve - where a drizzle-orm module is, as a URL
  */
-export function drizzleProbeModule(
+export function drizzleSqlModule(
   schema: string,
   provider: 'postgresql' | 'cockroachdb' | 'mysql' | 'sqlite',
+  queries: readonly ClientQuery[],
   resolve: (specifier: string) => string,
 ) {
   const code = [...STILL_DEFAULTS, ...TYPE_SYNTAX].reduce(
@@ -412,8 +376,17 @@ export function drizzleProbeModule(
   )
   return [
     code,
-    `export { drizzle as __drizzle } from '${PROXY_MODULE[provider]}'`,
-    "export { and as __and, count as __count, eq as __eq } from 'drizzle-orm'",
+    `import { drizzle as __drizzle } from '${PROXY_MODULE[provider]}'`,
+    "import { and as __and, count as __count, eq as __eq } from 'drizzle-orm'",
+    '',
+    'export default ((db, and, count, eq) => [',
+    ...statementLines(queries),
+    '])(',
+    "  __drizzle(() => Promise.resolve({ rows: [] }), typeof relations === 'undefined' ? {} : { relations }),",
+    '  __and,',
+    '  __count,',
+    '  __eq,',
+    ')',
     '',
   ]
     .join('\n')
@@ -421,4 +394,41 @@ export function drizzleProbeModule(
       /from '(drizzle-orm(?:\/[\w-]+)?)'/gu,
       (_match, specifier: string) => `from ${JSON.stringify(resolve(specifier))}`,
     )
+}
+
+/** The classes that write a database's SQL, by the prefix Kysely names them with. */
+const KYSELY_PREFIX = { postgresql: 'Postgres', mysql: 'Mysql', sqlite: 'Sqlite' } as const
+
+/**
+ * The module that builds each Kysely query's SQL: a `db` that writes the database's SQL and runs
+ * none (Kysely's `DummyDriver`), and each query's `build` over it, as its default export. It is
+ * imported from memory, where no package name resolves, so Kysely is named by where it is.
+ *
+ * @param dialect - the database the SQL is written for
+ * @param queries - the queries, as `kyselyQueries` writes them
+ * @param resolve - where Kysely is, as a URL
+ */
+export function kyselySqlModule(
+  dialect: 'postgresql' | 'mysql' | 'sqlite',
+  queries: readonly ClientQuery[],
+  resolve: (specifier: string) => string,
+) {
+  const prefix = KYSELY_PREFIX[dialect]
+  return [
+    `import { DummyDriver, Kysely, ${prefix}Adapter, ${prefix}Introspector, ${prefix}QueryCompiler } from ${JSON.stringify(resolve('kysely'))}`,
+    '',
+    'const db = new Kysely({',
+    '  dialect: {',
+    `    createAdapter: () => new ${prefix}Adapter(),`,
+    '    createDriver: () => new DummyDriver(),',
+    `    createIntrospector: (instance) => new ${prefix}Introspector(instance),`,
+    `    createQueryCompiler: () => new ${prefix}QueryCompiler(),`,
+    '  },',
+    '})',
+    '',
+    'export default [',
+    ...statementLines(queries),
+    ']',
+    '',
+  ].join('\n')
 }

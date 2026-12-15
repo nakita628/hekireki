@@ -406,8 +406,8 @@ for PostgreSQL, MySQL and SQLite. The queries (every row, how many, with the rel
 key, a create, update and delete) are shown beside the SQL they send, in the library `client`
 names: Prisma Client (`prisma`, the default), Drizzle over the tables `hekireki-drizzle` writes
 (`drizzle`), or Kysely over the `DB` `hekireki-kysely` writes (`kysely`, which reads no relations,
-so it has no query with them). The SQL is what the library itself builds, each one a dependency of
-hekireki: the query compiler of `@prisma/client`, drizzle-orm with its proxy driver, and Kysely
+so it has no query with them). The SQL is what the library itself builds from the call shown
+(Drizzle's `toSQL()`, Kysely's `compile()`), each one a dependency of hekireki: the query compiler of `@prisma/client`, drizzle-orm with its proxy driver, and Kysely
 with its `DummyDriver`. Nothing connects to a database, and nothing is read from the project's own
 `node_modules`. A default drizzle-orm computes is shown as the schema names it (`<uuid(7)>`), and
 `now()` and `@updatedAt` as one instant, so the docs are the same on every run.

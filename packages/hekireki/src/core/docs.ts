@@ -7,7 +7,12 @@ import { emitRaw } from '../emit/index.js'
 import { exists, readDirectory, removePath } from '../file/index.js'
 import { fmtMarkdown } from '../format/index.js'
 import type { QueryClient } from '../generator/client-queries.js'
-import { drizzleProbeModule, drizzleQueries, kyselyQueries } from '../generator/client-queries.js'
+import {
+  drizzleQueries,
+  drizzleSqlModule,
+  kyselyQueries,
+  kyselySqlModule,
+} from '../generator/client-queries.js'
 import { erDiagramSvg, neighborhood, schemaSvg } from '../generator/dbml.js'
 import { DOCS_FILES, docsMarkdown, modelDiagramPath } from '../generator/docs.js'
 import { drizzleSchema, parsePrismaProvider } from '../generator/drizzle.js'
@@ -20,7 +25,7 @@ import { dialectOf, readSchemaFiles, schemaText } from '../schema/index.js'
 import { formatSql } from '../sql/index.js'
 import { makeSchema } from '../studio/server/domain/schema.js'
 import type { BuiltQuery } from './client-sql.js'
-import { drizzleSql, kyselySql } from './client-sql.js'
+import { clientSql } from './client-sql.js'
 import { diagramStyle } from './diagram-style.js'
 import { GeneratorConfigError } from './errors.js'
 import { requireOutput } from './output.js'
@@ -176,16 +181,17 @@ function clientQueries(
     if (dialect === null) {
       return examples.map((example): BuiltQuery => ({ example, statements: null, error: null }))
     }
-    return yield* client === 'drizzle'
-      ? drizzleSql({
-          module: drizzleProbeModule(
+    // The library evaluates each query's own call, in a module imported from memory.
+    const module =
+      client === 'drizzle'
+        ? drizzleSqlModule(
             drizzleSchema(datamodel, parsed.value, datamodel.indexes, views, blocks),
             parsed.value,
+            examples,
             (specifier) => import.meta.resolve(specifier),
-          ),
-          examples,
-        })
-      : kyselySql({ dialect, examples })
+          )
+        : kyselySqlModule(dialect, examples, (specifier) => import.meta.resolve(specifier))
+    return yield* clientSql({ module, examples })
   })
 }
 

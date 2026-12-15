@@ -2,11 +2,16 @@ import { getDMMF } from '@prisma/get-dmmf'
 import { Effect } from 'effect'
 import { describe, expect, it } from 'vite-plus/test'
 
-import { drizzleProbeModule, drizzleQueries, kyselyQueries } from '../generator/client-queries.js'
+import {
+  drizzleQueries,
+  drizzleSqlModule,
+  kyselyQueries,
+  kyselySqlModule,
+} from '../generator/client-queries.js'
 import { drizzleSchema } from '../generator/drizzle.js'
 import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
 import type { BuiltQuery } from './client-sql.js'
-import { drizzleSql, kyselySql } from './client-sql.js'
+import { clientSql } from './client-sql.js'
 
 const MODELS = `generator client {
   provider        = "prisma-client"
@@ -70,21 +75,25 @@ function rows(built: readonly BuiltQuery[]) {
   return built.map((query) => [query.example.code, query.statements, query.error])
 }
 
+const resolve = (specifier: string) => import.meta.resolve(specifier)
+
 async function drizzle(provider: 'postgresql' | 'mysql' | 'sqlite') {
   const { datamodel, blocks, views } = schemaOf(provider)
-  const module = drizzleProbeModule(
+  const examples = drizzleQueries(datamodel, provider, views)
+  const module = drizzleSqlModule(
     drizzleSchema(datamodel, provider, datamodel.indexes, views, blocks),
     provider,
-    (specifier) => import.meta.resolve(specifier),
+    examples,
+    resolve,
   )
-  const examples = drizzleQueries(datamodel, provider, views)
-  return rows(await Effect.runPromise(drizzleSql({ module, examples })))
+  return rows(await Effect.runPromise(clientSql({ module, examples })))
 }
 
 async function kysely(provider: 'postgresql' | 'mysql' | 'sqlite') {
   const { datamodel, views } = schemaOf(provider)
   const examples = kyselyQueries(datamodel, provider, views)
-  return rows(await Effect.runPromise(kyselySql({ dialect: provider, examples })))
+  const module = kyselySqlModule(provider, examples, resolve)
+  return rows(await Effect.runPromise(clientSql({ module, examples })))
 }
 
 // Each call beside the statement its library builds for it, with no database: a default
@@ -1698,27 +1707,38 @@ describe('the SQL of each query', () => {
   })
 
   it('says why, for a query the library refuses', async () => {
-    const built = await Effect.runPromise(
-      kyselySql({
-        dialect: 'postgresql',
-        examples: [
-          {
-            model: 'User',
-            name: 'findMany',
-            description: 'Every row with its relations',
-            code: 'none',
-            operation: { kind: 'with', table: 'users', relations: ['posts'] },
-          },
-        ],
-      }),
-    )
-    expect(rows(built)).toStrictEqual([['none', null, 'Kysely reads no relations']])
+    const examples = [
+      {
+        model: 'User',
+        name: 'findMany',
+        description: 'Every row with its relations',
+        code: 'await db.selectFrom().execute()',
+        build: 'db.selectFrom().compile()',
+      },
+    ]
+    const module = kyselySqlModule('postgresql', examples, resolve)
+    const built = await Effect.runPromise(clientSql({ module, examples }))
+    expect(rows(built)).toStrictEqual([
+      ['await db.selectFrom().execute()', null, 'invalid aliased expression: undefined'],
+    ])
   })
 
-  it('fails where the schema does not load', async () => {
+  it('fails where the module does not load', async () => {
     const exit = await Effect.runPromiseExit(
-      drizzleSql({ module: 'export const = 1', examples: [] }),
+      clientSql({ module: 'export const = 1', examples: [] }),
     )
-    expect(String(exit).includes('the schema hekireki-drizzle writes does not load')).toBe(true)
+    expect(String(exit).includes('the module that builds the SQL does not load')).toBe(true)
+  })
+
+  it('fails where the module holds no statement for a query', async () => {
+    const { datamodel, views } = schemaOf('postgresql')
+    const examples = kyselyQueries(datamodel, 'postgresql', views)
+    const module = kyselySqlModule('postgresql', [], resolve)
+    const exit = await Effect.runPromiseExit(clientSql({ module, examples }))
+    expect(
+      String(exit).includes(
+        'the module that builds the SQL does not hold a statement for each query',
+      ),
+    ).toBe(true)
   })
 })
