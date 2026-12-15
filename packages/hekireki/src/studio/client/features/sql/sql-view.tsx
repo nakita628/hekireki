@@ -1,6 +1,8 @@
 import { Button, Kbd, Tabs } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
+// The labels entry does not load er-chart's WebAssembly module: this page draws no card of its own.
+import { fieldTypeLabel } from 'er-chart-react/labels'
 import { ResultTable } from 'er-data-react'
 import {
   bindValues,
@@ -18,7 +20,6 @@ import { useCallback, useMemo, useState } from 'react'
 import { LuPlay } from 'react-icons/lu'
 
 import type { dbClient } from '../../api/index.js'
-import { fieldTypeLabel } from '../../components/labels.js'
 import { useDb, usePostDbExplain, usePostDbSql, useSchema } from '../../hooks/index.js'
 import { useUiStore } from '../../lib/index.js'
 import { SchemaCanvas } from '../schema/schema-view.js'

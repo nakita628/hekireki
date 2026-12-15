@@ -20,11 +20,11 @@ minimumReleaseAgeExclude:
   - hono-takibi@0.20.0 || 0.31.0
   - typespeclint@0.0.1
   - er-chart@0.2.0
-  - er-chart-react@0.2.0
-  - er-data-react@0.1.1
+  - er-chart-react@0.3.0
+  - er-data-react@0.2.0
   - er-sql@0.1.1
   - er-sql-react@0.1.1
-  - er-studio-react@0.1.2
+  - er-studio-react@0.1.3
 # The two types packages @heroui/react reaches through were published from 3.2.0 (color) and
 # 3.9.0 (slider) with a dependency on Adobe's Spectrum design system (@react-spectrum/color,
 # @react-spectrum/slider, and through them @adobe/react-spectrum with its thousands of icon

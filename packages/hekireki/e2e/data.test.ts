@@ -171,6 +171,94 @@ test('a double click opens an edit, and Escape throws it away', async ({ page })
   await expect(grid).not.toContainText('Nope')
 })
 
+/** A row's cell by what it shows: once it has the focus its buttons are part of its name. */
+function cellShowing(row: Locator, shown: string) {
+  return row.getByRole('gridcell').filter({ hasText: new RegExp(`^${shown}$`, 'u') })
+}
+
+test('copies one cell, and the page as it is on screen', async ({ page }) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
+  await page.goto('/models/User?tab=data')
+  const grid = page.getByRole('grid')
+  const bob = grid.getByRole('row').filter({ hasText: 'bob@example.com' })
+
+  // ⌘C on the picked cell takes that one value, and so does the cell's own copy button.
+  await cellShowing(bob, 'bob@example.com').click()
+  await page.keyboard.press('ControlOrMeta+c')
+  await expect.poll(clipboard).toBe('bob@example.com')
+  await cellShowing(bob, 'Bob').hover()
+  await bob.getByRole('button', { name: 'Copy name' }).click()
+  await expect.poll(clipboard).toBe('Bob')
+
+  // What the picker leaves on screen is what a copy of the page takes.
+  await page.getByRole('button', { name: 'Columns' }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'name' }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'role' }).click()
+  await page.keyboard.press('Escape')
+  await expect(fieldHeaders(grid)).toHaveCount(2)
+  await page.getByRole('button', { name: 'Copy', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Copy rows', exact: true }).click()
+  await expect
+    .poll(async () => {
+      const copied = await clipboard()
+      return copied.split('\n')[0]
+    })
+    .toBe('id\temail')
+
+  // A download is named after the model.
+  const downloading = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Copy', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Download CSV' }).click()
+  const download = await downloading
+  expect(download.suggestedFilename()).toBe('User.csv')
+})
+
+test('the keyboard opens an edit and goes to the search', async ({ page }) => {
+  await page.goto('/models/User?tab=data')
+  const grid = page.getByRole('grid')
+  const bob = grid.getByRole('row').filter({ hasText: 'bob@example.com' })
+  const editor = grid.getByRole('textbox', { name: 'name' })
+
+  // Enter on the picked cell is the keyboard's pencil.
+  await cellShowing(bob, 'Bob').click()
+  await page.keyboard.press('Enter')
+  await expect(editor).toHaveValue('Bob')
+  await editor.press('Escape')
+  await expect(editor).toHaveCount(0)
+
+  // `/` from a cell moves to the search of the table.
+  await cellShowing(bob, 'Bob').click()
+  await page.keyboard.press('/')
+  await expect(tableSearch(page)).toBeFocused()
+  await expect(tableSearch(page)).toHaveValue('')
+})
+
+test('folded-away columns stay folded across a reload', async ({ page }) => {
+  await page.goto('/models/User?tab=data')
+  const grid = page.getByRole('grid')
+  await expect(fieldHeaders(grid)).toHaveCount(4)
+
+  await page.getByRole('button', { name: 'Columns' }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'name' }).click()
+  await page.keyboard.press('Escape')
+  await expect(fieldHeaders(grid)).toHaveCount(3)
+  await expect(grid).not.toContainText('Bob')
+
+  await page.reload()
+  await expect(fieldHeaders(grid)).toHaveCount(3)
+  await expect(grid).toContainText('bob@example.com')
+  await expect(grid).not.toContainText('Bob')
+
+  // Showing it again is remembered the same way.
+  await page.getByRole('button', { name: 'Columns' }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'name' }).click()
+  await page.keyboard.press('Escape')
+  await page.reload()
+  await expect(fieldHeaders(grid)).toHaveCount(4)
+  await expect(grid).toContainText('Bob')
+})
+
 test('a click elsewhere saves the edit in progress', async ({ page }) => {
   await page.goto('/models/User?tab=data')
   const grid = page.getByRole('grid')

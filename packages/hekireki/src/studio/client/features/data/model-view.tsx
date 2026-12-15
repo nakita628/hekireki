@@ -233,6 +233,9 @@ export function ModelView({
           setSkip(0)
         }}
         loading={rows.isFetching}
+        // The columns folded away are remembered per model, and the page is downloaded under its name.
+        storageKey={`hekireki-studio:columns:${model.name}`}
+        fileName={model.name}
         theme={theme}
         // A failed write rejects, and the grid says so; what was written is read again.
         onInsert={async (values: DataRow) => {
