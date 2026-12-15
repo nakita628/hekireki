@@ -66,6 +66,7 @@ The `provider` of the generator block picks the output. Every option is optional
 | Provider                | Writes                        | Options                                              |
 | ----------------------- | ----------------------------- | ---------------------------------------------------- |
 | `hekireki-drizzle`      | Drizzle tables                |                                                      |
+| `hekireki-void`         | Void `db/schema.ts`           | `relation`: each table's `relations`                 |
 | `hekireki-kysely`       | Kysely `DB` interface         |                                                      |
 | `hekireki-sqlalchemy`   | SQLAlchemy models             |                                                      |
 | `hekireki-django`       | Django models                 |                                                      |
@@ -451,6 +452,35 @@ whose default is the bit literal (``sql`b'1'` ``), and a `Bytes @db.Bit(n)` is `
 A `bytes` column reads a relational query's nested rows from the base64 MySQL writes there. A
 `Bytes @db.Bit(n)` default stays the `0x…` expression Prisma writes, which drizzle-kit 1.0.0-rc.5
 alters on every push however it is written.
+
+`hekireki-void` writes the `db/schema.ts` of a [Void](https://void.cloud/guide/database) project:
+the tables `hekireki-drizzle` writes, under the same exports, from the modules Void hands
+drizzle-orm out as. The datasource picks the module: `sqlite` is `void/schema-d1` (the D1 Void makes
+by default), `postgresql` and `cockroachdb` are `void/schema-pg` (`database: 'pg'` in
+`void.config.ts`), and `mysql` is `void/schema-mysql` (`database: 'mysql'`); `sql` is the one
+`void/db` exports. Every column is given its name, so `database.casing` changes nothing.
+
+```prisma
+generator Hekireki-Void {
+  provider = "hekireki-void"
+  output   = "../db/schema.ts"
+  relation = true
+}
+```
+
+Void's drizzle-orm is 0.45, where `hekireki-drizzle` writes for 1.0, so `relation` writes one
+`relations` per table (`userRelations`) for `db.query` to read `with` from, not one
+`defineRelations`. `relations` is drizzle-orm's own export, which Void hands out nowhere: with
+`relation`, add the `drizzle-orm` Void depends on to the project. An implicit many-to-many is read
+as the rows of its join table, each of which reads the model on its other column
+(`with: { tags: { with: { tag: true } } }`), drizzle-orm 0.45 having no `through`. A table named
+`One` or `Many` is `oneTable` or `manyTable`.
+
+The column helpers keep their types and what they write and read, without the codecs of drizzle-orm
+1.0: a relational query's nested rows, which the database gives as JSON, may not read a `Bytes`, a
+PostgreSQL `@db.Money` or a MySQL `@db.Bit` column as a plain select does. On D1, which binds no `bigint` and gives a BLOB
+back as an array, a `BigInt` is sent as its digits and read back through a number, exact up to
+`Number.MAX_SAFE_INTEGER`, and a `Bytes` is read from that array.
 
 ### API
 

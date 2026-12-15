@@ -47,6 +47,7 @@ const SHIMS = [
   'sqlalchemy',
   'typebox',
   'valibot',
+  'void',
   'zod',
   'zod-openapi-hono',
 ] as const
@@ -85,6 +86,7 @@ describe('registerGenerator', () => {
     ['sqlalchemy', 'Hekireki-SQLAlchemy'],
     ['typebox', 'Hekireki-TypeBox'],
     ['valibot', 'Hekireki-Valibot'],
+    ['void', 'Hekireki-Void'],
     ['zod', 'Hekireki-Zod'],
     ['zod-openapi-hono', 'Hekireki-ZodOpenAPIHono'],
   ] as const)('announces %s to prisma as its pretty name', (name, prettyName) => {

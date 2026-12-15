@@ -40,6 +40,7 @@
     "sqlalchemy",
     "typebox",
     "valibot",
+    "void",
     "zod"
   ],
   "homepage": "https://github.com/nakita628/hekireki",
@@ -75,6 +76,7 @@
     "hekireki-sqlalchemy": "dist/bin/sqlalchemy.js",
     "hekireki-typebox": "dist/bin/typebox.js",
     "hekireki-valibot": "dist/bin/valibot.js",
+    "hekireki-void": "dist/bin/void.js",
     "hekireki-zod": "dist/bin/zod.js",
     "hekireki-zod-openapi-hono": "dist/bin/zod-openapi-hono.js"
   },

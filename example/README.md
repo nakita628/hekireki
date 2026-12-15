@@ -26,6 +26,7 @@ This builds the generators, wipes `generated/`, runs `prisma generate`, and veri
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
 | Zod / Valibot / ArkType / Effect / TypeBox / AJV | `generated/<name>/index.ts`                                                                    |
 | Drizzle                                          | `generated/drizzle/schema.ts`                                                                  |
+| Void                                             | `generated/void/schema.ts`                                                                     |
 | Kysely                                           | `generated/kysely/types.ts`                                                                    |
 | Atlas                                            | `generated/atlas/schema.hcl`                                                                   |
 | SQLAlchemy                                       | `generated/sqlalchemy/models.py`                                                               |

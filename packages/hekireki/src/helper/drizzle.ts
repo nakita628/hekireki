@@ -325,10 +325,66 @@ const PG_COLUMN_HELPERS: { readonly [name: string]: string } = {
 })`,
 }
 
+// For Void these declarations replace those of COLUMN_HELPERS. Void hands out drizzle-orm 0.45,
+// whose customType has no codec and no JSON form of a column: a helper keeps its type and what it
+// writes and reads through the driver. Its default database is D1, which takes no bigint (the
+// digits go as text, which the column's INTEGER affinity stores as the integer) and gives a BLOB
+// as an array of its bytes.
+const VOID_COLUMN_HELPERS: { readonly [name: string]: string } = {
+  bigInteger: `const bigInteger = customType<{ data: bigint; driverData: number | string }>({
+  dataType: () => 'bigint',
+  toDriver: (value) => value.toString(),
+  fromDriver: (value) => BigInt(value),
+})`,
+  blobBytes: `const blobBytes = customType<{
+  data: Uint8Array
+  driverData: Uint8Array | ArrayBuffer | number[]
+}>({
+  dataType: () => 'blob',
+  fromDriver: (value) => new Uint8Array(value),
+})`,
+  bytes: `const bytes = customType<{ data: Uint8Array; config: { type: string } }>({
+  dataType: (config) => config?.type ?? 'longblob',
+})`,
+  bitBoolean: `const bitBoolean = customType<{
+  data: boolean
+  driverData: Uint8Array | number | bigint | string
+}>({
+  dataType: () => 'bit(1)',
+  fromDriver: (value) => {
+    if (typeof value === 'number' || typeof value === 'bigint') return value !== 0 && value !== 0n
+    if (typeof value === 'string') return [...value].some((char) => char.charCodeAt(0) !== 0)
+    return value.some((byte) => byte !== 0)
+  },
+})`,
+  moneyDecimal: `const moneyDecimal = customType<{ data: string; driverData: string | number }>({
+  dataType: () => 'money',
+  fromDriver: (value) => {
+    if (typeof value === 'number' || /^-?\\d+(\\.\\d+)?$/u.test(value)) return String(value)
+    const money = /^(-?)\\$(\\d{1,3}(?:,\\d{3})*\\.\\d{2})$/u.exec(value)
+    if (money === null) {
+      throw new Error(\`money \${value} is not in the C / en_US form (lc_monetary)\`)
+    }
+    return \`\${money[1]}\${money[2]?.replaceAll(',', '') ?? ''}\`
+  },
+})`,
+  oidInteger: `const oidInteger = customType<{ data: number; driverData: number | string }>({
+  dataType: () => 'oid',
+  fromDriver: (value) => Number(value),
+})`,
+}
+
 type ImportReq = { readonly pkg: string; readonly kind: 'named' | 'default'; readonly name: string }
 
-export function createImports() {
+/**
+ * What reads the schema: drizzle-orm 1.0 itself, or Void, which hands out drizzle-orm 0.45 as
+ * modules of its own (`void/schema-d1`, `void/schema-pg`, `void/schema-mysql`, `void/db`).
+ */
+type SchemaTarget = 'drizzle' | 'void'
+
+export function createImports(target: SchemaTarget = 'drizzle') {
   return {
+    target,
     // The export of each table, view and join table, resolved once by resolveExportNames: by
     // model name, and by `_<relationName>` for a join table.
     names: new Map<string, string>(),
@@ -363,15 +419,19 @@ export function makeColumnHelpers(imports: DrizzleImports, provider: DbProvider)
   const used = Object.keys(COLUMN_HELPERS).filter((name) => imports.helpers.has(name))
   if (used.some((name) => name !== 'utcNow')) imports.core.add('customType')
   return used.map(
-    (name) =>
-      (provider === 'postgresql' ? PG_COLUMN_HELPERS[name] : undefined) ??
-      COLUMN_HELPERS[name] ??
-      '',
+    (name) => helperOverrides(imports.target, provider)[name] ?? COLUMN_HELPERS[name] ?? '',
   )
 }
 
+function helperOverrides(target: SchemaTarget, provider: DbProvider) {
+  if (target === 'void') return VOID_COLUMN_HELPERS
+  return provider === 'postgresql' ? PG_COLUMN_HELPERS : {}
+}
+
 function applyImport(imports: DrizzleImports, req: ImportReq) {
-  if (req.pkg === 'drizzle-orm') {
+  // Of drizzle-orm's own exports, `void/db` hands out `sql` and none of the others a schema
+  // names: for Void those are imported from drizzle-orm itself.
+  if (req.pkg === 'drizzle-orm' && (imports.target === 'drizzle' || req.name === 'sql')) {
     imports.orm.add(req.name)
     return
   }
@@ -392,6 +452,12 @@ const CORE_MODULE: { readonly [p in DbProvider]: string } = {
   sqlite: 'drizzle-orm/sqlite-core',
 }
 
+const VOID_CORE_MODULE: { readonly [p in DbProvider]: string } = {
+  postgresql: 'void/schema-pg',
+  mysql: 'void/schema-mysql',
+  sqlite: 'void/schema-d1',
+}
+
 function byName(a: { readonly name: string }, b: { readonly name: string }) {
   if (a.name < b.name) return -1
   if (a.name > b.name) return 1
@@ -399,7 +465,9 @@ function byName(a: { readonly name: string }, b: { readonly name: string }) {
 }
 
 export function generateImports(imports: DrizzleImports, provider: DbProvider) {
-  const mod = CORE_MODULE[provider]
+  const mod = (imports.target === 'void' ? VOID_CORE_MODULE : CORE_MODULE)[provider]
+  // Void has `sql` in `void/db`, beside the client: a Void project does not depend on drizzle-orm.
+  const ormModule = imports.target === 'void' ? 'void/db' : 'drizzle-orm'
   const coreNames = [
     ...[...imports.core].map((name) => ({ name, text: name })),
     ...[...imports.coreTypes].map((name) => ({ name, text: `type ${name}` })),
@@ -410,7 +478,7 @@ export function generateImports(imports: DrizzleImports, provider: DbProvider) {
       : ''
   const ormImport =
     imports.orm.size > 0
-      ? `import { ${[...imports.orm].toSorted().join(', ')} } from 'drizzle-orm'`
+      ? `import { ${[...imports.orm].toSorted().join(', ')} } from '${ormModule}'`
       : ''
   const extImports = [...imports.ext.entries()].map(([pkg, entry]) => {
     const clause = [
@@ -501,6 +569,8 @@ export function resolveExportNames(
     ...RESERVED_EXPORTS,
     ...Object.keys(COLUMN_HELPERS),
     ...PROVIDER_EXPORTS[provider],
+    // The parameters of each callback of Void's `relations`, which name the tables beside them.
+    ...(imports.target === 'void' ? ['one', 'many'] : []),
   ])
   const taken = new Set<string>()
   const usable = (name: string) => !reserved.has(name) && !taken.has(name)
@@ -529,6 +599,21 @@ export function resolveExportNames(
     imports.names.set(
       `_${pair.relationName}`,
       claim(camelIdentifier(makeSnakeCase(pair.relationName)), 'Table'),
+    )
+  }
+  if (imports.target !== 'void') return
+  // The relations of each table are an export of their own in drizzle-orm 0.45, claimed after
+  // every table, so that no table's export turns on them.
+  for (const model of models) {
+    imports.names.set(
+      `relations:${model.name}`,
+      claim(`${resolveVarName(model, imports)}Relations`, ''),
+    )
+  }
+  for (const pair of implicitJoinTables(models)) {
+    imports.names.set(
+      `relations:_${pair.relationName}`,
+      claim(`${joinVarName(pair.relationName, imports)}Relations`, ''),
     )
   }
 }
@@ -1450,4 +1535,167 @@ export function makeRelations(models: readonly DMMF.Model[], imports: DrizzleImp
   return [
     `export const relations = defineRelations({ ${tables.join(', ')} }, (r) => ({ ${entries.join(', ')} }))`,
   ]
+}
+
+// One entry of a table's relations, and which of the callback's helpers it calls.
+type TableRelation = { readonly kind: 'one' | 'many'; readonly code: string }
+
+// `author: one(users, { fields: [...], references: [...] })`, or `posts: many(posts)` with
+// nothing to say.
+function tableRelation(
+  name: string,
+  kind: 'one' | 'many',
+  target: string,
+  options: readonly string[],
+): TableRelation {
+  const config = options.length > 0 ? `, { ${options.join(', ')} }` : ''
+  return { kind, code: `${name}: ${kind}(${target}${config})` }
+}
+
+// drizzle-orm 0.45 pairs the two ends of a relation by `relationName`, where a model has more
+// than one relation to the same table.
+function relationNameOption(field: DMMF.Field, relFields: readonly DMMF.Field[]) {
+  return relFields.filter((f) => f.type === field.type).length > 1 &&
+    field.relationName !== undefined &&
+    field.relationName !== ''
+    ? [`relationName: ${tsString(field.relationName)}`]
+    : []
+}
+
+// The name that pairs a model's end of an implicit many-to-many with the join table's column.
+function joinRelationName(relationName: string, column: 'A' | 'B') {
+  return tsString(`${relationName}_${column}`)
+}
+
+/**
+ * One relation as drizzle-orm 0.45 reads it. The end that holds the foreign key names its
+ * `fields` and what they reference; the other end names only the table, which drizzle pairs with
+ * the first. drizzle-orm 0.45 has no `through`: an end of an implicit many-to-many is the rows of
+ * the join table, each of which reads the model on its other column.
+ */
+function makeTableRelationField(
+  field: DMMF.Field,
+  model: DMMF.Model,
+  models: readonly DMMF.Model[],
+  relFields: readonly DMMF.Field[],
+  imports: DrizzleImports,
+): TableRelation {
+  const targetVar = resolveVarNameByType(field.type, models, imports)
+  const modelVar = resolveVarName(model, imports)
+  const name = relationNameOption(field, relFields)
+
+  if (field.relationFromFields !== undefined && field.relationFromFields.length > 0) {
+    const toFields =
+      field.relationToFields !== undefined && field.relationToFields.length > 0
+        ? field.relationToFields
+        : ['id']
+    return tableRelation(field.name, 'one', targetVar, [
+      `fields: [${field.relationFromFields.map((column) => `${modelVar}.${column}`).join(', ')}]`,
+      `references: [${toFields.map((column) => `${targetVar}.${column}`).join(', ')}]`,
+      ...name,
+    ])
+  }
+  if (!field.isList) {
+    const inverse = name.length > 0 ? backRelation(field, model, models) : undefined
+    const columns = keylessColumns(inverse, modelVar, targetVar)
+    return tableRelation(
+      field.name,
+      'one',
+      targetVar,
+      columns.length > 0 ? [...columns, ...name] : [],
+    )
+  }
+  if (!isImplicitManyToMany(field, model, models)) {
+    return tableRelation(field.name, 'many', targetVar, name)
+  }
+  return joinedRelation(field, model, models, imports)
+}
+
+// `one` takes a name only beside the columns, so the end of a one-to-one that holds no key names
+// them the other way round where the pair needs its name: drizzle then types that end as always
+// there, its own columns being a key.
+function keylessColumns(inverse: DMMF.Field | undefined, modelVar: string, targetVar: string) {
+  const from = inverse?.relationFromFields ?? []
+  const to = inverse?.relationToFields ?? []
+  return [
+    `fields: [${to.map((column) => `${modelVar}.${column}`).join(', ')}]`,
+    `references: [${from.map((column) => `${targetVar}.${column}`).join(', ')}]`,
+  ].slice(0, from.length > 0 ? 2 : 0)
+}
+
+// An end of an implicit many-to-many: the rows of the join table that hold its own key.
+function joinedRelation(
+  field: DMMF.Field,
+  model: DMMF.Model,
+  models: readonly DMMF.Model[],
+  imports: DrizzleImports,
+): TableRelation {
+  const [left, right] =
+    model.name < field.type ? [model.name, field.type] : [field.type, model.name]
+  const relationName = field.relationName ?? `${left}To${right}`
+  const inverse = backRelation(field, model, models)
+  const own = inverse !== undefined && isJoinSideA(field, model, inverse) ? 'A' : 'B'
+  return tableRelation(field.name, 'many', joinVarName(relationName, imports), [
+    `relationName: ${joinRelationName(relationName, own)}`,
+  ])
+}
+
+// `({ one, many })`, naming only what the relations call.
+function relationHelpers(entries: readonly TableRelation[]) {
+  const kinds = new Set(entries.map((entry) => entry.kind))
+  const used = (['one', 'many'] as const).filter((kind) => kinds.has(kind))
+  return `({ ${used.join(', ')} })`
+}
+
+/**
+ * The relations as Void's drizzle-orm 0.45 reads them: one `relations` per table that has any,
+ * the join tables of the implicit many-to-many relations included. `relations` is drizzle-orm's
+ * own export, which Void hands out nowhere, so a schema with relations depends on drizzle-orm.
+ * A view has none: `relations` takes a table.
+ *
+ * @example
+ * ```ts
+ * export const userRelations = relations(user, ({ many }) => ({ posts: many(post) }))
+ * export const postRelations = relations(post, ({ one }) => ({
+ *   author: one(user, { fields: [post.userId], references: [user.id] }),
+ * }))
+ * ```
+ */
+export function makeTableRelations(
+  models: readonly DMMF.Model[],
+  imports: DrizzleImports,
+  views: ReadonlySet<string>,
+) {
+  const declaration = (key: string, tableVar: string, entries: readonly TableRelation[]) =>
+    `export const ${imports.names.get(`relations:${key}`) ?? `${tableVar}Relations`} = relations(${tableVar}, ${relationHelpers(entries)} => ({ ${entries.map((entry) => entry.code).join(', ')} }))`
+  const modelLines = models
+    .filter((model) => !views.has(model.name))
+    .flatMap((model) => {
+      const relFields = model.fields.filter((f) => f.kind === 'object' && !views.has(f.type))
+      if (relFields.length === 0) return []
+      const entries = relFields.map((field) =>
+        makeTableRelationField(field, model, models, relFields, imports),
+      )
+      return [declaration(model.name, resolveVarName(model, imports), entries)]
+    })
+  const joinLines = implicitJoinTables(models).map((pair) => {
+    const joinVar = joinVarName(pair.relationName, imports)
+    const isSelf = pair.left === pair.right
+    const entries = (['A', 'B'] as const).map((column) => {
+      const modelName = column === 'A' ? pair.left : pair.right
+      const key = uncapitalizeName(modelName)
+      const targetVar = resolveVarNameByType(modelName, models, imports)
+      return tableRelation(isSelf && column === 'B' ? `${key}_` : key, 'one', targetVar, [
+        `fields: [${joinVar}.${column}]`,
+        `references: [${targetVar}.${keyName(modelName, models)}]`,
+        `relationName: ${joinRelationName(pair.relationName, column)}`,
+      ])
+    })
+    return declaration(`_${pair.relationName}`, joinVar, entries)
+  })
+  const lines = [...modelLines, ...joinLines]
+  if (lines.length > 0) {
+    applyImport(imports, { pkg: 'drizzle-orm', kind: 'named', name: 'relations' })
+  }
+  return lines
 }

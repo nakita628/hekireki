@@ -35,6 +35,7 @@ const GENERATORS = [
   'sqlalchemy',
   'typebox',
   'valibot',
+  'void',
   'zod',
   'zod-openapi-hono',
 ]
@@ -50,6 +51,7 @@ const EXPECTED = [
   { name: 'typebox', kind: 'file', path: 'generated/typebox/index.ts' },
   { name: 'ajv', kind: 'file', path: 'generated/ajv/index.ts' },
   { name: 'drizzle', kind: 'file', path: 'generated/drizzle/schema.ts' },
+  { name: 'void', kind: 'file', path: 'generated/void/schema.ts' },
   { name: 'kysely', kind: 'file', path: 'generated/kysely/types.ts' },
   { name: 'seed', kind: 'dir', path: 'generated/seed' },
   { name: 'atlas', kind: 'file', path: 'generated/atlas/schema.hcl' },

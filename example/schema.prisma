@@ -52,6 +52,12 @@ generator Hekireki-Drizzle {
   output   = "generated/drizzle/schema.ts"
 }
 
+generator Hekireki-Void {
+  provider = "hekireki-void"
+  output   = "generated/void/schema.ts"
+  relation = true
+}
+
 generator Hekireki-Kysely {
   provider = "hekireki-kysely"
   output   = "generated/kysely/types.ts"

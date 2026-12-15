@@ -11,6 +11,7 @@ export default defineConfig({
       'bin/zod': './src/bin/zod.ts',
       'bin/zod-openapi-hono': './src/bin/zod-openapi-hono.ts',
       'bin/valibot': './src/bin/valibot.ts',
+      'bin/void': './src/bin/void.ts',
       'bin/ecto': './src/bin/ecto.ts',
       'bin/arktype': './src/bin/arktype.ts',
       'bin/effect': './src/bin/effect.ts',
