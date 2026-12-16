@@ -88,6 +88,11 @@ pnpm test:e2e         # build dist/, then drive the built CLI in Chromium
 
 The screenshot baselines in `e2e/__screenshots__` were taken in this repository's devcontainer. Fonts differ per machine, so regenerate them where the suite runs (`pnpm test:e2e --update-snapshots`) before trusting a pixel diff — and for the same reason CI runs the suite with `--ignore-snapshots`: the `E2E` workflow verifies behavior, and the visual baselines stay a local check.
 
+The pictures of Studio in the README are taken the same way, not by hand: `pnpm readme:shots` in
+`packages/hekireki` builds Studio, drives it through `e2e/readme.shots.ts` and writes the stills and
+the GIFs into `docs/img`. A GIF is the page's video, so `ffmpeg` has to be on the `PATH`. Run it
+and commit the pictures when a page they show changes.
+
 ## Project layout
 
 ```text

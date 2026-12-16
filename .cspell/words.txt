@@ -298,3 +298,6 @@ libpq
 myxql
 jvmargs
 Linq
+lanczos
+palettegen
+paletteuse
