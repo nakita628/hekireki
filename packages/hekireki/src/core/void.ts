@@ -6,7 +6,7 @@ import { fmt } from '../format/index.js'
 import { parsePrismaProvider } from '../generator/drizzle.js'
 import { externalProblem, voidSchema } from '../generator/void.js'
 import type { ExternalTables } from '../helper/drizzle.js'
-import { getBool, getString, getStrings } from '../prisma/config.js'
+import { getBool, getString } from '../prisma/config.js'
 import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
 import { parseSchema, schemaText } from '../schema/index.js'
 import { GeneratorConfigError } from './errors.js'
@@ -40,46 +40,42 @@ function checkedExternal(external: ExternalTables | undefined) {
   })
 }
 
+// The tables Better Auth makes, by the plugin that adds them: `getAuthTables` of better-auth
+// 1.7.30 with each plugin of `better-auth/plugins` on, every option that adds a table included.
+const AUTH_TABLE_NAMES = [
+  // Better Auth itself, and its rate limit kept in the database.
+  ['user', 'session', 'account', 'verification', 'rateLimit'],
+  // organization, with its teams and dynamic access control.
+  ['organization', 'member', 'invitation', 'team', 'teamMember', 'organizationRole'],
+  // twoFactor, jwt, deviceAuthorization, siwe.
+  ['twoFactor', 'jwks', 'deviceCode', 'walletAddress'],
+].flat()
+
 /**
- * The tables another module declares, as the generator block names them: `externalModule` is the
- * module, and each entry of `external` a table and its export, `"user:userTable"`.
+ * The tables of Better Auth and of its plugins, which Void makes itself and exports from
+ * `@auth-schema`, each under its name and `Table`: what Void writes into
+ * `.void/better-auth-schema.ts` for an auth config that renames none of them.
  */
-function blockExternal(module: string | undefined, entries: readonly string[]) {
-  return Effect.gen(function* () {
-    if (module === undefined && entries.length === 0) return undefined
-    if (module === undefined) {
-      return yield* new GeneratorConfigError({
-        message:
-          'Hekireki-Void: `external` needs `externalModule`, the module that exports the tables (externalModule = "@auth-schema").',
-      })
-    }
-    const pairs = entries.map((entry) => {
-      const colon = entry.lastIndexOf(':')
-      return { entry, table: entry.slice(0, Math.max(colon, 0)), name: entry.slice(colon + 1) }
-    })
-    const malformed = pairs.find((pair) => pair.table === '' || pair.name === '')
-    if (malformed !== undefined) {
-      return yield* new GeneratorConfigError({
-        message: `Hekireki-Void: an \`external\` entry is a table and its export, "user:userTable": ${malformed.entry}`,
-      })
-    }
-    return yield* checkedExternal({
-      module,
-      tables: Object.fromEntries(pairs.map((pair) => [pair.table, pair.name])),
-    })
-  })
+const AUTH_TABLES: ExternalTables = {
+  module: '@auth-schema',
+  tables: Object.fromEntries(AUTH_TABLE_NAMES.map((name) => [name, `${name}Table`])),
 }
 
-/** The schema of a Void project (https://void.cloud), which reads it from `db/schema.ts`. */
+/**
+ * The schema of a Void project (https://void.cloud), which reads it from `db/schema.ts`. A model
+ * mapped to a table of Better Auth or of one of its plugins (`user`, `session`, `organization`,
+ * ...) is not declared
+ * but imported from `@auth-schema`, where Void exports the table it makes; `auth = false` declares
+ * it like any other, for a project without Void's auth.
+ */
 export function voidCloud(options: GeneratorOptions) {
   return Effect.gen(function* () {
     const output = yield* requireOutput(options, 'Hekireki-Void')
     const provider = yield* voidProvider(options.datasources[0]?.activeProvider ?? null)
     const config = options.generator.config
-    const external = yield* blockExternal(
-      getString(config['externalModule']),
-      getStrings(config['external']) ?? [],
-    )
+    // A model mapped to a table of Better Auth is Void's to declare, unless `auth = false` says
+    // the project makes those tables itself.
+    const external = getString(config['auth']) === 'false' ? undefined : AUTH_TABLES
     const resolved = outputFile(output, 'schema.ts')
     const blocks = prismaBlocks(options.datamodel)
     const code = voidSchema(

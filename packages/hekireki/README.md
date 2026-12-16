@@ -66,7 +66,7 @@ The `provider` of the generator block picks the output. Every option is optional
 | Provider                | Writes                        | Options                                              |
 | ----------------------- | ----------------------------- | ---------------------------------------------------- |
 | `hekireki-drizzle`      | Drizzle tables                |                                                      |
-| `hekireki-void`         | Void `db/schema.ts`           | `relation`, `external`, `externalModule`             |
+| `hekireki-void`         | Void `db/schema.ts`           | `relation`, `auth`                                   |
 | `hekireki-kysely`       | Kysely `DB` interface         |                                                      |
 | `hekireki-sqlalchemy`   | SQLAlchemy models             |                                                      |
 | `hekireki-django`       | Django models                 |                                                      |
@@ -526,27 +526,77 @@ as the rows of its join table, each of which reads the model on its other column
 (`with: { tags: { with: { tag: true } } }`), drizzle-orm 0.45 having no `through`. A table named
 `One` or `Many` is `oneTable` or `manyTable`.
 
-A table another module declares is named in `external`, with the export it has there, and the
-module in `externalModule`. Void makes the Better Auth tables itself and exports them as
-`@auth-schema`, typed as Better Auth's Drizzle adapter types them and not as Prisma Migrate does,
-so `db/schema.ts` must not declare them again:
+Void makes the Better Auth tables itself and exports them as `@auth-schema`, typed as Better Auth's
+Drizzle adapter types them and not as Prisma Migrate does, so `db/schema.ts` must not declare them
+again. The Prisma schema holds their models like any other, each mapped to its table, and
+`hekireki-void` knows them by that name, with nothing to set:
+
+| Tables (`@@map`)                             | Made by                                    |
+| -------------------------------------------- | ------------------------------------------ |
+| `user`, `session`, `account`, `verification` | Better Auth                                |
+| `rateLimit`                                  | `rateLimit` with `storage: 'database'`     |
+| `organization`, `member`, `invitation`       | `organization`                             |
+| `team`, `teamMember`                         | `organization` with `teams`                |
+| `organizationRole`                           | `organization` with dynamic access control |
+| `twoFactor`                                  | `twoFactor`                                |
+| `jwks`                                       | `jwt`                                      |
+| `deviceCode`                                 | `deviceAuthorization`                      |
+| `walletAddress`                              | `siwe`                                     |
+
+Each is imported under its name and `Table` (`userTable`, `teamMemberTable`), as Void exports it.
 
 ```prisma
-generator Hekireki-Void {
-  provider       = "hekireki-void"
-  output         = "../db/schema.ts"
-  externalModule = "@auth-schema"
-  external       = ["user:userTable", "session:sessionTable", "account:accountTable"]
+model User {
+  id    String @id
+  posts Post[]
+
+  @@map("user")
+}
+
+model Post {
+  id       String @id
+  authorId String @map("author_id")
+  author   User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@map("post")
 }
 ```
 
-An entry is the table's name in the database (the model's `@@map`, or its name) and the export. A
-model mapped to one is not written, nor a PostgreSQL enum only such models use, and a foreign key
-to it references the import (`foreignColumns: [userTable.id]`), by the field's Prisma name. An
-implicit many-to-many with such a model keeps its join table, which is the project's own; one
-between two such models is left out. A table of the project never takes the name of an import. On
-MySQL a `String` foreign key is `varchar(191)` where Better Auth's id is `varchar(255)` or
-`varchar(36)`: give the field the id's type (`@db.VarChar(255)`) to make the two alike.
+```ts
+import { userTable } from '@auth-schema'
+import { foreignKey, primaryKey, sqliteTable, text } from 'void/schema-d1'
+
+export const post = sqliteTable(
+  'post',
+  { id: text('id').notNull(), authorId: text('author_id').notNull() },
+  (table) => [
+    primaryKey({ columns: [table.id] }),
+    foreignKey({
+      name: 'post_author_id_fkey',
+      columns: [table.authorId],
+      foreignColumns: [userTable.id],
+    })
+      .onDelete('cascade')
+      .onUpdate('cascade'),
+  ],
+)
+```
+
+A model mapped to one of them is not written, nor a PostgreSQL enum only such models use, and a
+foreign key to it references the import (`foreignColumns: [userTable.id]`), by the field's Prisma
+name. The name is the table's, as written: `User` without `@@map("user")` is a table of the
+project. An implicit many-to-many with such a model keeps its join table, which is the project's
+own; one between two such models is left out. A table of the project never takes the name of an
+import. On MySQL a `String` foreign key is `varchar(191)` where Better Auth's id is `varchar(255)`
+or `varchar(36)`: give the field the id's type (`@db.VarChar(255)`) to make the two alike.
+`hekireki-er` and `hekireki-docs` draw and describe these models with the rest.
+
+The list is what better-auth 1.7.30 makes with the plugins of `better-auth/plugins`. A plugin of
+another package (passkey, API key, SSO, Stripe), a plugin of your own and a table the auth config
+renames are not in it: the generator block declares those, and `voidSchema` below takes the whole
+list. A table of the project cannot take one of these names while Void's auth is on: `member` is
+imported whether or not the organization plugin is. `auth = false` declares them all like any other
+table, for a project that does not use Void's auth.
 
 With `relation`, an external table is given no `relations`: the module that declares it may give it
 its own. A table of the project reads the external one where it holds the foreign key
@@ -557,7 +607,9 @@ the end of a one-to-one without the key, is left out.
 `hekireki/void` exports the generator as a function, for a tool that writes `db/schema.ts` without
 `prisma generate`. `schema` is the path of the schema file or of a directory of `.prisma` files, or
 the schema's text; the promise resolves to the formatted file and rejects with what Prisma says of
-a schema it refuses.
+a schema it refuses. It imports only the tables `external` names, each by the table's name in the
+database and its export, and declares every table without it: a tool that reads the project's
+Better Auth config passes the tables of that config, plugins and renamed tables included.
 
 ```ts
 import { voidSchema } from 'hekireki/void'
