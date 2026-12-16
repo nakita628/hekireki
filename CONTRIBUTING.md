@@ -90,7 +90,7 @@ The screenshot baselines in `e2e/__screenshots__` were taken in this repository'
 
 The pictures of Studio in the README are taken the same way, not by hand: `pnpm readme:shots` in
 `packages/hekireki` builds Studio, drives it through `e2e/readme.shots.ts` and writes the stills and
-the GIFs into `assets/img`. A GIF is the page's video, so `ffmpeg` has to be on the `PATH`. Run it
+the GIFs into `docs/img`. A GIF is the page's video, so `ffmpeg` has to be on the `PATH`. Run it
 and commit the pictures when a page they show changes.
 
 ## Project layout

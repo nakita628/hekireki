@@ -1,4 +1,4 @@
-![img](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/assets/img/hekireki.png)
+![img](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/docs/img/hekireki.png)
 
 # Hekireki
 
@@ -25,11 +25,12 @@ generator Hekireki-Zod {
 ```
 
 A `///` comment can carry a line for a validation generator (`/// @z.email()`); see
-[Comments](https://github.com/nakita628/hekireki/blob/main/packages/hekireki/docs/comments.md).
+[Comments](https://github.com/nakita628/hekireki/blob/main/docs/comments.md).
 
 ## Generators
 
 The `provider` of the generator block picks the output. Every option is optional.
+What each one does is in the [docs](https://github.com/nakita628/hekireki/blob/main/docs/README.md).
 
 ### Validation schemas
 
@@ -62,8 +63,8 @@ The `provider` of the generator block picks the output. Every option is optional
 | `hekireki-efcore`       | EF Core entities, `DbContext` | `namespace` (`Models`), `context` (`AppDbContext`)   |
 | `hekireki-exposed`      | Exposed tables                | `package` (`models`), `dao` (`true`)                 |
 
-Details: [ORM models](https://github.com/nakita628/hekireki/blob/main/packages/hekireki/docs/orm.md), [Active Record](https://github.com/nakita628/hekireki/blob/main/packages/hekireki/docs/active-record.md),
-[Ecto](https://github.com/nakita628/hekireki/blob/main/packages/hekireki/docs/ecto.md).
+Details: [ORM models](https://github.com/nakita628/hekireki/blob/main/docs/orm.md), [Active Record](https://github.com/nakita628/hekireki/blob/main/docs/active-record.md),
+[Ecto](https://github.com/nakita628/hekireki/blob/main/docs/ecto.md).
 
 ### Database and documents
 
@@ -75,7 +76,7 @@ Details: [ORM models](https://github.com/nakita628/hekireki/blob/main/packages/h
 | `hekireki-docs`    | Schema docs (`README.md`, diagrams) | `output`: the directory; `theme` (`light`, `dark`); `wireStyle` (`curved`, `orthogonal`); `client` (`prisma`, `drizzle`, `kysely`)    |
 | `hekireki-seed`    | Schema module for `hekireki seed`   |                                                                                                                                       |
 
-Details: [Database and documents](https://github.com/nakita628/hekireki/blob/main/packages/hekireki/docs/database-and-documents.md).
+Details: [Database and documents](https://github.com/nakita628/hekireki/blob/main/docs/database-and-documents.md).
 
 ### API
 
@@ -83,7 +84,7 @@ Details: [Database and documents](https://github.com/nakita628/hekireki/blob/mai
 | --------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------- |
 | `hekireki-zod-openapi-hono` | Hono app of the CRUD (`@hono/zod-openapi`) | `prisma` (`./prisma`), `auth` (`jwt`, `jwks`, `cloudflare-access`), `title`, `version` |
 
-Details: [API](https://github.com/nakita628/hekireki/blob/main/packages/hekireki/docs/api.md).
+Details: [API](https://github.com/nakita628/hekireki/blob/main/docs/api.md).
 
 ## Studio
 
@@ -92,27 +93,27 @@ npx hekireki studio
 ```
 
 Your schema and database in the browser, on SQLite, PostgreSQL and MySQL. Details:
-[Studio](https://github.com/nakita628/hekireki/blob/main/packages/hekireki/docs/studio.md).
+[Studio](https://github.com/nakita628/hekireki/blob/main/docs/studio.md).
 
 **Browse the rows** of each model: search, add, edit and export them.
 
-![The rows of the User model](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/assets/img/studio-data.png)
+![The rows of the User model](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/docs/img/studio-data.png)
 
 **Run SQL** with completion from the schema. The ER diagram marks the tables a statement reads.
 
-![A SELECT typed and run in the SQL console](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/assets/img/studio-sql.gif)
+![A SELECT typed and run in the SQL console](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/docs/img/studio-sql.gif)
 
 **Try Prisma Client calls** and see the SQL each one sends.
 
-![prisma.user.findMany() typed and run in the Prisma Client playground](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/assets/img/studio-prisma-client.gif)
+![prisma.user.findMany() typed and run in the Prisma Client playground](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/docs/img/studio-prisma-client.gif)
 
 **Edit the schema** beside its ER diagram, which follows the file as it changes.
 
-![The Prisma schema editor and the ER diagram](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/assets/img/studio-prisma-schema.png)
+![The Prisma schema editor and the ER diagram](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/docs/img/studio-prisma-schema.png)
 
 **Read the docs** of every model: its fields, and an example of each operation.
 
-![The generated docs of the User model](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/assets/img/studio-docs.png)
+![The generated docs of the User model](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/docs/img/studio-docs.png)
 
 ## Seed
 
@@ -121,7 +122,7 @@ npx hekireki seed
 ```
 
 Rows for every model, through the project's Prisma Client or as a SQL script. Details:
-[Seed](https://github.com/nakita628/hekireki/blob/main/packages/hekireki/docs/seed.md).
+[Seed](https://github.com/nakita628/hekireki/blob/main/docs/seed.md).
 
 ## License
 

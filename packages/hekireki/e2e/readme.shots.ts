@@ -1,5 +1,5 @@
 // The pictures of Studio the README shows, taken from the built Studio on the e2e workspace:
-// `pnpm readme:shots` writes them into assets/img at the root of the repository. A still is a
+// `pnpm readme:shots` writes them into docs/img at the root of the repository. A still is a
 // screenshot; a GIF is the page's video, which needs `ffmpeg` on the PATH to become one.
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
@@ -13,7 +13,7 @@ import type { Browser, Page } from '@playwright/test'
 
 import { BASE_URL, E2E_DIR } from './workspace.js'
 
-const IMAGES = path.join(E2E_DIR, '../../../assets/img')
+const IMAGES = path.join(E2E_DIR, '../../../docs/img')
 const VIEWPORT = { width: 1400, height: 900 } as const
 // A key at a time, slowly enough to be followed in the GIF.
 const TYPING = { delay: 45 } as const
