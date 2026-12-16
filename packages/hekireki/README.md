@@ -531,12 +531,19 @@ Drizzle adapter types them and not as Prisma Migrate does, so `db/schema.ts` mus
 again. The Prisma schema holds their models like any other, each mapped to its table, and
 `hekireki-void` knows them by that name, with nothing to set:
 
-| Table (`@@map`) | Imported from `@auth-schema` as |
-| --------------- | ------------------------------- |
-| `user`          | `userTable`                     |
-| `session`       | `sessionTable`                  |
-| `account`       | `accountTable`                  |
-| `verification`  | `verificationTable`             |
+| Tables (`@@map`)                             | Made by                                    |
+| -------------------------------------------- | ------------------------------------------ |
+| `user`, `session`, `account`, `verification` | Better Auth                                |
+| `rateLimit`                                  | `rateLimit` with `storage: 'database'`     |
+| `organization`, `member`, `invitation`       | `organization`                             |
+| `team`, `teamMember`                         | `organization` with `teams`                |
+| `organizationRole`                           | `organization` with dynamic access control |
+| `twoFactor`                                  | `twoFactor`                                |
+| `jwks`                                       | `jwt`                                      |
+| `deviceCode`                                 | `deviceAuthorization`                      |
+| `walletAddress`                              | `siwe`                                     |
+
+Each is imported under its name and `Table` (`userTable`, `teamMemberTable`), as Void exports it.
 
 ```prisma
 model User {
@@ -575,7 +582,7 @@ export const post = sqliteTable(
 )
 ```
 
-A model mapped to one of the four is not written, nor a PostgreSQL enum only such models use, and a
+A model mapped to one of them is not written, nor a PostgreSQL enum only such models use, and a
 foreign key to it references the import (`foreignColumns: [userTable.id]`), by the field's Prisma
 name. The name is the table's, as written: `User` without `@@map("user")` is a table of the
 project. An implicit many-to-many with such a model keeps its join table, which is the project's
@@ -584,9 +591,12 @@ import. On MySQL a `String` foreign key is `varchar(191)` where Better Auth's id
 or `varchar(36)`: give the field the id's type (`@db.VarChar(255)`) to make the two alike.
 `hekireki-er` and `hekireki-docs` draw and describe these models with the rest.
 
-`auth = false` declares the four like any other table, for a project that does not use Void's auth.
-The tables a Better Auth plugin adds, and a table the auth config renames, are not among the four:
-the generator block declares them, and `voidSchema` below takes the whole list.
+The list is what better-auth 1.7.30 makes with the plugins of `better-auth/plugins`. A plugin of
+another package (passkey, API key, SSO, Stripe), a plugin of your own and a table the auth config
+renames are not in it: the generator block declares those, and `voidSchema` below takes the whole
+list. A table of the project cannot take one of these names while Void's auth is on: `member` is
+imported whether or not the organization plugin is. `auth = false` declares them all like any other
+table, for a project that does not use Void's auth.
 
 With `relation`, an external table is given no `relations`: the module that declares it may give it
 its own. A table of the project reads the external one where it holds the foreign key

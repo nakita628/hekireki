@@ -44,16 +44,43 @@ model Post {
 }
 `
 
+// The tables the organization plugin adds, beside a table of the project that points at one.
+const ORGANIZATION = `datasource db {
+  provider = "sqlite"
+}
+
+model Organization {
+  id       String    @id
+  projects Project[]
+
+  @@map("organization")
+}
+
+model TeamMember {
+  id String @id
+
+  @@map("teamMember")
+}
+
+model Project {
+  id             String       @id
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  @@map("project")
+}
+`
+
 /** What `hekireki-void` writes for the schema with the block's `config`. */
-async function generate(config: Record<string, string>) {
-  const dmmf = getDMMF({ datamodel: [['schema.prisma', SCHEMA]] })
+async function generate(config: Record<string, string>, schema = SCHEMA) {
+  const dmmf = getDMMF({ datamodel: [['schema.prisma', schema]] })
   if ('type' in dmmf) throw new Error(dmmf.error.message)
   const dir = mkdtempSync(path.join(tmpdir(), 'hekireki-void-'))
   dirs.push(dir)
   const options = {
     generator: { isCustomOutput: true, output: { fromEnvVar: null, value: dir }, config },
     datasources: [{ activeProvider: 'sqlite' }],
-    datamodel: SCHEMA,
+    datamodel: schema,
     dmmf,
   } as unknown as GeneratorOptions
   await Effect.runPromise(Effect.provide(voidCloud(options), NodeFileSystem.layer))
@@ -102,6 +129,28 @@ ${POST}
 export const postRelations = relations(post, ({ one }) => ({
   author: one(userTable, { fields: [post.authorId], references: [userTable.id] }),
 }))
+`)
+  })
+
+  it('imports the tables a Better Auth plugin adds as well', async () => {
+    await expect(generate({}, ORGANIZATION)).resolves
+      .toBe(`import { foreignKey, primaryKey, sqliteTable, text } from 'void/schema-d1'
+import { organizationTable } from '@auth-schema'
+
+export const project = sqliteTable(
+  'project',
+  { id: text('id').notNull(), organizationId: text('organizationId').notNull() },
+  (table) => [
+    primaryKey({ columns: [table.id] }),
+    foreignKey({
+      name: 'project_organizationId_fkey',
+      columns: [table.organizationId],
+      foreignColumns: [organizationTable.id],
+    })
+      .onDelete('restrict')
+      .onUpdate('cascade'),
+  ],
+)
 `)
   })
 

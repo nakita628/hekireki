@@ -40,24 +40,31 @@ function checkedExternal(external: ExternalTables | undefined) {
   })
 }
 
+// The tables Better Auth makes, by the plugin that adds them: `getAuthTables` of better-auth
+// 1.7.30 with each plugin of `better-auth/plugins` on, every option that adds a table included.
+const AUTH_TABLE_NAMES = [
+  // Better Auth itself, and its rate limit kept in the database.
+  ['user', 'session', 'account', 'verification', 'rateLimit'],
+  // organization, with its teams and dynamic access control.
+  ['organization', 'member', 'invitation', 'team', 'teamMember', 'organizationRole'],
+  // twoFactor, jwt, deviceAuthorization, siwe.
+  ['twoFactor', 'jwks', 'deviceCode', 'walletAddress'],
+].flat()
+
 /**
- * The tables of Better Auth, which Void makes itself and exports from `@auth-schema`, each under
- * its name and `Table`: what Void writes into `.void/better-auth-schema.ts` for an auth config
- * with no plugin and no renamed table.
+ * The tables of Better Auth and of its plugins, which Void makes itself and exports from
+ * `@auth-schema`, each under its name and `Table`: what Void writes into
+ * `.void/better-auth-schema.ts` for an auth config that renames none of them.
  */
 const AUTH_TABLES: ExternalTables = {
   module: '@auth-schema',
-  tables: {
-    user: 'userTable',
-    session: 'sessionTable',
-    account: 'accountTable',
-    verification: 'verificationTable',
-  },
+  tables: Object.fromEntries(AUTH_TABLE_NAMES.map((name) => [name, `${name}Table`])),
 }
 
 /**
  * The schema of a Void project (https://void.cloud), which reads it from `db/schema.ts`. A model
- * mapped to a table of Better Auth (`user`, `session`, `account`, `verification`) is not declared
+ * mapped to a table of Better Auth or of one of its plugins (`user`, `session`, `organization`,
+ * ...) is not declared
  * but imported from `@auth-schema`, where Void exports the table it makes; `auth = false` declares
  * it like any other, for a project without Void's auth.
  */
