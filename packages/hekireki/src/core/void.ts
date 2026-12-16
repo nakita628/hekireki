@@ -1,5 +1,3 @@
-import path from 'node:path'
-
 import type { GeneratorOptions } from '@prisma/generator-helper'
 import { Effect } from 'effect'
 
@@ -10,11 +8,10 @@ import { externalProblem, voidSchema } from '../generator/void.js'
 import type { ExternalTables } from '../helper/drizzle.js'
 import { getBool, getString, getStrings } from '../prisma/config.js'
 import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
-import { SchemaFileError } from '../schema/errors.js'
-import { parseSchema, readSchemaFiles, schemaText } from '../schema/index.js'
-import type { SchemaFile } from '../schema/index.js'
+import { parseSchema, schemaText } from '../schema/index.js'
 import { GeneratorConfigError } from './errors.js'
 import { outputFile, requireOutput } from './output.js'
+import { schemaFiles } from './schema-source.js'
 
 const PROVIDERS = 'sqlite (D1), postgresql, cockroachdb, and mysql'
 
@@ -109,18 +106,6 @@ export type VoidSchemaOptions = {
   readonly relation?: boolean
   /** The tables another module declares, which the schema imports where it would declare them. */
   readonly external?: ExternalTables
-}
-
-// A schema's text has a block, and a line break; a path has neither. What a path fails with is
-// said without the command line's hint, which names a flag the caller has none of.
-function schemaFiles(schema: string) {
-  return /[{\n]/u.test(schema)
-    ? Effect.succeed<readonly SchemaFile[]>([{ path: 'schema.prisma', content: schema }])
-    : readSchemaFiles(path.resolve(schema)).pipe(
-        Effect.mapError(
-          (error) => new SchemaFileError({ message: error.message.split('\n')[0] ?? '' }),
-        ),
-      )
 }
 
 /**

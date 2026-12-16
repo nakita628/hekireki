@@ -392,6 +392,25 @@ generator ER {
 }
 ```
 
+`hekireki/er` exports the generator as a function, for a tool that writes the diagram without
+`prisma generate`. `schema` is the path of the schema file or of a directory of `.prisma` files, or
+the schema's text, and `format` one of the extensions `outputs` takes. The promise resolves to what
+the file would hold, the text of `md`, `dbml` and `svg` and the bytes of `png`, and writes nothing;
+it rejects with what Prisma says of a schema it refuses, and for an option the format does not
+read.
+
+```ts
+import { erDiagram } from 'hekireki/er'
+
+const mermaid = await erDiagram({ schema: 'prisma/schema.prisma', format: 'md' })
+const svg = await erDiagram({
+  schema: 'prisma/schema.prisma',
+  format: 'svg',
+  theme: 'light',
+  wireStyle: 'orthogonal',
+})
+```
+
 `hekireki-atlas` writes the tables as Prisma Migrate makes them, so `atlas schema diff` against a
 database Prisma made has nothing to change. `hekireki-openapi` writes them as the
 `components.schemas` Atlas's template writes, `///` comments as descriptions; with `paths`, each
@@ -422,6 +441,23 @@ generator Docs {
 
 [example/generated/docs](https://github.com/nakita628/hekireki/tree/main/example/generated/docs)
 is such a directory.
+
+`hekireki/docs` exports the generator as a function, for a tool that writes the docs without
+`prisma generate`. It takes `schema` as `erDiagram` does and the options of the generator block, and resolves to the files of the directory, each with its path
+from it (`README.md`, `er.svg`, `tables/<Model>.svg`) and what it holds. Nothing is written and
+nothing removed: the caller picks the directory, and can leave a file that has not changed alone.
+
+```ts
+import { schemaDocs } from 'hekireki/docs'
+
+const files = await schemaDocs({
+  schema: 'prisma/schema.prisma',
+  theme: 'light',
+  wireStyle: 'curved',
+  client: 'drizzle',
+})
+// readonly { path: string; content: string | Uint8Array }[]
+```
 
 Every generator keeps Prisma's names: a model or field without `@map` keeps the name it has in the
 schema, and each ORM is told so where its own convention would say otherwise. Active Record and Ecto

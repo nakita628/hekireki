@@ -7,6 +7,8 @@ export default defineConfig({
     entry: {
       index: './src/index.ts',
       void: './src/void.ts',
+      er: './src/er.ts',
+      docs: './src/docs.ts',
       'bin/hekireki': './src/bin/hekireki.ts',
       'bin/atlas': './src/bin/atlas.ts',
       'bin/zod': './src/bin/zod.ts',
