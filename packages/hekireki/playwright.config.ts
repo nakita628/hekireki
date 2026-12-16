@@ -6,10 +6,12 @@ import { BASE_URL } from './e2e/workspace.js'
 // dist/web and edits a throwaway workspace, so a run never touches the fixtures or a real project.
 
 const CI = (process.env.CI ?? '') !== ''
+// `pnpm readme:shots` takes the pictures of the README (e2e/readme.shots.ts) in place of the suite.
+const README_SHOTS = (process.env.README_SHOTS ?? '') !== ''
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: '**/*.test.ts',
+  testMatch: README_SHOTS ? '**/readme.shots.ts' : '**/*.test.ts',
   // The Migrate page is not shipped for now (the route and the sidebar link are commented out),
   // so the suite that drives it is left out. Delete this line when the page comes back.
   testIgnore: '**/migrate.test.ts',

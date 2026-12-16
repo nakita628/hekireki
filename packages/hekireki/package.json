@@ -113,6 +113,7 @@
     "test": "vp test",
     "coverage": "vp test --coverage",
     "test:e2e": "pnpm build && playwright test",
+    "readme:shots": "pnpm build && README_SHOTS=1 playwright test",
     "studio:dev": "vp dev -c vite.studio.config.ts",
     "deps": "rm -rf node_modules && pnpm install",
     "studio:api": "hono-takibi",

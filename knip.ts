@@ -16,6 +16,8 @@ const config: KnipConfig = {
     'atlas',
     'composer',
     'elixir',
+    // e2e/readme.shots.ts turns the videos of Studio into the GIFs of the README with it.
+    'ffmpeg',
     'go',
     'gofmt',
     'gradle',
@@ -55,6 +57,8 @@ const config: KnipConfig = {
         'hono-takibi.config.ts',
         'typespeclint.config.ts',
         'e2e/fixtures/**/*.prisma',
+        // The pictures of the README, which playwright.config.ts runs for `pnpm readme:shots`.
+        'e2e/readme.shots.ts',
       ],
       // lint/*.d.ts are the declarations of the lint plugins beside them, read by the type
       // checker and imported by nothing.

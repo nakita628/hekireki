@@ -1,3 +1,5 @@
+![img](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/assets/img/hekireki.png)
+
 # Hekireki
 
 **[Hekireki](https://www.npmjs.com/package/hekireki)** reads a [Prisma](https://www.prisma.io/)
@@ -91,6 +93,26 @@ npx hekireki studio
 
 Your schema and database in the browser, on SQLite, PostgreSQL and MySQL. Details:
 [Studio](https://github.com/nakita628/hekireki/blob/main/packages/hekireki/docs/studio.md).
+
+**Browse the rows** of each model: search, add, edit and export them.
+
+![The rows of the User model](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/assets/img/studio-data.png)
+
+**Run SQL** with completion from the schema. The ER diagram marks the tables a statement reads.
+
+![A SELECT typed and run in the SQL console](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/assets/img/studio-sql.gif)
+
+**Try Prisma Client calls** and see the SQL each one sends.
+
+![prisma.user.findMany() typed and run in the Prisma Client playground](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/assets/img/studio-prisma-client.gif)
+
+**Edit the schema** beside its ER diagram, which follows the file as it changes.
+
+![The Prisma schema editor and the ER diagram](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/assets/img/studio-prisma-schema.png)
+
+**Read the docs** of every model: its fields, and an example of each operation.
+
+![The generated docs of the User model](https://raw.githubusercontent.com/nakita628/hekireki/refs/heads/main/assets/img/studio-docs.png)
 
 ## Seed
 
