@@ -8,12 +8,13 @@ import {
   makeM2MJoinTables,
   makeRelations,
   makeTable,
-  resolveDbProvider,
   resolveExportNames,
 } from '../helper/drizzle.js'
 import { partialIndexWhere } from '../prisma/partial-index.js'
 import { relationMaps } from '../prisma/schema-text.js'
 import type { PrismaBlock } from '../prisma/schema-text.js'
+import type { SqlProvider } from '../types/index.js'
+import { dialectOf } from '../utils/index.js'
 
 /**
  * The drizzle schema of a datamodel: its enums, tables and relations. A model named in `views` is
@@ -24,12 +25,12 @@ import type { PrismaBlock } from '../prisma/schema-text.js'
  */
 export function drizzleSchema(
   datamodel: DMMF.Datamodel,
-  provider: 'postgresql' | 'cockroachdb' | 'mysql' | 'sqlite',
+  provider: SqlProvider,
   indexes: readonly DMMF.Index[],
   views: ReadonlySet<string> = new Set(),
   blocks: readonly PrismaBlock[] = [],
 ) {
-  const db = resolveDbProvider(provider)
+  const db = dialectOf(provider)
   const imports = createImports()
   resolveExportNames(imports, datamodel.models, datamodel.enums, db)
   const whereOf = partialIndexWhere(blocks, provider)
@@ -71,11 +72,4 @@ export function drizzleSchema(
     ...tableLinesWithGap,
     ...(relationsLines.length > 0 ? ['', ...relationsLines] : []),
   ].join('\n')
-}
-
-export function parsePrismaProvider(raw: string) {
-  if (raw === 'postgresql' || raw === 'cockroachdb' || raw === 'mysql' || raw === 'sqlite') {
-    return { ok: true, value: raw } as const
-  }
-  return { ok: false, error: `Unsupported provider: ${raw}` } as const
 }

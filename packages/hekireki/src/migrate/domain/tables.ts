@@ -1,6 +1,16 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { backRelation, isJoinSideA } from '../../prisma/model.js'
+import { defaultFunction } from '../../prisma/default.js'
+import { enumMembers } from '../../prisma/enum.js'
+import { uniqueSets } from '../../prisma/key.js'
+import { isForeignKeyField, manyToManyRelations } from '../../prisma/relations.js'
+import {
+  dbNameOf,
+  fieldColumns,
+  idFieldOf,
+  indexByName,
+  scalarFieldsOf,
+} from '../../utils/index.js'
 
 /** The `@default(...)` functions Prisma Client fills in: the column itself has no default. */
 const CLIENT_DEFAULTS = new Set(['uuid', 'cuid', 'nanoid', 'ulid'])
@@ -12,37 +22,24 @@ const CLIENT_DEFAULTS = new Set(['uuid', 'cuid', 'nanoid', 'ulid'])
  * with no default.
  */
 function hasDatabaseDefault(field: DMMF.Field) {
-  const value = field.default
-  if (!field.hasDefaultValue || value === undefined) return false
-  if (Array.isArray(value) || typeof value !== 'object') return true
-  return !('name' in value) || !CLIENT_DEFAULTS.has(value.name)
-}
-
-function columnOf(model: DMMF.Model, field: string) {
-  return model.fields.find((f) => f.name === field)?.dbName ?? field
+  if (!field.hasDefaultValue || field.default === undefined) return false
+  const generated = defaultFunction(field)
+  return generated === null || !CLIENT_DEFAULTS.has(generated.name)
 }
 
 /** The values the database holds for an enum, `@map` applied. */
 function enumValues(enums: readonly DMMF.DatamodelEnum[], type: string) {
   const declared = enums.find((e) => e.name === type)
-  return declared === undefined ? null : declared.values.map((value) => value.dbName ?? value.name)
+  return declared === undefined ? null : declared.values.map((value) => dbNameOf(value))
 }
 
 /** The name of an enum's type in the database, `@@map` applied. */
 function enumType(enums: readonly DMMF.DatamodelEnum[], type: string) {
   const declared = enums.find((e) => e.name === type)
-  return declared === undefined ? null : (declared.dbName ?? declared.name)
+  return declared === undefined ? null : dbNameOf(declared)
 }
 
-/** The members of an enum by Prisma name and by the value the database holds. */
-function enumMembers(enums: readonly DMMF.DatamodelEnum[], type: string) {
-  const declared = enums.find((e) => e.name === type)
-  return declared === undefined
-    ? null
-    : declared.values.map((value) => ({ name: value.name, dbName: value.dbName ?? value.name }))
-}
-
-function fieldColumn(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[]) {
+function expectedColumn(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[]) {
   // Written out rather than inferred: the DMMF names these by types of `@prisma/dmmf`, which a
   // module that only reads the tables cannot name in its declarations.
   const kind: 'scalar' | 'object' | 'enum' | 'unsupported' = field.kind
@@ -50,7 +47,7 @@ function fieldColumn(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[]) {
   const isList: boolean = field.isList
   return {
     field: field.name,
-    column: field.dbName ?? field.name,
+    column: dbNameOf(field),
     type: field.type,
     kind,
     nativeType,
@@ -66,8 +63,7 @@ function fieldColumn(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[]) {
       typeof field.default === 'boolean'
         ? String(field.default)
         : null,
-    defaultFunction:
-      typeof field.default === 'object' && 'name' in field.default ? field.default.name : null,
+    defaultFunction: defaultFunction(field)?.name ?? null,
     updatedAt: field.isUpdatedAt ?? false,
     enumValues: field.kind === 'enum' ? enumValues(enums, field.type) : null,
     enumMembers: field.kind === 'enum' ? enumMembers(enums, field.type) : null,
@@ -76,18 +72,11 @@ function fieldColumn(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[]) {
 }
 
 /** Every unique key of a model, the primary key included: the fields for the report, the columns for the query. */
-function uniqueSets(model: DMMF.Model) {
-  const singles = model.fields
-    .filter((f) => f.kind !== 'object' && (f.isUnique || f.isId))
-    .map((f) => [f.name])
-  const composite = [
-    ...(model.primaryKey === null ? [] : [model.primaryKey.fields]),
-    ...model.uniqueFields,
-  ]
-  const all: readonly (readonly string[])[] = [...singles, ...composite]
-  return [...Map.groupBy(all, (set) => set.join(' ')).values()]
-    .flatMap((same) => same.slice(0, 1))
-    .map((fields) => ({ fields, columns: fields.map((field) => columnOf(model, field)) }))
+function uniqueKeys(model: DMMF.Model) {
+  return uniqueSets(model).map((fields) => ({
+    fields,
+    columns: fieldColumns(model, fields),
+  }))
 }
 
 function makeModelTable(
@@ -96,40 +85,38 @@ function makeModelTable(
   enums: readonly DMMF.DatamodelEnum[],
 ) {
   // A relation field that holds the foreign key: the side `@relation(fields: [...])` is on.
-  const related = model.fields.filter(
-    (f) => f.kind === 'object' && (f.relationFromFields ?? []).length > 0,
-  )
+  const related = model.fields.filter((f) => isForeignKeyField(f))
   const foreignKeys = related.flatMap((f) => {
     const target = modelByName.get(f.type)
     if (target === undefined) return []
     return [
       {
         field: f.name,
-        fromColumns: (f.relationFromFields ?? []).map((field) => columnOf(model, field)),
+        fromColumns: fieldColumns(model, f.relationFromFields),
         toModel: target.name,
-        toTable: target.dbName ?? target.name,
+        toTable: dbNameOf(target),
         toSchema: target.schema ?? null,
-        toColumns: (f.relationToFields ?? []).map((field) => columnOf(target, field)),
+        toColumns: fieldColumns(target, f.relationToFields),
       },
     ]
   })
   const primaryKey =
     model.primaryKey === null
-      ? model.fields.filter((f) => f.isId).map((f) => f.dbName ?? f.name)
-      : model.primaryKey.fields.map((field) => columnOf(model, field))
+      ? model.fields.filter((f) => f.isId).map((f) => dbNameOf(f))
+      : fieldColumns(model, model.primaryKey.fields)
   return {
     model: model.name,
-    table: model.dbName ?? model.name,
+    table: dbNameOf(model),
     schema: model.schema ?? null,
     primaryKey,
-    columns: model.fields.filter((f) => f.kind !== 'object').map((f) => fieldColumn(f, enums)),
-    uniques: uniqueSets(model),
+    columns: scalarFieldsOf(model).map((f) => expectedColumn(f, enums)),
+    uniques: uniqueKeys(model),
     foreignKeys,
   }
 }
 
 function idField(model: DMMF.Model) {
-  return model.fields.find((f) => f.isId) ?? model.fields[0]
+  return idFieldOf(model) ?? model.fields[0]
 }
 
 function joinColumn(model: DMMF.Model, column: 'A' | 'B', enums: readonly DMMF.DatamodelEnum[]) {
@@ -158,7 +145,7 @@ function joinForeignKey(model: DMMF.Model, column: 'A' | 'B') {
     field: column,
     fromColumns: [column],
     toModel: model.name,
-    toTable: model.dbName ?? model.name,
+    toTable: dbNameOf(model),
     toSchema: model.schema ?? null,
     toColumns: [id?.dbName ?? id?.name ?? 'id'],
   }
@@ -166,31 +153,18 @@ function joinForeignKey(model: DMMF.Model, column: 'A' | 'B') {
 
 /** The `_AToB` table Prisma keeps each implicit many-to-many relation in, once per relation. */
 function makeJoinTables(models: readonly DMMF.Model[], enums: readonly DMMF.DatamodelEnum[]) {
-  const modelByName = byName(models)
-  return models.flatMap((model) =>
-    model.fields
-      // A list relation with no foreign key on either side is an implicit many-to-many.
-      .filter((f) => f.kind === 'object' && f.isList && (f.relationFromFields ?? []).length === 0)
-      .flatMap((field) => {
-        const other = modelByName.get(field.type)
-        const inverse = backRelation(field, model, models)
-        if (other === undefined || inverse === undefined || !inverse.isList) return []
-        // Emitted from the side that sorts first; a self relation from its first field.
-        if (!isJoinSideA(field, model, inverse)) return []
-        const name = `_${field.relationName ?? `${model.name}To${other.name}`}`
-        return [
-          {
-            model: name,
-            table: name,
-            schema: model.schema ?? null,
-            primaryKey: ['A', 'B'],
-            columns: [joinColumn(model, 'A', enums), joinColumn(other, 'B', enums)],
-            uniques: [{ fields: ['A', 'B'], columns: ['A', 'B'] }],
-            foreignKeys: [joinForeignKey(model, 'A'), joinForeignKey(other, 'B')],
-          },
-        ]
-      }),
-  )
+  return manyToManyRelations(models).map(({ relationName, a, b }) => {
+    const name = `_${relationName}`
+    return {
+      model: name,
+      table: name,
+      schema: a.model.schema ?? null,
+      primaryKey: ['A', 'B'],
+      columns: [joinColumn(a.model, 'A', enums), joinColumn(b.model, 'B', enums)],
+      uniques: [{ fields: ['A', 'B'], columns: ['A', 'B'] }],
+      foreignKeys: [joinForeignKey(a.model, 'A'), joinForeignKey(b.model, 'B')],
+    }
+  })
 }
 
 /**
@@ -202,14 +176,9 @@ function makeJoinTables(models: readonly DMMF.Model[], enums: readonly DMMF.Data
  * columns it is stored in, and the table and columns it points at.
  */
 export function makeExpectedTables(datamodel: DMMF.Datamodel) {
-  const modelByName = byName(datamodel.models)
+  const modelByName = indexByName(datamodel.models)
   return [
     ...datamodel.models.map((model) => makeModelTable(model, modelByName, datamodel.enums)),
     ...makeJoinTables(datamodel.models, datamodel.enums),
   ]
-}
-
-/** The models by name, the first of a name where two share one. */
-function byName(models: readonly DMMF.Model[]) {
-  return new Map(models.toReversed().map((m) => [m.name, m]))
 }

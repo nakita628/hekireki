@@ -1,5 +1,7 @@
 import type { DataField, FieldInput } from 'er-data-react'
 
+import { scalarFieldsOf } from '../../../utils/index.js'
+
 type Field = {
   readonly name: string
   readonly kind: 'scalar' | 'object' | 'enum' | 'unsupported'
@@ -64,7 +66,5 @@ export function dataFields(
   const options = new Map(
     enums.map((value) => [value.name, value.values.map(({ name }) => name)] as const),
   )
-  return model.fields
-    .filter((field) => field.kind !== 'object')
-    .map((field) => dataField(field, key, options))
+  return scalarFieldsOf(model).map((field) => dataField(field, key, options))
 }

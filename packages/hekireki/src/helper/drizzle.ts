@@ -1,24 +1,34 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { docBlockLines, stripAnnotations } from '../annotation/index.js'
-import { tsString } from '../literal/typescript.js'
-import { constraintName, indexPrefix, makeSnakeCase } from '../naming/case.js'
+import { stripAnnotations } from '../annotation/index.js'
+import { constraintName } from '../prisma/constraint.js'
+import { isAutoincrement, isFunctionDefault, takesWriteTime } from '../prisma/default.js'
+import { enumsInUse, storedEnumValue } from '../prisma/enum.js'
+import { INDEX_METHODS, indexPrefix, operatorClassName } from '../prisma/indexes.js'
+import { hasNativeType } from '../prisma/native-type.js'
 import {
   backRelation,
-  fieldColumn,
   implicitJoinTables,
-  isFunctionDefault,
+  implicitRelationName,
+  isForeignKeyField,
   isImplicitManyToMany,
   isJoinSideA,
   referentialActions,
-} from '../prisma/model.js'
-import { INDEX_METHODS, operatorClassName } from '../prisma/postgres.js'
-
-type DbProvider = 'postgresql' | 'mysql' | 'sqlite'
-
-export function resolveDbProvider(provider: 'postgresql' | 'cockroachdb' | 'mysql' | 'sqlite') {
-  return provider === 'cockroachdb' ? 'postgresql' : provider
-}
+} from '../prisma/relations.js'
+import type { Dialect, SqlProvider } from '../types/index.js'
+import {
+  dbNameOf,
+  dialectOf,
+  docBlockLines,
+  fieldColumns,
+  fieldNamesOf,
+  idFieldOf,
+  isScalarField,
+  lowerFirst,
+  makeSnakeCase,
+  relationFieldsOf,
+  tsString,
+} from '../utils/index.js'
 
 // A column with no native type is the one Prisma Migrate makes for the scalar: a Decimal is
 // `decimal(65,30)`, and a String on MySQL `varchar(191)`.
@@ -429,7 +439,7 @@ function addColumnImport(baseExpr: string, imports: DrizzleImports) {
  * @param provider - The provider, PostgreSQL declaring some helpers its own way.
  * @returns The declarations, one per helper.
  */
-export function makeColumnHelpers(imports: DrizzleImports, provider: DbProvider) {
+export function makeColumnHelpers(imports: DrizzleImports, provider: Dialect) {
   const used = Object.keys(COLUMN_HELPERS).filter((name) => imports.helpers.has(name))
   if (used.some((name) => name !== 'utcNow')) imports.core.add('customType')
   return used.map(
@@ -437,7 +447,7 @@ export function makeColumnHelpers(imports: DrizzleImports, provider: DbProvider)
   )
 }
 
-function helperOverrides(target: SchemaTarget, provider: DbProvider) {
+function helperOverrides(target: SchemaTarget, provider: Dialect) {
   if (target === 'void') return VOID_COLUMN_HELPERS
   return provider === 'postgresql' ? PG_COLUMN_HELPERS : {}
 }
@@ -460,13 +470,13 @@ function applyImport(imports: DrizzleImports, req: ImportReq) {
   imports.ext.set(req.pkg, next)
 }
 
-const CORE_MODULE: { readonly [p in DbProvider]: string } = {
+const CORE_MODULE: { readonly [p in Dialect]: string } = {
   postgresql: 'drizzle-orm/pg-core',
   mysql: 'drizzle-orm/mysql-core',
   sqlite: 'drizzle-orm/sqlite-core',
 }
 
-const VOID_CORE_MODULE: { readonly [p in DbProvider]: string } = {
+const VOID_CORE_MODULE: { readonly [p in Dialect]: string } = {
   postgresql: 'void/schema-pg',
   mysql: 'void/schema-mysql',
   sqlite: 'void/schema-d1',
@@ -478,7 +488,7 @@ function byName(a: { readonly name: string }, b: { readonly name: string }) {
   return 0
 }
 
-export function generateImports(imports: DrizzleImports, provider: DbProvider) {
+export function generateImports(imports: DrizzleImports, provider: Dialect) {
   const mod = (imports.target === 'void' ? VOID_CORE_MODULE : CORE_MODULE)[provider]
   // Void has `sql` in `void/db`, beside the client: a Void project does not depend on drizzle-orm.
   const ormModule = imports.target === 'void' ? 'void/db' : 'drizzle-orm'
@@ -510,10 +520,6 @@ function snakeToCamel(name: string) {
   return name.replaceAll(/_+([a-zA-Z0-9])/gu, (_match: string, char: string) => char.toUpperCase())
 }
 
-function resolveTableName(model: DMMF.Model) {
-  return model.dbName ?? model.name
-}
-
 // A name as a camelCase identifier: `users` for @@map("users"), `orderLineItem` for a snake_case
 // table, `todo` for "Todo", `orderItems` for "order-items", and `_2faCodes` for "2fa_codes".
 function camelIdentifier(name: string) {
@@ -521,7 +527,7 @@ function camelIdentifier(name: string) {
     /^_+(?=[\p{ID_Start}$])/u,
     '',
   )
-  const lowered = `${camel.charAt(0).toLowerCase()}${camel.slice(1)}`
+  const lowered = lowerFirst(camel)
   if (lowered === '') return '_'
   return /^[\p{ID_Start}$_]/u.test(lowered) ? lowered : `_${lowered}`
 }
@@ -544,7 +550,7 @@ function functionNames(expressions: readonly string[]) {
   return expressions.flatMap((expression) => /^\w+/u.exec(expression)?.[0] ?? [])
 }
 
-const PROVIDER_EXPORTS: { readonly [p in DbProvider]: readonly string[] } = {
+const PROVIDER_EXPORTS: { readonly [p in Dialect]: readonly string[] } = {
   postgresql: [
     ...functionNames([...Object.values(PG_SCALAR_MAP), ...Object.values(PG_NATIVE_FIXED)]),
     ...Object.values(PG_NATIVE_SIZED).map(([fn]) => fn),
@@ -577,7 +583,7 @@ export function resolveExportNames(
   imports: DrizzleImports,
   models: readonly DMMF.Model[],
   enums: readonly DMMF.DatamodelEnum[],
-  provider: DbProvider,
+  provider: Dialect,
 ) {
   const reserved = new Set([
     ...RESERVED_EXPORTS,
@@ -610,10 +616,7 @@ export function resolveExportNames(
   for (const model of models) {
     const imported = externalExport(model, imports.external)
     if (imported !== undefined) imports.externalModels.add(model.name)
-    imports.names.set(
-      model.name,
-      imported ?? claim(camelIdentifier(resolveTableName(model)), 'Table'),
-    )
+    imports.names.set(model.name, imported ?? claim(camelIdentifier(dbNameOf(model)), 'Table'))
   }
   for (const pair of ownJoinTables(models, imports)) {
     imports.names.set(
@@ -648,16 +651,16 @@ export function resolveExportNames(
 export function tableExportNames(
   models: readonly DMMF.Model[],
   enums: readonly DMMF.DatamodelEnum[],
-  provider: 'postgresql' | 'cockroachdb' | 'mysql' | 'sqlite',
+  provider: SqlProvider,
 ): ReadonlyMap<string, string> {
   const imports = createImports()
-  resolveExportNames(imports, models, enums, resolveDbProvider(provider))
+  resolveExportNames(imports, models, enums, dialectOf(provider))
   return new Map(models.map((model) => [model.name, resolveVarName(model, imports)]))
 }
 
 // The export `external` holds a model's table under, by the table's name in the database.
 function externalExport(model: DMMF.Model, external: ExternalTables | undefined) {
-  const tableName = resolveTableName(model)
+  const tableName = dbNameOf(model)
   return external !== undefined && Object.hasOwn(external.tables, tableName)
     ? external.tables[tableName]
     : undefined
@@ -683,7 +686,7 @@ function ownJoinTables(models: readonly DMMF.Model[], imports: DrizzleImports) {
 
 // The export of a model's table, as resolveExportNames resolved it.
 function resolveVarName(model: DMMF.Model, imports: DrizzleImports) {
-  return imports.names.get(model.name) ?? camelIdentifier(resolveTableName(model))
+  return imports.names.get(model.name) ?? camelIdentifier(dbNameOf(model))
 }
 
 function resolveVarNameByType(
@@ -704,10 +707,6 @@ function referencedVar(type: string, models: readonly DMMF.Model[], imports: Dri
   return name
 }
 
-function isFieldDefault(v: unknown) {
-  return typeof v === 'object' && v !== null && 'name' in v
-}
-
 // The export of an enum, as resolveExportNames resolved it.
 function enumVarName(enumName: string, imports: DrizzleImports) {
   return imports.names.get(`enum:${enumName}`) ?? enumIdentifier(enumName)
@@ -720,26 +719,24 @@ function enumIdentifier(enumName: string) {
 export function makeEnumDeclarations(
   models: readonly DMMF.Model[],
   enums: readonly DMMF.DatamodelEnum[],
-  provider: DbProvider,
+  provider: Dialect,
   imports: DrizzleImports,
 ) {
   if (provider !== 'postgresql') return []
-  const usedEnumNames = new Set(
-    models.flatMap((m) => m.fields.filter((f) => f.kind === 'enum').map((f) => f.type)),
-  )
+  const usedEnumNames = enumsInUse(models)
   return enums
     .filter((e) => usedEnumNames.has(e.name))
     .map((e) => {
       imports.core.add('pgEnum')
-      const values = e.values.map((v) => `'${v.dbName ?? v.name}'`).join(', ')
+      const values = e.values.map((v) => `'${dbNameOf(v)}'`).join(', ')
       return [
         ...docBlockLines(stripAnnotations(e.documentation), ''),
-        `export const ${enumVarName(e.name, imports)} = pgEnum('${e.dbName ?? e.name}', [${values}])`,
+        `export const ${enumVarName(e.name, imports)} = pgEnum('${dbNameOf(e)}', [${values}])`,
       ].join('\n')
     })
 }
 
-const SCALAR_MAP_BY_PROVIDER: { readonly [p in DbProvider]: { readonly [k: string]: string } } = {
+const SCALAR_MAP_BY_PROVIDER: { readonly [p in Dialect]: { readonly [k: string]: string } } = {
   postgresql: PG_SCALAR_MAP,
   mysql: MYSQL_SCALAR_MAP,
   sqlite: SQLITE_SCALAR_MAP,
@@ -753,10 +750,10 @@ function mysqlBitType(field: DMMF.Field) {
   return `bytes({ type: 'bit(${isPresent(length) ? length : 1})' })`
 }
 
-function resolveScalarType(field: DMMF.Field, provider: DbProvider) {
+function resolveScalarType(field: DMMF.Field, provider: Dialect) {
   const bit = provider === 'mysql' ? mysqlBitType(field) : null
   if (bit !== null) return bit
-  if (field.nativeType !== undefined && field.nativeType !== null && provider !== 'sqlite') {
+  if (hasNativeType(field) && provider !== 'sqlite') {
     const [nativeName, nativeArgs] = field.nativeType
     const override =
       provider === 'postgresql'
@@ -769,17 +766,16 @@ function resolveScalarType(field: DMMF.Field, provider: DbProvider) {
 
 function makeColumnExpr(
   field: DMMF.Field,
-  provider: DbProvider,
+  provider: Dialect,
   imports: DrizzleImports,
   enums: readonly DMMF.DatamodelEnum[],
 ) {
-  const colName = field.dbName ?? field.name
-  const isAutoincrement = isFieldDefault(field.default) && field.default.name === 'autoincrement'
+  const colName = dbNameOf(field)
 
   if (field.kind === 'enum') {
     const enumDef = enums.find((e) => e.name === field.type)
     const enumValues =
-      enumDef !== undefined ? enumDef.values.map((v) => `'${v.dbName ?? v.name}'`).join(', ') : ''
+      enumDef !== undefined ? enumDef.values.map((v) => `'${dbNameOf(v)}'`).join(', ') : ''
     if (provider === 'postgresql') {
       // References the top-level declaration from makeEnumDeclarations: an
       // inline pgEnum(...) per column is invisible to drizzle-kit, so the
@@ -794,7 +790,7 @@ function makeColumnExpr(
     return `text('${colName}', { enum: [${enumValues}] })`
   }
 
-  if (isAutoincrement && provider === 'postgresql') {
+  if (isAutoincrement(field) && provider === 'postgresql') {
     if (field.type === 'BigInt') {
       imports.core.add('bigserial')
       return `bigserial('${colName}', { mode: 'bigint' })`
@@ -835,7 +831,7 @@ const NO_DEFAULT: DefaultChain = { chain: '', imports: [] }
 // there is none: CURRENT_TIMESTAMP writes `2030-01-01 09:00:00`, not Prisma's form.
 // Elsewhere it is Prisma's CURRENT_TIMESTAMP, at the column's precision on MySQL, which
 // refuses any other; `defaultNow()` is not on a customType column.
-function nowDefaultChain(field: DMMF.Field, provider: DbProvider): DefaultChain {
+function nowDefaultChain(field: DMMF.Field, provider: Dialect): DefaultChain {
   if (provider === 'sqlite') return { chain: '.$defaultFn(utcNow)', imports: [] }
   const fsp = provider === 'mysql' ? mysqlNowPrecision(field) : '0'
   return {
@@ -845,9 +841,7 @@ function nowDefaultChain(field: DMMF.Field, provider: DbProvider): DefaultChain 
 }
 
 function mysqlNowPrecision(field: DMMF.Field) {
-  return field.nativeType !== undefined && field.nativeType !== null
-    ? (field.nativeType[1][0] ?? '0')
-    : '3'
+  return hasNativeType(field) ? (field.nativeType[1][0] ?? '0') : '3'
 }
 
 function uuidDefaultChain(version: string | number | undefined): DefaultChain {
@@ -874,7 +868,7 @@ function cuidDefaultChain(version: string | number | undefined): DefaultChain {
 function functionDefaultChain(
   dflt: { readonly name: string; readonly args: readonly (string | number)[] },
   field: DMMF.Field,
-  provider: DbProvider,
+  provider: Dialect,
 ): DefaultChain {
   switch (dflt.name) {
     // CockroachDB's counter on an Int, which Prisma makes `GENERATED BY DEFAULT AS IDENTITY`.
@@ -909,7 +903,7 @@ function functionDefaultChain(
 }
 
 // A Bytes default is base64 in the DMMF, and the column's literal in the table.
-function bytesLiteral(base64: string, provider: DbProvider) {
+function bytesLiteral(base64: string, provider: Dialect) {
   const hex = Buffer.from(base64, 'base64').toString('hex')
   if (provider === 'postgresql') return `decode('${hex}', 'hex')`
   if (provider === 'mysql') return `0x${hex}`
@@ -922,7 +916,7 @@ function bytesLiteral(base64: string, provider: DbProvider) {
 // default must stay out of the schema snapshot as a bigint value:
 // drizzle-kit serializes snapshots with JSON.stringify, which throws on
 // bigint, so emit it as a raw SQL DDL literal instead of `${dflt}n`.
-function stringDefaultChain(dflt: string, fieldType: string, provider: DbProvider): DefaultChain {
+function stringDefaultChain(dflt: string, fieldType: string, provider: Dialect): DefaultChain {
   if (fieldType === 'BigInt') return { chain: `.default(sql\`${dflt}\`)`, imports: [SQL_IMPORT] }
   if (fieldType === 'DateTime') {
     // SQLite's column is the `utcDateTime` text, whose default drizzle-kit takes only as SQL:
@@ -943,11 +937,7 @@ function stringDefaultChain(dflt: string, fieldType: string, provider: DbProvide
 // A Boolean default on MySQL's BIT is the bit literal MySQL reads back (b'1'): drizzle-kit writes
 // true, which a push would alter again. A Bytes one stays 0x..., the expression Prisma writes and
 // MySQL keeps as given.
-function bitDefaultChain(
-  dflt: unknown,
-  field: DMMF.Field,
-  provider: DbProvider,
-): DefaultChain | null {
+function bitDefaultChain(dflt: unknown, field: DMMF.Field, provider: Dialect): DefaultChain | null {
   if (provider !== 'mysql' || field.nativeType?.[0] !== 'Bit') return null
   if (typeof dflt === 'boolean') {
     return { chain: `.default(sql\`b'${dflt ? 1 : 0}'\`)`, imports: [SQL_IMPORT] }
@@ -957,7 +947,7 @@ function bitDefaultChain(
 
 function resolveDefaultValue(
   field: DMMF.Field,
-  provider: DbProvider,
+  provider: Dialect,
   enums: readonly DMMF.DatamodelEnum[],
 ): DefaultChain {
   const dflt = field.default
@@ -966,9 +956,11 @@ function resolveDefaultValue(
   // An enum default arrives as the Prisma-level value name; the column stores
   // the @map-ped database value.
   if (field.kind === 'enum' && typeof dflt === 'string') {
-    const enumDef = enums.find((e) => e.name === field.type)
-    const value = enumDef?.values.find((v) => v.name === dflt)
-    return { chain: `.default(${tsString(value?.dbName ?? dflt)})`, imports: [] }
+    const stored = storedEnumValue(
+      enums.find((e) => e.name === field.type),
+      dflt,
+    )
+    return { chain: `.default(${tsString(stored)})`, imports: [] }
   }
   // A scalar-list default is a JSON-compatible array; emit it as a TS array
   // literal.
@@ -990,7 +982,7 @@ function resolveDefaultValue(
 
 function makeDefaultChain(
   field: DMMF.Field,
-  provider: DbProvider,
+  provider: Dialect,
   imports: DrizzleImports,
   enums: readonly DMMF.DatamodelEnum[],
 ) {
@@ -1009,12 +1001,8 @@ const PRISMA_ACTION_MAP: { [k: string]: string } = {
   SetDefault: 'set default',
 }
 
-function arrayChain(field: DMMF.Field, provider: DbProvider) {
-  return field.isList &&
-    (field.kind === 'scalar' || field.kind === 'enum') &&
-    provider === 'postgresql'
-    ? '.array()'
-    : ''
+function arrayChain(field: DMMF.Field, provider: Dialect) {
+  return field.isList && isScalarField(field) && provider === 'postgresql' ? '.array()' : ''
 }
 
 /**
@@ -1025,7 +1013,7 @@ function arrayChain(field: DMMF.Field, provider: DbProvider) {
  * drizzle-kit leaves NOT NULL off any single key whose SQL type is an integer, so it is a rowid
  * either way.
  */
-function isNullableSqliteKey(field: DMMF.Field, model: DMMF.Model, provider: DbProvider) {
+function isNullableSqliteKey(field: DMMF.Field, model: DMMF.Model, provider: Dialect) {
   return (
     provider === 'sqlite' &&
     field.isId &&
@@ -1041,59 +1029,52 @@ function isNullableSqliteKey(field: DMMF.Field, model: DMMF.Model, provider: DbP
 function notNullChain(
   field: DMMF.Field,
   model: DMMF.Model,
-  isAutoincrement: boolean,
-  provider: DbProvider,
+  increments: boolean,
+  provider: Dialect,
 ) {
   return field.isRequired &&
     !field.isList &&
     (!field.isId || isNullableSqliteKey(field, model, provider)) &&
-    !(isAutoincrement && provider === 'postgresql')
+    !(increments && provider === 'postgresql')
     ? '.notNull()'
     : ''
 }
 
 // SQLite counts only an INTEGER key, and Prisma makes a BigInt key BIGINT: none to ask for.
-function primaryKeyChain(field: DMMF.Field, isAutoincrement: boolean, provider: DbProvider) {
-  return isAutoincrement && provider === 'sqlite' && field.type !== 'BigInt'
+function primaryKeyChain(field: DMMF.Field, increments: boolean, provider: Dialect) {
+  return increments && provider === 'sqlite' && field.type !== 'BigInt'
     ? '.primaryKey({ autoIncrement: true })'
     : '.primaryKey()'
 }
 
-function autoincrementChain(provider: DbProvider) {
+function autoincrementChain(provider: Dialect) {
   return provider === 'mysql' ? '.autoincrement()' : ''
 }
 
 function makeColumn(
   field: DMMF.Field,
   model: DMMF.Model,
-  provider: DbProvider,
+  provider: Dialect,
   imports: DrizzleImports,
   enums: readonly DMMF.DatamodelEnum[],
 ) {
   if (field.kind === 'object') return null
   if (field.kind === 'unsupported') return `// unsupported type: ${field.name}`
 
-  const isAutoincrement = isFieldDefault(field.default) && field.default.name === 'autoincrement'
+  const increments = isAutoincrement(field)
   const hasCompositePK = model.primaryKey !== null
   const colExpr = makeColumnExpr(field, provider, imports, enums)
-  if (
-    field.isUpdatedAt === true ||
-    (isFieldDefault(field.default) && field.default.name === 'now')
-  ) {
-    imports.helpers.add('utcNow')
-  }
+  if (takesWriteTime(field)) imports.helpers.add('utcNow')
 
   const chain = [
     // .array() must wrap the base column before any modifier: chained after
     // .notNull() it produces a nullable array column (string[] | null).
     arrayChain(field, provider),
     field.isId && !hasCompositePK && !isNullableSqliteKey(field, model, provider)
-      ? primaryKeyChain(field, isAutoincrement, provider)
+      ? primaryKeyChain(field, increments, provider)
       : '',
-    notNullChain(field, model, isAutoincrement, provider),
-    isAutoincrement
-      ? autoincrementChain(provider)
-      : makeDefaultChain(field, provider, imports, enums),
+    notNullChain(field, model, increments, provider),
+    increments ? autoincrementChain(provider) : makeDefaultChain(field, provider, imports, enums),
     // Prisma Client sets @updatedAt on create and on every update, and the table has no default
     // for it: drizzle calls this on an insert as well, where the column has no other default.
     field.isUpdatedAt === true ? '.$onUpdate(utcNow)' : '',
@@ -1110,7 +1091,7 @@ function makeColumn(
 function makeTableConstraints(
   model: DMMF.Model,
   models: readonly DMMF.Model[],
-  provider: DbProvider,
+  provider: Dialect,
   imports: DrizzleImports,
   indexes: readonly DMMF.Index[],
   tableName: string,
@@ -1132,7 +1113,7 @@ function makeTableConstraints(
 
   // DMMF leaves an `@ignore` field out of the model, but not out of an index that lists it: the
   // table has no column for such an index to name, so it is left out with the field.
-  const fieldNames = new Set(model.fields.map((field) => field.name))
+  const fieldNames = new Set(fieldNamesOf(model))
   // The columns of this model each relation pointing at it references, as `a,b`.
   const referencedKeys = new Set(
     models.flatMap((m) =>
@@ -1155,7 +1136,7 @@ function makeTableConstraints(
         idx.dbName ??
         constraintName(
           tableName,
-          idx.fields.map((f) => fieldColumn(model, f.name)),
+          fieldColumns(model, fieldNamesOf(idx)),
           idx.type === 'unique' ? 'key' : 'idx',
           provider,
         )
@@ -1169,7 +1150,7 @@ function makeTableConstraints(
       const referenced =
         provider !== 'sqlite' &&
         where === undefined &&
-        referencedKeys.has(idx.fields.map((field) => field.name).join(','))
+        referencedKeys.has(fieldNamesOf(idx).join(','))
       const make = indexMaker(idx.type, referenced)
       imports.core.add(make)
       // A column a unique constraint names has no order, and a constraint is what a relation needs
@@ -1202,20 +1183,17 @@ function makeTableConstraints(
     })
 
   // A view cannot be referenced: Prisma Migrate makes no foreign key for a relation to one.
-  const foreignKeys = model.fields.filter((f) => isForeignKey(f) && !views.has(f.type))
+  const foreignKeys = model.fields
+    .filter((f) => isForeignKeyField(f))
+    .filter((f) => !views.has(f.type))
   const fkLines = foreignKeys.map((f) => {
     imports.core.add('foreignKey')
     // A relation of a model to itself reads its own columns from the table it is given.
     const target = f.type === model.name ? 'table' : referencedVar(f.type, models, imports)
-    const from = f.relationFromFields ?? []
+    const from = f.relationFromFields
     const name =
       foreignKeyNames.get(`${model.name}.${f.name}`) ??
-      constraintName(
-        tableName,
-        from.map((c) => fieldColumn(model, c)),
-        'fkey',
-        provider,
-      )
+      constraintName(tableName, fieldColumns(model, from), 'fkey', provider)
     const { onDelete, onUpdate } = referentialActions(f)
     return `foreignKey({ name: ${tsString(name)}, columns: [${from.map((c) => `table.${c}`).join(', ')}], foreignColumns: [${(f.relationToFields ?? []).map((c) => `${target}.${c}`).join(', ')}] }).onDelete('${PRISMA_ACTION_MAP[onDelete] ?? 'no action'}').onUpdate('${PRISMA_ACTION_MAP[onUpdate] ?? 'no action'}')`
   })
@@ -1242,15 +1220,6 @@ function indexMaker(type: DMMF.Index['type'], referenced: boolean) {
   return referenced ? 'unique' : 'uniqueIndex'
 }
 
-function isForeignKey(field: DMMF.Field) {
-  return (
-    field.kind === 'object' &&
-    field.relationFromFields !== undefined &&
-    field.relationFromFields.length > 0 &&
-    field.relationToFields !== undefined
-  )
-}
-
 // Whether the model's foreign keys lead, through other tables', back to it. A table's callback that
 // names another table makes the table's type wait on that table's, so on such a cycle TypeScript
 // cannot infer any of them (TS7022) unless the callback states what it returns. A table another
@@ -1263,7 +1232,7 @@ function isOnForeignKeyCycle(
   const targets = (name: string) =>
     ownModels(models, imports)
       .find((m) => m.name === name)
-      ?.fields.filter((f) => isForeignKey(f) && f.type !== name)
+      ?.fields.filter((f) => isForeignKeyField(f) && f.type !== name)
       .map((f) => f.type) ?? []
   const reaches = (from: readonly string[], seen: ReadonlySet<string>): boolean => {
     if (from.includes(model.name)) return true
@@ -1276,19 +1245,19 @@ function isOnForeignKeyCycle(
   return reaches(first, new Set(first))
 }
 
-const TABLE_FUNC: { readonly [p in DbProvider]: string } = {
+const TABLE_FUNC: { readonly [p in Dialect]: string } = {
   postgresql: 'pgTable',
   mysql: 'mysqlTable',
   sqlite: 'sqliteTable',
 }
 
-const EXTRA_CONFIG_TYPE: { readonly [p in DbProvider]: string } = {
+const EXTRA_CONFIG_TYPE: { readonly [p in Dialect]: string } = {
   postgresql: 'PgTableExtraConfigValue',
   mysql: 'MySqlTableExtraConfigValue',
   sqlite: 'SQLiteTableExtraConfigValue',
 }
 
-const VIEW_FUNC: { readonly [p in DbProvider]: string } = {
+const VIEW_FUNC: { readonly [p in Dialect]: string } = {
   postgresql: 'pgView',
   mysql: 'mysqlView',
   sqlite: 'sqliteView',
@@ -1298,7 +1267,7 @@ const VIEW_FUNC: { readonly [p in DbProvider]: string } = {
 // has no key, default, index or foreign key of its own.
 function makeViewColumn(
   field: DMMF.Field,
-  provider: DbProvider,
+  provider: Dialect,
   imports: DrizzleImports,
   enums: readonly DMMF.DatamodelEnum[],
 ) {
@@ -1333,7 +1302,7 @@ function columnMap(entries: readonly ColumnEntry[]) {
 export function makeTable(
   model: DMMF.Model,
   models: readonly DMMF.Model[],
-  provider: DbProvider,
+  provider: Dialect,
   imports: DrizzleImports,
   enums: readonly DMMF.DatamodelEnum[],
   indexes: readonly DMMF.Index[],
@@ -1342,7 +1311,7 @@ export function makeTable(
   foreignKeyNames: ReadonlyMap<string, string> = new Map(),
 ) {
   const varName = resolveVarName(model, imports)
-  const tableName = resolveTableName(model)
+  const tableName = dbNameOf(model)
   const modelDoc = docBlockLines(stripAnnotations(model.documentation), '')
   if (views.has(model.name)) {
     const viewFunc = VIEW_FUNC[provider]
@@ -1413,10 +1382,10 @@ function pkColumnExpr(
   modelName: string,
   colName: string,
   models: readonly DMMF.Model[],
-  provider: DbProvider,
+  provider: Dialect,
   imports: DrizzleImports,
 ) {
-  const pkField = models.find((m) => m.name === modelName)?.fields.find((f) => f.isId)
+  const pkField = idFieldOf(models.find((m) => m.name === modelName))
   const baseExpr = pkField !== undefined ? resolveScalarType(pkField, provider) : 'text()'
   addColumnImport(baseExpr, imports)
   return withColumnName(baseExpr, colName)
@@ -1428,7 +1397,7 @@ function pkColumnExpr(
 // `_<relationName>_AB_unique`, as Prisma Migrate makes it.
 export function makeM2MJoinTables(
   models: readonly DMMF.Model[],
-  provider: DbProvider,
+  provider: Dialect,
   imports: DrizzleImports,
 ) {
   const tableFunc = TABLE_FUNC[provider]
@@ -1467,7 +1436,7 @@ export function makeM2MJoinTables(
 
 function uncapitalizeName(name: string) {
   const camel = snakeToCamel(makeSnakeCase(name))
-  return camel.charAt(0).toLowerCase() + camel.slice(1)
+  return lowerFirst(camel)
 }
 
 // `r.posts.authorId` for one column, `[r.stock.country, r.stock.code]` for a composite key.
@@ -1477,7 +1446,14 @@ function columnRefs(tableVar: string, columns: readonly string[]) {
 }
 
 function keyName(modelName: string, models: readonly DMMF.Model[]) {
-  return models.find((m) => m.name === modelName)?.fields.find((f) => f.isId)?.name ?? 'id'
+  return idFieldOf(models.find((m) => m.name === modelName))?.name ?? 'id'
+}
+
+// The fields a foreign key references: those `@relation` names, else the id Prisma takes.
+function referencedNames(field: DMMF.Field) {
+  return field.relationToFields !== undefined && field.relationToFields.length > 0
+    ? field.relationToFields
+    : ['id']
 }
 
 // `r.many.posts()` with nothing to say, `r.one.users({ from: ..., to: ... })` otherwise.
@@ -1503,9 +1479,7 @@ function manyToManyOptions(
 ) {
   const targetVar = resolveVarNameByType(field.type, models, imports)
   const modelVar = resolveVarName(model, imports)
-  const [left, right] =
-    model.name < field.type ? [model.name, field.type] : [field.type, model.name]
-  const joinVar = joinVarName(field.relationName ?? `${left}To${right}`, imports)
+  const joinVar = joinVarName(implicitRelationName(field, model), imports)
   const inverse = backRelation(field, model, models)
   // A self-relation's end reads the rows that hold its own key: column A for the end on side A.
   const [own, other] =
@@ -1534,11 +1508,8 @@ function makeRelationField(
   const modelVar = resolveVarName(model, imports)
   const alias = relationAlias(field, relFields)
 
-  if (field.relationFromFields !== undefined && field.relationFromFields.length > 0) {
-    const toFields =
-      field.relationToFields !== undefined && field.relationToFields.length > 0
-        ? field.relationToFields
-        : ['id']
+  if (isForeignKeyField(field)) {
+    const toFields = referencedNames(field)
     return `${field.name}: r.one.${targetVar}${call([
       `from: ${columnRefs(modelVar, field.relationFromFields)}`,
       `to: ${columnRefs(targetVar, toFields)}`,
@@ -1555,11 +1526,8 @@ function makeRelationField(
   }
 
   const inverse = backRelation(field, model, models)
-  if (inverse?.relationFromFields !== undefined && inverse.relationFromFields.length > 0) {
-    const fromFields =
-      inverse.relationToFields !== undefined && inverse.relationToFields.length > 0
-        ? inverse.relationToFields
-        : ['id']
+  if (inverse !== undefined && isForeignKeyField(inverse)) {
+    const fromFields = referencedNames(inverse)
     return `${field.name}: r.one.${targetVar}${call([
       `from: ${columnRefs(modelVar, fromFields)}`,
       `to: ${columnRefs(targetVar, inverse.relationFromFields)}`,
@@ -1594,7 +1562,7 @@ export function makeRelations(models: readonly DMMF.Model[], imports: DrizzleImp
   ]
   const entries = [
     ...modelsWithRels.map((model) => {
-      const relFields = model.fields.filter((f) => f.kind === 'object')
+      const relFields = relationFieldsOf(model)
       const fieldLines = relFields
         .map((field) => makeRelationField(field, model, models, relFields, imports))
         .join(', ')
@@ -1666,11 +1634,8 @@ function makeTableRelationField(
   const modelVar = resolveVarName(model, imports)
   const name = relationNameOption(field, relFields)
 
-  if (field.relationFromFields !== undefined && field.relationFromFields.length > 0) {
-    const toFields =
-      field.relationToFields !== undefined && field.relationToFields.length > 0
-        ? field.relationToFields
-        : ['id']
+  if (isForeignKeyField(field)) {
+    const toFields = referencedNames(field)
     return tableRelation(field.name, 'one', targetVar, [
       `fields: [${field.relationFromFields.map((column) => `${modelVar}.${column}`).join(', ')}]`,
       `references: [${toFields.map((column) => `${targetVar}.${column}`).join(', ')}]`,
@@ -1709,9 +1674,7 @@ function joinedRelation(
   models: readonly DMMF.Model[],
   imports: DrizzleImports,
 ): TableRelation {
-  const [left, right] =
-    model.name < field.type ? [model.name, field.type] : [field.type, model.name]
-  const relationName = field.relationName ?? `${left}To${right}`
+  const relationName = implicitRelationName(field, model)
   const inverse = backRelation(field, model, models)
   const own = inverse !== undefined && isJoinSideA(field, model, inverse) ? 'A' : 'B'
   return tableRelation(field.name, 'many', joinVarName(relationName, imports), [
@@ -1731,7 +1694,7 @@ function isPairedRelation(
 ) {
   return (
     !imports.externalModels.has(field.type) ||
-    (field.relationFromFields !== undefined && field.relationFromFields.length > 0) ||
+    isForeignKeyField(field) ||
     isImplicitManyToMany(field, model, models)
   )
 }

@@ -1,6 +1,7 @@
 import type { Dialect } from '../../../database/url.js'
 import type { SeedValue } from '../../../seed/config.js'
 import { renderLiteral } from '../../../seed/sql.js'
+import { isObject } from '../../../utils/index.js'
 import type { makeExpectedTables } from '../tables.js'
 
 /**
@@ -43,9 +44,7 @@ export function caseMap(
 }
 
 function isSql(value: unknown): value is { readonly sql: string } {
-  return (
-    typeof value === 'object' && value !== null && 'sql' in value && typeof value.sql === 'string'
-  )
+  return isObject(value) && 'sql' in value && typeof value.sql === 'string'
 }
 
 /**

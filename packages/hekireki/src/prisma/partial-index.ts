@@ -1,12 +1,13 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { sqlString } from './postgres.js'
+import { dbNameOf, fieldNamesOf, indexByName, quotedName, sqlString } from '../utils/index.js'
 import { PRISMA_STRING, prismaString } from './schema-text.js'
 import type { PrismaBlock } from './schema-text.js'
 
 // The `where` of a partial index (the `partialIndexes` preview feature), which DMMF drops: read off
 // the schema's text, and written as the SQL Prisma Migrate writes for it.
 
+/** The tokens of an attribute as the schema writes it: a string, a bracket or separator, or a word. */
 export const ATTRIBUTE_TOKEN = new RegExp(
   String.raw`${PRISMA_STRING}|[()[\]{}:,]|[^\s()[\]{}:,"]+`,
   'gu',
@@ -41,7 +42,7 @@ function commaSeparated(tokens: readonly string[]) {
     .filter((part) => part.length > 0)
 }
 
-// An attribute's arguments: `name: value` by name, a positional one under ''.
+/** An attribute's arguments, as tokens: `name: value` by name, a positional one under ''. */
 export function attributeArguments(tokens: readonly string[]) {
   return new Map(
     commaSeparated(tokens).map((part) => (part[1] === ':' ? [part[0], part.slice(2)] : ['', part])),
@@ -94,6 +95,22 @@ function conditionKey(
   return JSON.stringify([model, unique, dbName ?? null, fields])
 }
 
+// The index a line of a model declares, with its attribute's arguments: an `@@index` or `@@unique` on
+// a line of its own, or a field's `@unique(...)`; null for any other line.
+function declaredIndex(line: string) {
+  const tokens = Array.from(line.matchAll(ATTRIBUTE_TOKEN), ([token]) => token)
+  const [first = ''] = tokens
+  const isBlockLevel = first === '@@index' || first === '@@unique'
+  const attribute = isBlockLevel ? 0 : tokens.indexOf('@unique', 1)
+  if (attribute === -1 || tokens[attribute + 1] !== '(') return null
+  const args = attributeArguments(enclosed(tokens, attribute + 1))
+  return {
+    unique: first !== '@@index',
+    fields: isBlockLevel ? blockIndexFields(args) : [first],
+    args,
+  }
+}
+
 /**
  * The `where` of each partial index (the `partialIndexes` preview feature), with what tells the
  * index apart: its model, whether it is unique, its fields and its `map`. DMMF drops it, so it is
@@ -107,24 +124,16 @@ export function indexConditions(blocks: readonly PrismaBlock[]) {
     .filter((block) => block.keyword === 'model')
     .flatMap((block) =>
       block.lines.flatMap((line) => {
-        const tokens = line.match(ATTRIBUTE_TOKEN) ?? []
-        const blockLevel = tokens[0] === '@@index' || tokens[0] === '@@unique'
-        const fieldLevel = tokens.findIndex(
-          (token, index) => index > 0 && token === '@unique' && tokens[index + 1] === '(',
-        )
-        const open = blockLevel ? 1 : fieldLevel + 1
-        if ((!blockLevel && fieldLevel === -1) || tokens[open] !== '(') return []
-        const args = attributeArguments(enclosed(tokens, open))
-        const where = args.get('where')
+        const index = declaredIndex(line)
+        const where = index?.args.get('where')
         const condition = where === undefined ? null : indexCondition(where)
-        if (condition === null) return []
-        const fields = blockLevel ? blockIndexFields(args) : [tokens[0] ?? '']
-        const map = args.get('map')?.[0]
+        if (index === null || condition === null) return []
+        const map = index.args.get('map')?.[0]
         return [
           {
             model: block.name,
-            unique: tokens[0] !== '@@index',
-            fields,
+            unique: index.unique,
+            fields: index.fields,
             dbName: map === undefined ? undefined : prismaString(map),
             condition,
           },
@@ -138,28 +147,22 @@ export function indexConditions(blocks: readonly PrismaBlock[]) {
 // there a Boolean is compared with 1 or 0 and a name is quoted in brackets.
 function conditionSql(model: DMMF.Model, condition: IndexCondition, provider: string | undefined) {
   if (condition.kind === 'raw') return `(${condition.sql})`
-  const sqlServer = provider === 'sqlserver'
-  const byName = new Map(model.fields.map((f) => [f.name, f]))
+  const byName = indexByName(model.fields)
   const terms = condition.terms.map((term) => {
     const field = byName.get(term.field)
-    const column = sqlQuoted(
-      field === undefined ? term.field : (field.dbName ?? field.name),
-      sqlServer,
-    )
+    const column = quotedName(field === undefined ? term.field : dbNameOf(field), provider)
     if (term.value === 'null') return `${column} IS ${term.not ? 'NOT ' : ''}NULL`
-    return `${column} ${term.not ? '!=' : '='} ${conditionValue(term.value, sqlServer)}`
+    return `${column} ${term.not ? '!=' : '='} ${conditionValue(term.value, provider)}`
   })
   return `(${terms.join(' AND ')})`
 }
 
-function conditionValue(value: string, sqlServer: boolean) {
+function conditionValue(value: string, provider: string | undefined) {
   if (value.startsWith('"')) return sqlString(prismaString(value))
-  if (sqlServer && (value === 'true' || value === 'false')) return value === 'true' ? '1' : '0'
+  if (provider === 'sqlserver' && (value === 'true' || value === 'false')) {
+    return value === 'true' ? '1' : '0'
+  }
   return value
-}
-
-function sqlQuoted(name: string, sqlServer: boolean) {
-  return sqlServer ? `[${name.replaceAll(']', ']]')}]` : `"${name.replaceAll('"', '""')}"`
 }
 
 /**
@@ -191,7 +194,7 @@ export function partialIndexWhere(blocks: readonly PrismaBlock[], provider?: str
         model.name,
         index.type === 'unique',
         index.dbName ?? undefined,
-        index.fields.map((f) => f.name),
+        fieldNamesOf(index),
       ),
     )
     return condition === undefined ? undefined : conditionSql(model, condition.condition, provider)
@@ -209,7 +212,7 @@ export function withPlainUniques(
   indexes: readonly DMMF.Index[],
   where: (model: DMMF.Model, index: DMMF.Index) => string | undefined,
 ) {
-  const modelByName = new Map(models.map((m) => [m.name, m]))
+  const modelByName = indexByName(models)
   const unique = new Set(
     indexes
       .filter((i) => i.type === 'unique' && i.isDefinedOnField && i.fields.length === 1)

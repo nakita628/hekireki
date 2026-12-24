@@ -1,3 +1,13 @@
+// What the `///` comments of a schema say: the annotations the generators read, and the prose, which
+// is written into the code as its comments.
+
+/**
+ * The two ends a `/// @relation` line names, and how many rows each has.
+ *
+ * @example
+ * parseRelation('@relation User.id Post.authorId one-to-many')
+ * // { fromModel: 'User', fromField: 'id', toModel: 'Post', toField: 'authorId', type: 'one-to-many' }
+ */
 export function parseRelation(line: string) {
   const match = line.trim().match(/^@relation\s+(\w+)\.(\w+)\s+(\w+)\.(\w+)\s+(\w+-to-\w+)$/u)
   if (match === null) return null
@@ -5,6 +15,13 @@ export function parseRelation(line: string) {
   return { fromModel, fromField, toModel, toField, type }
 }
 
+/**
+ * What reads the annotation of one library off a field's comment: the rest of the first line with the
+ * prefix, or null for a comment without one.
+ *
+ * @example
+ * makeValidationExtractor('@z.')('The address.\n@z.email()') // 'email()'
+ */
 export function makeValidationExtractor(annotationPrefix: `@${string}.`) {
   const escaped = annotationPrefix.replaceAll(/[.*+?^${}()|[\]\\]/gu, '\\$&')
   const regex = new RegExp(`${escaped}(.+?)(?:\\n|$)`, 'u')
@@ -30,31 +47,16 @@ const ANNOTATION_PREFIXES = [
 ] as const
 const ANNOTATION_EXACT = new Set(['@z', '@v', '@a', '@e', '@t', '@j', '@p', '@ar', '@ecto'])
 
+/** Whether a line of a comment is an annotation of one of the generators, and not prose. */
 export function isAnnotationLine(line: string) {
   const trimmed = line.trim()
   return ANNOTATION_PREFIXES.some((p) => trimmed.startsWith(p)) || ANNOTATION_EXACT.has(trimmed)
 }
 
+/** The prose of a comment, its annotations left out; undefined where that leaves nothing. */
 export function stripAnnotations(doc: string | undefined) {
   const result = documentationLines(doc).join('\n').trim()
   return result.length > 0 ? result : undefined
-}
-
-/**
- * The prose of a `///` comment as a JSDoc comment (also KDoc and PHPDoc) at `indent`: no lines
- * when there is none, one line `/** … *\/` for one line of prose, and a block for more. A `*\/` in
- * the text cannot close the comment early.
- *
- * @param text - the prose, as {@link stripAnnotations} returns it
- * @param indent - the indentation of the commented line
- * @returns the lines of the block
- */
-export function docBlockLines(text: string | undefined, indent: string) {
-  if (text === undefined) return []
-  const lines = text.replaceAll('*/', '*\\/').split('\n')
-  if (lines.length === 1) return [`${indent}/** ${lines[0]} */`]
-  const body = lines.map((line) => (line === '' ? `${indent} *` : `${indent} * ${line}`))
-  return [`${indent}/**`, ...body, `${indent} */`]
 }
 
 /** The lines of a doc comment that are prose: annotation lines are dropped. */
@@ -65,6 +67,10 @@ function documentationLines(doc: string | undefined) {
     .filter((line) => !isAnnotationLine(line))
 }
 
+/**
+ * What a model's comment says of a key the schema does not name: `@z.strictObject` refuses it and
+ * `@z.looseObject` lets it through; undefined for a comment that says neither.
+ */
 export function extractObjectType(
   documentation: string | undefined,
   prefix: `@${string}.`,

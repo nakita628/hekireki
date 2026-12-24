@@ -1,4 +1,5 @@
-import { docBlockLines, makeValidationExtractor } from '../annotation/index.js'
+import { makeValidationExtractor } from '../annotation/index.js'
+import { docBlockLines } from '../utils/index.js'
 import { schemaFromFields, validationSchemas } from './validation-schema.js'
 
 export function makeArktypeInfer(modelName: string) {

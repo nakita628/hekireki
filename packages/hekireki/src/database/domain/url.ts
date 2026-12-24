@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import { DIALECT_SCHEMES, LIBSQL_SCHEMES, SECRET_QUERY_PARAMETER } from '../../constants/index.js'
 import type { Dialect, UrlSource } from '../../types/index.js'
+import { dialectOrNull } from '../../utils/index.js'
 
 export type { Dialect, UrlSource } from '../../types/index.js'
 
@@ -113,11 +114,7 @@ export function makeDialect(input: {
   const scheme = input.url.split(':')[0]?.toLowerCase() ?? ''
   const named = DIALECT_OF_SCHEME.get(scheme)
   if (named !== undefined) return named
-  const provider = input.schemaProvider
-  if (provider === 'postgresql' || provider === 'cockroachdb') return 'postgresql'
-  if (provider === 'mysql') return 'mysql'
-  if (provider === 'sqlite') return 'sqlite'
-  return null
+  return dialectOrNull(input.schemaProvider)
 }
 
 /**

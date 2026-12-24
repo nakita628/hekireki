@@ -1,9 +1,33 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { docBlockLines, stripAnnotations } from '../annotation/index.js'
-import { makePascalCase } from '../naming/case.js'
-import type { RelationEnd } from '../prisma/model.js'
-import { fieldColumn, relationEnds } from '../prisma/model.js'
+import { stripAnnotations } from '../annotation/index.js'
+import {
+  dbGeneratedExpression,
+  defaultFunction,
+  isAutoincrement,
+  isNowDefault,
+  isUlidDefault,
+  uuidDefaultVersion,
+} from '../prisma/default.js'
+import { primaryKeyFields } from '../prisma/key.js'
+import type { RelationEnd } from '../prisma/relations.js'
+import { implicitRelationName, relationEnds } from '../prisma/relations.js'
+import {
+  dbNameOf,
+  docBlockLines,
+  fieldColumn,
+  fieldColumns,
+  floatLiteral,
+  indexByName,
+  isIntegerType,
+  isPostgresFamily,
+  isScalarField,
+  makePascalCase,
+  nonNull,
+  relationFieldsOf,
+  scalarFieldsOf,
+  someField,
+} from '../utils/index.js'
 import { ELOQUENT_MODEL_METHODS } from './eloquent-model-methods.js'
 
 export function prismaTypeToEloquentCast(type: string) {
@@ -25,12 +49,6 @@ const BUILDER = 'Illuminate\\Database\\Eloquent\\Builder'
 // A PHP single-quoted string: a backslash and a quote are the only characters it escapes.
 function phpString(value: string) {
   return `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`
-}
-
-// PostgreSQL and CockroachDB are the providers whose column holds a scalar list as an array, and
-// whose driver hands it over as the array's literal (`{a,b}`).
-function hasArrayColumns(provider: string | undefined) {
-  return provider === 'postgresql' || provider === 'cockroachdb'
 }
 
 // What AsPrismaList reads the items of a list as, where they are not strings: the argument of
@@ -63,7 +81,7 @@ function phpValueType(
   provider: string | undefined,
 ) {
   if (field.isList && field.type === 'DateTime') return 'list<\\Carbon\\CarbonInterface>'
-  if (field.isList && !hasArrayColumns(provider)) return 'mixed'
+  if (field.isList && !isPostgresFamily(provider)) return 'mixed'
   if (field.isList && field.kind === 'enum') {
     return `list<${enumNames.has(field.type) ? field.type : 'string'}>`
   }
@@ -86,25 +104,11 @@ function phpPropertyType(
  * unique of required fields (Prisma requires a model without an id to have one). One field is
  * `$primaryKey`; several are named column by column, as Eloquent has no composite key.
  */
-function keyFieldNames(model: DMMF.Model, id: DMMF.Field | undefined): readonly string[] {
-  if (id !== undefined) return [id.name]
-  if (model.primaryKey !== null && model.primaryKey.fields.length > 0) {
-    return model.primaryKey.fields
-  }
-  const requiredFields = new Set(model.fields.filter((f) => f.isRequired).map((f) => f.name))
-  return (
-    [...model.fields.filter((f) => f.isUnique).map((f) => [f.name]), ...model.uniqueFields].find(
-      (names) => names.every((name) => requiredFields.has(name)),
-    ) ?? []
-  )
-}
-
 function modelKey(model: DMMF.Model) {
-  const id = model.fields.find((f) => f.isId)
-  const names = keyFieldNames(model, id)
+  const names = primaryKeyFields(model)
   return {
     field: names.length === 1 ? model.fields.find((f) => f.name === names[0]) : undefined,
-    columns: names.map((name) => fieldColumn(model, name)),
+    columns: fieldColumns(model, names),
   }
 }
 
@@ -185,11 +189,10 @@ function belongsToManyAssociation(
   end: Extract<RelationEnd, { kind: 'manyToMany' }>,
 ) {
   const { field } = end
-  const [left, right] = end.isSideA ? [model.name, field.type] : [field.type, model.name]
   return {
     name: field.name,
     targetModel: field.type,
-    joinTable: `_${field.relationName ?? `${left}To${right}`}`,
+    joinTable: `_${implicitRelationName(field, model)}`,
     foreignPivotKey: end.isSideA ? 'A' : 'B',
     relatedPivotKey: end.isSideA ? 'B' : 'A',
   }
@@ -210,12 +213,8 @@ function ownedAssociation(
   return { name: field.name, targetModel: field.type, foreignKeyColumn, localKeyColumn }
 }
 
-function nonNull<T>(value: T | null) {
-  return value === null ? [] : [value]
-}
-
 function getAssociations(model: DMMF.Model, allModels: readonly DMMF.Model[]) {
-  const modelsByName = new Map(allModels.map((m) => [m.name, m]))
+  const modelsByName = indexByName(allModels)
   const belongsTo: NonNullable<ReturnType<typeof belongsToAssociation>>[] = []
   const hasMany: NonNullable<ReturnType<typeof ownedAssociation>>[] = []
   const hasOne: NonNullable<ReturnType<typeof ownedAssociation>>[] = []
@@ -256,8 +255,8 @@ function findTimestamps(fields: readonly DMMF.Field[]) {
   const exclude = new Set([created?.name, updated?.name].filter((name) => name !== undefined))
 
   return {
-    createdColumn: created !== undefined ? (created.dbName ?? created.name) : null,
-    updatedColumn: updated !== undefined ? (updated.dbName ?? updated.name) : null,
+    createdColumn: created !== undefined ? dbNameOf(created) : null,
+    updatedColumn: updated !== undefined ? dbNameOf(updated) : null,
     exclude,
   }
 }
@@ -269,12 +268,12 @@ function findTimestamps(fields: readonly DMMF.Field[]) {
 // value; Json as its text.
 function enumDefault(field: DMMF.Field, def: unknown, enums: readonly DMMF.DatamodelEnum[]) {
   const member = enums.find((e) => e.name === field.type)?.values.find((v) => v.name === def)
-  return member !== undefined ? phpString(member.dbName ?? member.name) : null
+  return member !== undefined ? phpString(dbNameOf(member)) : null
 }
 
 function numberDefault(field: DMMF.Field, def: number) {
   if (field.type === 'Decimal') return phpString(String(def))
-  return field.type === 'Float' && Number.isInteger(def) ? `${def}.0` : String(def)
+  return field.type === 'Float' ? floatLiteral(def) : String(def)
 }
 
 function dateTimeDefault(field: DMMF.Field, def: string, provider: string | undefined) {
@@ -284,9 +283,7 @@ function dateTimeDefault(field: DMMF.Field, def: string, provider: string | unde
   if (native === 'Time' || native === 'Timetz') return phpString(iso.slice(11, 23))
   if (provider === 'sqlite') return phpString(iso.replace('Z', '+00:00'))
   const naive = iso.slice(0, 23).replace('T', ' ')
-  return phpString(
-    provider === 'postgresql' || provider === 'cockroachdb' ? `${naive}+00:00` : naive,
-  )
+  return phpString(isPostgresFamily(provider) ? `${naive}+00:00` : naive)
 }
 
 function phpDefault(
@@ -690,7 +687,7 @@ class CompositeKeyCollection extends Collection
 // zone elsewhere, as MySQL moves an offset into the session's time zone.
 function dateFormat(provider: string | undefined) {
   if (provider === 'sqlite') return 'Y-m-d\\TH:i:s.vP'
-  if (provider === 'postgresql' || provider === 'cockroachdb') return 'Y-m-d H:i:s.vP'
+  if (isPostgresFamily(provider)) return 'Y-m-d H:i:s.vP'
   return 'Y-m-d H:i:s.v'
 }
 
@@ -710,7 +707,7 @@ function dateFormat(provider: string | undefined) {
  * same way, and on PostgreSQL is told the model's `timestamptz` columns, its ZONED_DATES.
  */
 export function eloquentDatesTrait(namespace: string, provider?: string) {
-  const zoned = provider === 'postgresql' || provider === 'cockroachdb'
+  const zoned = isPostgresFamily(provider)
   return `<?php
 
 namespace ${namespace};
@@ -756,7 +753,7 @@ ${
  * 'UTC'`, as Prisma's own session sees them.
  */
 export function eloquentQueryBuilder(namespace: string, provider?: string) {
-  const zoned = provider === 'postgresql' || provider === 'cockroachdb'
+  const zoned = isPostgresFamily(provider)
   return `<?php
 
 namespace ${namespace};
@@ -844,7 +841,7 @@ class AsPrismaDate implements CastsAttributes
  * (`03:04:05.678`) is that time in UTC.
  */
 export function eloquentTimeCast(namespace: string, provider?: string) {
-  const offset = provider === 'postgresql' || provider === 'cockroachdb' ? '+00:00' : ''
+  const offset = isPostgresFamily(provider) ? '+00:00' : ''
   return `<?php
 
 namespace ${namespace};
@@ -1046,7 +1043,7 @@ function supportClasses(models: readonly DMMF.Model[], provider: string | undefi
     )
       ? [{ name: 'AsPrismaTime', why: 'the cast of @db.Time columns', code: eloquentTimeCast }]
       : []),
-    ...(models.some((model) => model.fields.some((f) => f.type === 'DateTime' && f.isList))
+    ...(someField(models, (f) => f.type === 'DateTime' && f.isList)
       ? [
           {
             name: 'AsPrismaDateList',
@@ -1055,8 +1052,7 @@ function supportClasses(models: readonly DMMF.Model[], provider: string | undefi
           },
         ]
       : []),
-    ...(hasArrayColumns(provider) &&
-    models.some((model) => model.fields.some((f) => listCastOf(f, new Set()) !== null))
+    ...(isPostgresFamily(provider) && someField(models, (f) => listCastOf(f, new Set()) !== null)
       ? [{ name: 'AsPrismaList', why: 'the cast of scalar list columns', code: eloquentListCast }]
       : []),
     ...(fields.some((f) => f.type === 'Bytes')
@@ -1158,15 +1154,15 @@ export function eloquentProblems(
   return [
     ...classProblems,
     ...models.flatMap((model) => {
-      const scalars = model.fields.filter((f) => f.kind !== 'object')
-      const columns = new Set(scalars.map((f) => f.dbName ?? f.name))
-      const relations = model.fields.filter((f) => f.kind === 'object')
+      const scalars = scalarFieldsOf(model)
+      const columns = new Set(scalars.map((f) => dbNameOf(f)))
+      const relations = relationFieldsOf(model)
       return [
         ...scalars
-          .filter((field) => ELOQUENT_MODEL_PROPERTIES.has(field.dbName ?? field.name))
+          .filter((field) => ELOQUENT_MODEL_PROPERTIES.has(dbNameOf(field)))
           .map(
             (field) =>
-              `field ${model.name}.${field.name}: $model->${field.dbName ?? field.name} is a property of Eloquent's Model, not the column; @map the column to another name`,
+              `field ${model.name}.${field.name}: $model->${dbNameOf(field)} is a property of Eloquent's Model, not the column; @map the column to another name`,
           ),
         ...relations
           .filter((field) => ELOQUENT_MODEL_METHODS.has(field.name.toLowerCase()))
@@ -1208,7 +1204,7 @@ export function eloquentEnum(enumDef: DMMF.DatamodelEnum, namespace: string) {
     // case takes an underscore, and the value stays what the database holds.
     ...enumDef.values.map(
       (v) =>
-        `    case ${v.name.toLowerCase() === 'class' ? `${v.name}_` : v.name} = ${phpString(v.dbName ?? v.name)};`,
+        `    case ${v.name.toLowerCase() === 'class' ? `${v.name}_` : v.name} = ${phpString(dbNameOf(v))};`,
     ),
     '}',
   ].join('\n')
@@ -1334,28 +1330,18 @@ type Ref = (fqcn: string) => string
 type Timestamps = ReturnType<typeof findTimestamps>
 type EloquentAssociations = ReturnType<typeof getAssociations>
 
-/** A field's function `@default`, if it has one. */
-function functionDefault(field: DMMF.Field) {
-  const def = field.default
-  return typeof def === 'object' && 'name' in def ? def : undefined
-}
-
 // Laravel 12: HasUuids generates UUIDv7, HasVersion4Uuids generates
 // ordered UUIDv4 (Laravel 11.35+), HasUlids generates ULIDs.
 function uuidTraitOf(idField: DMMF.Field | undefined) {
-  const def = idField === undefined ? undefined : functionDefault(idField)
-  if (def === undefined) return null
-  if (def.name === 'ulid') return 'HasUlids'
-  if (def.name !== 'uuid') return null
-  return 'args' in def && def.args[0] === 7 ? 'HasUuids' : 'HasVersion4Uuids'
+  if (idField === undefined) return null
+  if (isUlidDefault(idField)) return 'HasUlids'
+  const version = uuidDefaultVersion(idField)
+  if (version === null) return null
+  return version === 7 ? 'HasUuids' : 'HasVersion4Uuids'
 }
 
 function isAutoincrementKey(idField: DMMF.Field | undefined) {
-  return (
-    idField !== undefined &&
-    (idField.type === 'Int' || idField.type === 'BigInt') &&
-    functionDefault(idField)?.name === 'autoincrement'
-  )
+  return idField !== undefined && isIntegerType(idField.type) && isAutoincrement(idField)
 }
 
 // A key the database makes from a dbgenerated() default (`gen_random_uuid()`) is known only
@@ -1366,11 +1352,11 @@ function isAutoincrementKey(idField: DMMF.Field | undefined) {
 // CockroachDB's sequence() is an identity column on an Int or BigInt, read back the same way.
 function isReturnedKey(idField: DMMF.Field | undefined, provider: string | undefined) {
   if (idField === undefined) return false
-  const name = functionDefault(idField)?.name
-  const isInteger = idField.type === 'Int' || idField.type === 'BigInt'
+  const name = defaultFunction(idField)?.name
+  const isInteger = isIntegerType(idField.type)
   if (name === 'sequence') return provider === 'cockroachdb' && isInteger
   return (
-    (provider === 'postgresql' || provider === 'cockroachdb') &&
+    isPostgresFamily(provider) &&
     name === 'dbgenerated' &&
     (isInteger || (idField.type === 'String' && idField.nativeType?.[0] === 'Uuid'))
   )
@@ -1383,8 +1369,8 @@ function isReturnedKey(idField: DMMF.Field | undefined, provider: string | undef
 function isTextReturnedKey(idField: DMMF.Field | undefined, provider: string | undefined) {
   return (
     idField !== undefined &&
-    (provider === 'postgresql' || provider === 'cockroachdb') &&
-    functionDefault(idField)?.name === 'dbgenerated' &&
+    isPostgresFamily(provider) &&
+    defaultFunction(idField)?.name === 'dbgenerated' &&
     idField.type === 'String' &&
     idField.nativeType?.[0] !== 'Uuid'
   )
@@ -1446,7 +1432,7 @@ function zonedColumnsConst(model: DMMF.Model, provider: string | undefined) {
   if (provider !== 'postgresql' && provider !== 'cockroachdb') return []
   const zonedColumns = model.fields
     .filter((f) => f.type === 'DateTime' && !f.isList && f.nativeType?.[0] === 'Timestamptz')
-    .map((f) => phpString(f.dbName ?? f.name))
+    .map((f) => phpString(dbNameOf(f)))
   return zonedColumns.length > 0 ? [`    const ZONED_DATES = [${zonedColumns.join(', ')}];`] : []
 }
 
@@ -1459,7 +1445,7 @@ const DATE_LIST_ARGUMENTS: { readonly [nativeType: string]: string } = {
 // The cast of a scalar list other than DateTime[] where the column is an array: AsPrismaList,
 // with what its items read as for its argument, an enum by its class as a field of one is cast.
 function listCastOf(f: DMMF.Field, enumNames: ReadonlySet<string>) {
-  if (!f.isList || f.type === 'DateTime' || (f.kind !== 'scalar' && f.kind !== 'enum')) return null
+  if (!f.isList || f.type === 'DateTime' || !isScalarField(f)) return null
   if (f.kind === 'enum') {
     return enumNames.has(f.type)
       ? `AsPrismaList::class . ':' . ${f.type}::class`
@@ -1484,7 +1470,7 @@ function castOf(f: DMMF.Field, enumNames: ReadonlySet<string>) {
 }
 
 function castEntries(f: DMMF.Field, enumNames: ReadonlySet<string>, provider: string | undefined) {
-  const column = phpString(f.dbName ?? f.name)
+  const column = phpString(dbNameOf(f))
   // A DateTime[] is a list of Carbon, through AsPrismaDateList; its argument is the
   // native type of the items.
   if (f.isList && f.type === 'DateTime') {
@@ -1493,9 +1479,10 @@ function castEntries(f: DMMF.Field, enumNames: ReadonlySet<string>, provider: st
   }
   // Other Prisma scalar lists are native arrays (e.g. text[] on PostgreSQL), not serialized
   // JSON: Laravel's 'array' cast would json_decode/encode and break both reads and writes.
-  // Where the column is an array they go through AsPrismaList, and elsewhere get no cast.
+  // On PostgreSQL and CockroachDB the column is an array, which the driver hands over as the array's
+  // literal (`{a,b}`), so they go through AsPrismaList; elsewhere they get no cast.
   if (f.isList) {
-    const list = hasArrayColumns(provider) ? listCastOf(f, enumNames) : null
+    const list = isPostgresFamily(provider) ? listCastOf(f, enumNames) : null
     return list === null ? [] : [`        ${column} => ${list},`]
   }
   const cast = castOf(f, enumNames)
@@ -1564,7 +1551,7 @@ function propertyBlocks(
   const keyGiven = key.pkColumn !== null && key.pkUuidTrait === null && !key.isAutoincrement
   const fillableColumns = [
     ...(keyGiven ? [key.pkColumn] : []),
-    ...attributeFields.map((f) => f.dbName ?? f.name),
+    ...attributeFields.map((f) => dbNameOf(f)),
   ]
   // A new model carries the schema's literal defaults before it is saved, as it will once
   // the database has filled them. A key's literal default (`@id @default(1)`) is among them:
@@ -1574,7 +1561,7 @@ function propertyBlocks(
     ...attributeFields,
   ].flatMap((f) => {
     const value = phpDefault(f, ctx.enums, ctx.provider)
-    return value === null ? [] : [`        ${phpString(f.dbName ?? f.name)} => ${value},`]
+    return value === null ? [] : [`        ${phpString(dbNameOf(f))} => ${value},`]
   })
   const timestampsDisabled = timestamps.createdColumn === null && timestamps.updatedColumn === null
   const castFields = [
@@ -1584,7 +1571,7 @@ function propertyBlocks(
   return [
     ...(traits.length > 0 ? [traits] : []),
     ...(constLines.length > 0 ? [constLines] : []),
-    [`    protected $table = ${phpString(model.dbName ?? model.name)};`],
+    [`    protected $table = ${phpString(dbNameOf(model))};`],
     ...keyPropertyBlocks(key),
     ...(timestampsDisabled ? [['    public $timestamps = false;']] : []),
     ...listedBlock(
@@ -1601,26 +1588,23 @@ function propertyBlocks(
 
 // A uuid() or ulid() that is not the key, which the traits do not make.
 function madeIdEntries(f: DMMF.Field, ref: Ref) {
-  const def = functionDefault(f)
-  if (f.isList || def === undefined) return []
-  const column = phpString(f.dbName ?? f.name)
-  if (def.name === 'ulid') return [[column, `(string) ${ref(STR)}::ulid()`]]
-  if (def.name !== 'uuid') return []
-  const version = 'args' in def && def.args[0] === 7 ? 'uuid7' : 'orderedUuid'
-  return [[column, `(string) ${ref(STR)}::${version}()`]]
+  if (f.isList) return []
+  const column = phpString(dbNameOf(f))
+  if (isUlidDefault(f)) return [[column, `(string) ${ref(STR)}::ulid()`]]
+  const version = uuidDefaultVersion(f)
+  if (version === null) return []
+  return [[column, `(string) ${ref(STR)}::${version === 7 ? 'uuid7' : 'orderedUuid'}()`]]
 }
 
 // A now(), and a `dbgenerated("CURRENT_TIMESTAMP")`: the table's clock is read in the
 // session's time zone, and a `timestamp` column under Asia/Tokyo would be nine hours off.
 function clockDefaultEntries(f: DMMF.Field) {
-  const def = functionDefault(f)
-  if (f.isList || f.isUpdatedAt === true || def === undefined) return []
+  if (f.isList || f.isUpdatedAt === true) return []
   const clock =
-    def.name === 'now' ||
-    (def.name === 'dbgenerated' &&
-      f.type === 'DateTime' &&
-      /^(current_timestamp(\(\d*\))?|now\(\))$/iu.test(String(def.args[0] ?? '').trim()))
-  return clock ? [[phpString(f.dbName ?? f.name), '$this->freshTimestamp()']] : []
+    isNowDefault(f) ||
+    (f.type === 'DateTime' &&
+      /^(current_timestamp(\(\d*\))?|now\(\))$/iu.test((dbGeneratedExpression(f) ?? '').trim()))
+  return clock ? [[phpString(dbNameOf(f)), '$this->freshTimestamp()']] : []
 }
 
 // Prisma Client writes a ULID in upper case, and HasUlids in lower: the same column would
@@ -1641,13 +1625,12 @@ function timestampsMethod(extraUpdated: readonly DMMF.Field[]) {
     '    public function updateTimestamps()',
     '    {',
     ...extraUpdated.map(
-      (f) =>
-        `        $given${makePascalCase(f.name)} = $this->isDirty(${phpString(f.dbName ?? f.name)});`,
+      (f) => `        $given${makePascalCase(f.name)} = $this->isDirty(${phpString(dbNameOf(f))});`,
     ),
     '        parent::updateTimestamps();',
     ...extraUpdated.flatMap((f) => [
       `        if (! $given${makePascalCase(f.name)}) {`,
-      `            $this->setAttribute(${phpString(f.dbName ?? f.name)}, $this->getAttribute($this->getUpdatedAtColumn()));`,
+      `            $this->setAttribute(${phpString(dbNameOf(f))}, $this->getAttribute($this->getUpdatedAtColumn()));`,
       '        }',
     ]),
     '',
@@ -1745,11 +1728,10 @@ function classDocOf(
   provider: string | undefined,
 ) {
   const propertyTags = model.fields.flatMap((f) => {
-    const text =
-      f.kind === 'scalar' || f.kind === 'enum' ? stripAnnotations(f.documentation) : undefined
+    const text = isScalarField(f) ? stripAnnotations(f.documentation) : undefined
     return text === undefined
       ? []
-      : [`@property ${phpPropertyType(f, enumNames, provider)} $${f.dbName ?? f.name} ${text}`]
+      : [`@property ${phpPropertyType(f, enumNames, provider)} $${dbNameOf(f)} ${text}`]
   })
   return [stripAnnotations(model.documentation), propertyTags.join('\n')]
     .filter((part) => part !== undefined && part !== '')
@@ -1768,7 +1750,7 @@ type EloquentContext = {
 function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
   const { ref } = ctx
   const associations = getAssociations(model, ctx.contextModels)
-  const fieldsByName = new Map(model.fields.map((f) => [f.name, f]))
+  const fieldsByName = indexByName(model.fields)
   const relationDoc = (name: string) =>
     docBlockLines(stripAnnotations(fieldsByName.get(name)?.documentation), '    ')
   const modelKeyOf = modelKey(model)
@@ -1777,7 +1759,7 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
   const pkUuidTrait = uuidTraitOf(idField)
   const key: ModelKeyInfo = {
     idField,
-    pkColumn: idField !== undefined ? (idField.dbName ?? idField.name) : null,
+    pkColumn: idField !== undefined ? dbNameOf(idField) : null,
     pkUuidTrait,
     isAutoincrement: isAutoincrementKey(idField),
     isReturned: isReturnedKey(idField, ctx.provider),
@@ -1787,10 +1769,7 @@ function eloquentModelCode(model: DMMF.Model, ctx: EloquentContext) {
   }
 
   const attributeFields = model.fields.filter(
-    (f) =>
-      (f.kind === 'scalar' || f.kind === 'enum') &&
-      f !== idField &&
-      !timestamps.exclude.has(f.name),
+    (f) => isScalarField(f) && f !== idField && !timestamps.exclude.has(f.name),
   )
 
   // What Prisma Client fills on an insert and the table does not, or fills in another form,

@@ -1,10 +1,11 @@
 import { Effect } from 'effect'
 
+import { describeValue, isReadonlyArray } from '../../utils/index.js'
 import type { SeedRow, SeedValue } from '../config.js'
 import { SeedGenerationError } from '../errors.js'
 import type { JoinSide, JoinTable } from '../plan.js'
 import type { Context } from './context.js'
-import { describeValue, isKeyObject, isSeedList, keyOf } from './context.js'
+import { isKeyObject, keyOf } from './context.js'
 
 /** The id of the partner a link names, by id or by a unique key; fails when no row matches. */
 function linkedPartner(
@@ -48,7 +49,7 @@ function listedPairsOf(
   return Effect.gen(function* () {
     const links = given[own.field]
     if (links === undefined || links === null) return []
-    if (!isSeedList(links)) {
+    if (!isReadonlyArray(links)) {
       return yield* new SeedGenerationError({
         message: `${own.model} data[${index}].${own.field}: expected a list of ${other.model} ids or keys.`,
       })

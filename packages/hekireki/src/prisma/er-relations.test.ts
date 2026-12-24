@@ -8,7 +8,7 @@ import {
   implicitManyToManyERRelations,
   inferredERRelations,
   mergeERRelations,
-} from './relation.js'
+} from './er-relations.js'
 
 function makeModel(overrides: Partial<DMMF.Model> & { name: string }): DMMF.Model {
   return {

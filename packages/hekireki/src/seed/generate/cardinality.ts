@@ -1,11 +1,12 @@
 import type { DMMF } from '@prisma/generator-helper'
 import { Effect } from 'effect'
 
+import { describeValue, indexByName } from '../../utils/index.js'
 import type { RelationRule, SeedRow } from '../config.js'
 import { SeedGenerationError } from '../errors.js'
 import type { JoinTable, ModelTable } from '../plan.js'
 import type { Context } from './context.js'
-import { describeValue, inverseOwner, keyOf, modelTable } from './context.js'
+import { inverseOwner, keyOf, modelTable } from './context.js'
 
 /** `User[1] { email: "bob@example.com" }`: the row by index and by the key that says most about it. */
 function labelOf(table: ModelTable, index: number, row: SeedRow) {
@@ -67,7 +68,7 @@ function modelProblems(
   const table = modelTable(context.tables, name)
   if (table === undefined) return []
   const rows = context.rowsByModel.get(name) ?? []
-  const fields = new Map(table.model.fields.map((f) => [f.name, f]))
+  const fields = indexByName(table.model.fields)
   return Object.entries(relations).flatMap(([fieldName, bound]) => {
     const field = fields.get(fieldName)
     if (field === undefined) return []

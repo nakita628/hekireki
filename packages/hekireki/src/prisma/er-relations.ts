@@ -2,7 +2,7 @@ import type { DMMF } from '@prisma/generator-helper'
 
 import { parseRelation } from '../annotation/index.js'
 import type { Cardinality, RelationOrigin } from '../types/index.js'
-import { backRelation } from './model.js'
+import { backRelation, isForeignKeyField, manyToManyRelations } from './relations.js'
 
 type ERRelation = {
   /** The `@relation` name the relation carries, when it has one. */
@@ -25,6 +25,7 @@ function isCardinality(value: string | undefined): value is Cardinality {
   return value === 'zero-one' || value === 'one' || value === 'zero-many' || value === 'many'
 }
 
+/** What tells one relation of an ER diagram from another: its two ends, `User.id->Post.authorId`. */
 export function erKey(relation: {
   readonly from: { readonly model: string; readonly field: string }
   readonly to: { readonly model: string; readonly field: string }
@@ -37,14 +38,15 @@ function childCardinality(inverse: DMMF.Field | undefined): Cardinality {
   return inverse?.isRequired === true ? 'one' : 'zero-one'
 }
 
+/** The relation of each foreign key: from the model it points at to the one that holds it. */
 export function inferredERRelations(models: readonly DMMF.Model[]) {
   return models.flatMap((model) =>
     model.fields
-      .filter((field) => field.kind === 'object' && (field.relationFromFields ?? []).length > 0)
+      .filter((field) => isForeignKeyField(field))
       .map((field) => {
         const toModel = model.name
         const fromModel = field.type
-        const toField = field.relationFromFields?.[0] ?? ''
+        const toField = field.relationFromFields[0] ?? ''
         const fromField = field.relationToFields?.[0] ?? 'id'
 
         const inverseField = backRelation(field, model, models)
@@ -68,6 +70,7 @@ export function inferredERRelations(models: readonly DMMF.Model[]) {
   )
 }
 
+/** The relations the models' `/// @relation` lines describe, which need no foreign key. */
 export function annotatedERRelations(models: readonly { readonly documentation?: string }[]) {
   return models.flatMap((model) =>
     (model.documentation ?? '').split('\n').flatMap((line) => {
@@ -88,38 +91,31 @@ export function annotatedERRelations(models: readonly { readonly documentation?:
   )
 }
 
-// Implicit many-to-many relations: both ends are lists without `@relation(fields:)`, so Prisma
-// keeps the pairs in a join table of its own. Emitted once per pair, keyed on the two relation
-// field names so the order the models are declared in does not matter.
+/**
+ * The implicit many-to-many relations: both ends are lists without `@relation(fields:)`, so Prisma
+ * keeps the pairs in a join table of its own. Each is there once, from its side `A`, so the order
+ * the models are declared in does not matter.
+ */
 export function implicitManyToManyERRelations(models: readonly DMMF.Model[]) {
-  const byName = new Map(models.map((m) => [m.name, m]))
-  return models.flatMap((model) =>
-    model.fields
-      .filter((f) => f.kind === 'object' && f.isList && (f.relationFromFields ?? []).length === 0)
-      .flatMap((field) => {
-        const other = byName.get(field.type)
-        const inverse = backRelation(field, model, models)
-        if (other === undefined || inverse?.isList !== true) return []
-        if (`${model.name}.${field.name}` > `${other.name}.${inverse.name}`) return []
-        return [
-          {
-            name: field.relationName ?? null,
-            from: { model: model.name, field: field.name, cardinality: 'zero-many' },
-            to: { model: other.name, field: inverse.name, cardinality: 'zero-many' },
-            identifying: false,
-            origin: 'implicit-many-to-many',
-          } as const,
-        ]
-      }),
+  return manyToManyRelations(models).map(
+    ({ a, b }) =>
+      ({
+        name: a.field.relationName ?? null,
+        from: { model: a.model.name, field: a.field.name, cardinality: 'zero-many' },
+        to: { model: b.model.name, field: b.field.name, cardinality: 'zero-many' },
+        identifying: false,
+        origin: 'implicit-many-to-many',
+      }) as const,
   )
 }
 
-// Merges inferred (physical FK) and annotated (`/// @relation`) relations into a
-// single render-agnostic list consumed by the Mermaid and DBML generators.
-// Inferred relations seed the order; an annotation for the same pair overwrites
-// the entry's cardinality in place while keeping `origin: 'inferred'` and the
-// relation name (a physical FK still exists); annotation-only pairs (no FK)
-// append at the end with `origin: 'annotated'`. Duplicate annotations are last-wins.
+/**
+ * Merges inferred (physical FK) and annotated (`/// @relation`) relations into a single
+ * render-agnostic list consumed by the Mermaid and DBML generators. Inferred relations seed the
+ * order; an annotation for the same pair overwrites the entry's cardinality in place while keeping
+ * `origin: 'inferred'` and the relation name (a physical FK still exists); annotation-only pairs
+ * (no FK) append at the end with `origin: 'annotated'`. Duplicate annotations are last-wins.
+ */
 export function mergeERRelations(models: readonly DMMF.Model[]): readonly ERRelation[] {
   const inferred = inferredERRelations(models)
   const annotated = annotatedERRelations(models)

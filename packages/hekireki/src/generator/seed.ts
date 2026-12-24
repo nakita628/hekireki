@@ -1,15 +1,16 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { tsString } from '../literal/typescript.js'
+import { uniqueSets } from '../prisma/key.js'
+import { isForeignKeyField } from '../prisma/relations.js'
+import { tsString } from '../utils/index.js'
 
 /** One field as a value (`kind: 'scalar'`) or as a type (`readonly kind: 'scalar'`). */
 function fieldEntry(field: DMMF.Field, declaration: boolean) {
   const key = declaration ? 'readonly ' : ''
   const list = declaration ? 'readonly ' : ''
-  const owning =
-    field.kind === 'object' && (field.relationFromFields ?? []).length > 0
-      ? `; ${key}relationFromFields: ${list}[${(field.relationFromFields ?? []).map((name) => tsString(name)).join(', ')}]`
-      : ''
+  const owning = isForeignKeyField(field)
+    ? `; ${key}relationFromFields: ${list}[${field.relationFromFields.map((name) => tsString(name)).join(', ')}]`
+    : ''
   const relation =
     field.kind === 'object' && field.relationName !== undefined
       ? `; ${key}relationName: ${tsString(field.relationName)}${owning}`
@@ -19,19 +20,6 @@ function fieldEntry(field: DMMF.Field, declaration: boolean) {
     declaration ? /(?!)/gu : /; /gu,
     ', ',
   )
-}
-
-/** Every way to name one row of the model, `@id` and `@unique` fields first, then `@@id` and `@@unique`. */
-function uniqueSets(model: DMMF.Model) {
-  const singles = model.fields
-    .filter((f) => f.kind !== 'object' && (f.isUnique || f.isId))
-    .map((f) => [f.name])
-  const composite = [
-    ...(model.primaryKey === null ? [] : [model.primaryKey.fields]),
-    ...model.uniqueFields,
-  ]
-  const all = [...singles, ...composite]
-  return [...new Map(all.map((set) => [set.join(' '), set])).values()]
 }
 
 function modelEntries(datamodel: DMMF.Datamodel, declaration: boolean) {

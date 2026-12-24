@@ -1,7 +1,11 @@
 import type { DMMF } from '@prisma/generator-helper'
 import { Effect } from 'effect'
 
-import { backRelation, isJoinSideA } from '../prisma/model.js'
+import { defaultFunction, isAutoincrement } from '../prisma/default.js'
+import { enumMembers } from '../prisma/enum.js'
+import { uniqueSets } from '../prisma/key.js'
+import { isForeignKeyField, manyToManyRelations } from '../prisma/relations.js'
+import { dbNameOf, idFieldOf, indexByName, isScalarField } from '../utils/index.js'
 import type { SeedRow } from './config.js'
 import { SeedGenerationError } from './errors.js'
 
@@ -65,46 +69,6 @@ export type SeedTable = ModelTable | JoinTable
 /** The rows made for one table of the plan. */
 export type SeedTableRows = { readonly table: SeedTable; readonly rows: readonly SeedRow[] }
 
-function isForeignKeyField(field: DMMF.Field) {
-  return field.kind === 'object' && (field.relationFromFields ?? []).length > 0
-}
-
-function isImplicitListField(field: DMMF.Field) {
-  return field.kind === 'object' && field.isList && (field.relationFromFields ?? []).length === 0
-}
-
-function enumMembers(enums: readonly DMMF.DatamodelEnum[], type: string) {
-  const declared = enums.find((e) => e.name === type)
-  return declared === undefined
-    ? null
-    : declared.values.map((value) => ({ name: value.name, dbName: value.dbName ?? value.name }))
-}
-
-/** The `@default(fn(args))` of a field as name and arguments, or null for a literal or no default. */
-export function fieldDefault(field: DMMF.Field) {
-  return typeof field.default === 'object' && 'name' in field.default
-    ? { name: field.default.name, args: field.default.args }
-    : null
-}
-
-function defaultName(field: DMMF.Field) {
-  return fieldDefault(field)?.name ?? null
-}
-
-function uniqueSets(model: DMMF.Model) {
-  const singles = model.fields
-    .filter((f) => f.kind !== 'object' && (f.isUnique || f.isId))
-    .map((f) => [f.name] as const)
-  const composite = [
-    ...(model.primaryKey === null ? [] : [model.primaryKey.fields]),
-    ...model.uniqueFields,
-  ]
-  const all: readonly (readonly string[])[] = [...singles, ...composite]
-  // Entries in reverse, so each key ends up at the index it first appears at.
-  const first = new Map(all.map((set, index) => [set.join(' '), index] as const).toReversed())
-  return all.filter((set, index) => first.get(set.join(' ')) === index)
-}
-
 /** The scalar fields other models' foreign keys point at, so their values must exist. */
 function referencedFields(models: readonly DMMF.Model[], target: string) {
   return new Set(
@@ -125,14 +89,13 @@ function makeModelTable(
   const uniques = uniqueSets(model)
   const columns = model.fields
     .filter((f): f is DMMF.Field & { readonly kind: 'scalar' | 'enum' } => {
-      if (f.kind !== 'scalar' && f.kind !== 'enum') return false
+      if (!isScalarField(f)) return false
       // The database fills these itself; a generated value would only shadow the expression.
-      if (defaultName(f) === 'dbgenerated' && !f.isId && !referenced.has(f.name)) return false
-      return true
+      return defaultFunction(f)?.name !== 'dbgenerated' || f.isId || referenced.has(f.name)
     })
     .map((f) => ({
       field: f.name,
-      column: f.dbName ?? f.name,
+      column: dbNameOf(f),
       type: f.type,
       kind: f.kind,
       isList: f.isList,
@@ -140,11 +103,10 @@ function makeModelTable(
     }))
   const uniqueKeys = new Set(uniques.map((set) => [...set].toSorted().join(' ')))
   const foreignKeys = model.fields.filter(isForeignKeyField).map((f) => {
-    const fromFields = f.relationFromFields ?? []
-    const key = [...fromFields].toSorted().join(' ')
+    const key = f.relationFromFields.toSorted().join(' ')
     return {
       field: f.name,
-      fromFields,
+      fromFields: f.relationFromFields,
       toModel: f.type,
       toFields: f.relationToFields ?? [],
       required: f.isRequired,
@@ -155,15 +117,13 @@ function makeModelTable(
   return {
     kind: 'model',
     name: model.name,
-    table: model.dbName ?? model.name,
+    table: dbNameOf(model),
     schema: model.schema,
     model,
     columns,
     foreignKeys,
     uniques,
-    autoincrement: model.fields
-      .filter((f) => defaultName(f) === 'autoincrement')
-      .map((f) => f.name),
+    autoincrement: model.fields.filter((f) => isAutoincrement(f)).map((f) => f.name),
   }
 }
 
@@ -173,7 +133,7 @@ function joinSide(
   column: 'A' | 'B',
   enums: readonly DMMF.DatamodelEnum[],
 ): JoinSide {
-  const id = model.fields.find((f) => f.isId) ?? model.fields[0]
+  const id = idFieldOf(model) ?? model.fields[0]
   return {
     model: model.name,
     field: field.name,
@@ -187,26 +147,16 @@ function joinSide(
 
 /** Every implicit many-to-many relation once, as the join table Prisma creates for it. */
 function makeJoinTables(models: readonly DMMF.Model[], enums: readonly DMMF.DatamodelEnum[]) {
-  const byName = new Map(models.map((m) => [m.name, m]))
-  return models.flatMap((model) =>
-    model.fields.filter(isImplicitListField).flatMap((field): readonly JoinTable[] => {
-      const other = byName.get(field.type)
-      const inverse = backRelation(field, model, models)
-      if (other === undefined || inverse === undefined || !inverse.isList) return []
-      // Emitted from the side that sorts first; a self relation is emitted from its first field.
-      if (!isJoinSideA(field, model, inverse)) return []
-      const name = `_${field.relationName ?? `${model.name}To${other.name}`}`
-      return [
-        {
-          kind: 'join',
-          name,
-          table: name,
-          schema: model.schema,
-          sides: [joinSide(model, field, 'A', enums), joinSide(other, inverse, 'B', enums)],
-        },
-      ]
-    }),
-  )
+  return manyToManyRelations(models).map(({ relationName, a, b }): JoinTable => {
+    const name = `_${relationName}`
+    return {
+      kind: 'join',
+      name,
+      table: name,
+      schema: a.model.schema,
+      sides: [joinSide(a.model, a.field, 'A', enums), joinSide(b.model, b.field, 'B', enums)],
+    }
+  })
 }
 
 type Visit = {
@@ -226,7 +176,7 @@ type Frame = { readonly name: string; readonly optional: boolean }
  * it. A cycle made of required keys only cannot be inserted in any order and is reported.
  */
 function orderModels(tables: readonly ModelTable[]) {
-  const byName = new Map(tables.map((table) => [table.name, table] as const))
+  const byName = indexByName(tables)
   function visitDependencies(
     dependencies: readonly ForeignKey[],
     stack: readonly Frame[],

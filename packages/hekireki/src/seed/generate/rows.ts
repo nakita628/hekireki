@@ -1,13 +1,14 @@
 import type { DMMF } from '@prisma/generator-helper'
 import { Effect } from 'effect'
 
+import { defaultFunction, isNowDefault } from '../../prisma/default.js'
+import { describeValue, indexByName, isReadonlyArray } from '../../utils/index.js'
 import type { SeedRow } from '../config.js'
 import { SeedGenerationError } from '../errors.js'
-import { fieldDefault } from '../plan.js'
 import type { ModelTable, SeedColumn } from '../plan.js'
 import { dateBetween, generatedDefault, makeFieldValue } from '../values.js'
 import type { RowInput } from './context.js'
-import { MAX_ATTEMPTS, describeValue, uniqueKey } from './context.js'
+import { MAX_ATTEMPTS, uniqueKey } from './context.js'
 import { normalizeGiven, normalizeValue } from './normalize.js'
 import { pickParent } from './parents.js'
 
@@ -20,14 +21,17 @@ function defaultValue(input: RowInput, field: DMMF.Field) {
   return Effect.gen(function* () {
     const { context, table, index } = input
     const bounds = { nullRate: 0, dates: context.config.dates, stringLength: context.stringLength }
-    const generated = fieldDefault(field)
+    const generated = defaultFunction(field)
     if (generated?.name === 'autoincrement') {
       return field.type === 'BigInt' ? BigInt(index + 1) : index + 1
     }
     const made = generatedDefault(context.faker, field, {}, bounds)
     if (made !== null) return made
     if (field.hasDefaultValue && generated === null && field.default !== undefined) {
-      return normalizeValue(field, isScalarList(field.default) ? [...field.default] : field.default)
+      return normalizeValue(
+        field,
+        isReadonlyArray(field.default) ? [...field.default] : field.default,
+      )
     }
     if (field.isUpdatedAt === true) return dateBetween(context.faker, {}, bounds)
     if (!field.isRequired) return null
@@ -38,13 +42,6 @@ function defaultValue(input: RowInput, field: DMMF.Field) {
   })
 }
 
-/** A default that is a list of scalars, as the values it holds. */
-function isScalarList(
-  value: DMMF.Field['default'],
-): value is readonly (string | number | boolean)[] {
-  return Array.isArray(value)
-}
-
 /** The scalar columns in declaration order, each generated with the row so far in view. */
 function fillScalars(
   input: RowInput,
@@ -53,9 +50,7 @@ function fillScalars(
   row: SeedRow,
   // The fields by name, read once per row rather than searched once per column; the columns are
   // walked by index rather than cut down one at a time.
-  fields: ReadonlyMap<string, DMMF.Field> = new Map(
-    input.table.model.fields.map((f) => [f.name, f]),
-  ),
+  fields: ReadonlyMap<string, DMMF.Field> = indexByName(input.table.model.fields),
   at = 0,
 ): SeedRow {
   const column = columns[at]
@@ -135,9 +130,7 @@ function makeRow(input: RowInput) {
     }
     // A row is updated at or after it was created: @updatedAt follows the latest now() default.
     const created = table.model.fields
-      .filter(
-        (f) => f.type === 'DateTime' && f.isUpdatedAt !== true && fieldDefault(f)?.name === 'now',
-      )
+      .filter((f) => f.isUpdatedAt !== true && isNowDefault(f))
       .map((f) => linked[f.name])
       .filter((v): v is Date => v instanceof Date)
       .toSorted((a, b) => b.getTime() - a.getTime())[0]

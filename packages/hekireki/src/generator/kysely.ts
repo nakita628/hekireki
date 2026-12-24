@@ -10,6 +10,7 @@ import {
   makeTableInterface,
   scalarTypeMap,
 } from '../helper/kysely.js'
+import { isScalarField, scalarFieldsOf, someField } from '../utils/index.js'
 
 // kysely's own Generated<S> is a plain ColumnType<S, S | undefined, S> and
 // does not unwrap a nested ColumnType, so Generated<Timestamp> would select
@@ -36,18 +37,14 @@ export function kyselySchema(datamodel: DMMF.Datamodel, provider = 'postgresql')
   const joinEntries = collectM2MJoinEntries(models, scalarTypes)
   const columnTypes = [
     ...models.flatMap((model) =>
-      model.fields
-        .filter((field) => field.kind === 'scalar' || field.kind === 'enum')
-        .map((field) => makeColumnType(field, scalarTypes, provider)),
+      scalarFieldsOf(model).map((field) => makeColumnType(field, scalarTypes, provider)),
     ),
     ...joinEntries.flatMap((entry) => [entry.aType, entry.bType]),
   ]
   const usesTimestamp = columnTypes.some((type) => /\bTimestamp\b/u.test(type))
-  const usesGenerated = models.some((model) =>
-    model.fields.some(
-      (field) =>
-        (field.kind === 'scalar' || field.kind === 'enum') && isDbGenerated(field, provider),
-    ),
+  const usesGenerated = someField(
+    models,
+    (field) => isScalarField(field) && isDbGenerated(field, provider),
   )
   const usesColumnType =
     usesGenerated || usesTimestamp || columnTypes.some((type) => type.includes('ColumnType<'))

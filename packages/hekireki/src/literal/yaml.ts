@@ -1,3 +1,5 @@
+import { isReadonlyArray, isRecord } from '../utils/index.js'
+
 /** What JSON can carry, which is all a YAML document written here holds. */
 export type YamlValue =
   | string
@@ -64,16 +66,23 @@ function scalar(value: string | number | boolean | null) {
   return String(value)
 }
 
-function isList(value: YamlValue): value is readonly YamlValue[] {
-  return Array.isArray(value)
-}
-
-function isRecord(value: YamlValue): value is { readonly [key: string]: YamlValue } {
-  return typeof value === 'object' && value !== null && !isList(value)
-}
-
 function isScalar(value: YamlValue): value is string | number | boolean | null {
-  return !isList(value) && !isRecord(value)
+  return !isReadonlyArray(value) && !isRecord(value)
+}
+
+/** The value of `key` where it goes on the key's own line, or null for one that takes lines under it. */
+function inline(key: string, item: YamlValue, options: Required<YamlOptions>) {
+  if (typeof item === 'string') {
+    if (options.quote.includes(key)) return JSON.stringify(item)
+    return isLiteralBlock(item) ? null : scalar(item)
+  }
+  if (isReadonlyArray(item)) {
+    if (item.length === 0) return '[]'
+    const isFlow = options.flow.includes(key) && item.every((one) => isScalar(one))
+    return isFlow ? `[${item.map((one) => scalar(one)).join(', ')}]` : null
+  }
+  if (isRecord(item)) return Object.keys(item).length === 0 ? '{}' : null
+  return scalar(item)
 }
 
 /** The lines of one map entry: `key: value` on one line, or `key:` over the lines of a collection. */
@@ -81,31 +90,25 @@ function entry(
   key: string,
   item: YamlValue,
   indent: string,
-  options: YamlOptions,
+  options: Required<YamlOptions>,
 ): readonly string[] {
   const name = PLAIN_KEY.test(key) ? key : JSON.stringify(key)
-  if (typeof item === 'string' && options.quote?.includes(key) === true) {
-    return [`${indent}${name}: ${JSON.stringify(item)}`]
-  }
-  if (typeof item === 'string' && isLiteralBlock(item)) {
+  const value = inline(key, item, options)
+  if (value !== null) return [`${indent}${name}: ${value}`]
+  if (typeof item === 'string') {
     const [indicator = '', ...body] = literalBlock(item, indent)
     return [`${indent}${name}: ${indicator.trimStart()}`, ...body]
   }
-  if (isList(item) && item.length > 0) {
-    if (options.flow?.includes(key) === true && item.every((one) => isScalar(one))) {
-      return [`${indent}${name}: [${item.map((one) => scalar(one)).join(', ')}]`]
-    }
-    return [`${indent}${name}:`, ...nested(item, `${indent}  `, options)]
-  }
-  if (isRecord(item) && Object.keys(item).length > 0) {
-    return [`${indent}${name}:`, ...nested(item, `${indent}  `, options)]
-  }
-  return [`${indent}${name}: ${lines(item, '', options).join('')}`]
+  return [`${indent}${name}:`, ...nested(item, `${indent}  `, options)]
 }
 
 /** The lines of a value that follows `key:` or `-`, each indented by `indent`. */
-function nested(value: YamlValue, indent: string, options: YamlOptions): readonly string[] {
-  if (isList(value)) {
+function nested(
+  value: YamlValue,
+  indent: string,
+  options: Required<YamlOptions>,
+): readonly string[] {
+  if (isReadonlyArray(value)) {
     // The item's first line follows the dash; the ones after it stay indented under it.
     return value.flatMap((item) =>
       lines(item, `${indent}  `, options).map((line, i) =>
@@ -120,8 +123,12 @@ function nested(value: YamlValue, indent: string, options: YamlOptions): readonl
 }
 
 /** The lines a value takes on its own: a scalar is one line, an empty collection its brackets. */
-function lines(value: YamlValue, indent: string, options: YamlOptions): readonly string[] {
-  if (isList(value)) {
+function lines(
+  value: YamlValue,
+  indent: string,
+  options: Required<YamlOptions>,
+): readonly string[] {
+  if (isReadonlyArray(value)) {
     return value.length === 0 ? [`${indent}[]`] : nested(value, indent, options)
   }
   if (isRecord(value)) {
@@ -140,6 +147,6 @@ function lines(value: YamlValue, indent: string, options: YamlOptions): readonly
  * `quote` names always as a JSON string. What `JSON.stringify` would write for the value, YAML
  * reads from this.
  */
-export function toYaml(value: YamlValue, options: YamlOptions = {}) {
-  return `${lines(value, '', options).join('\n')}\n`
+export function toYaml(value: YamlValue, { flow = [], quote = [] }: YamlOptions = {}) {
+  return `${lines(value, '', { flow, quote }).join('\n')}\n`
 }

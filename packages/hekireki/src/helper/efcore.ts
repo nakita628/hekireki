@@ -2,38 +2,41 @@ import type { DMMF } from '@prisma/generator-helper'
 
 import { stripAnnotations } from '../annotation/index.js'
 import { exprRef, typeRef } from '../literal/placeholder.js'
-import { indexPrefix } from '../naming/case.js'
 import { pluralize } from '../naming/humanizer.js'
-import { allocate, pascalCase } from '../naming/index.js'
+import { allocate } from '../naming/index.js'
+import { prismaConstraintName } from '../prisma/constraint.js'
+import { parseDateTimeDefault, shift, sqlTimestamp } from '../prisma/date-time.js'
+import { isFunctionDefault } from '../prisma/default.js'
+import type { IndexInfo, PartialIndex } from '../prisma/indexes.js'
 import {
-  backRelation,
-  columnName,
-  isFunctionDefault,
-  isListDefault,
-  lengthArg,
-  manyToManyRelations,
-  scalarFields,
-  tableName,
-} from '../prisma/model.js'
-import type { ManyToMany } from '../prisma/model.js'
-import { partialIndexWhere } from '../prisma/partial-index.js'
-import {
-  entityKey,
-  fieldNames,
   INDEX_METHODS,
+  entityKey,
   indexName,
+  indexPrefix,
   isSameFieldSet,
   modelIndexes,
   operatorClassName,
-  parseDateTimeDefault,
-  prismaConstraintName,
-  shift,
+  partialIndex,
+} from '../prisma/indexes.js'
+import { hasNativeType, lengthArg } from '../prisma/native-type.js'
+import { partialIndexWhere } from '../prisma/partial-index.js'
+import type { ManyToMany } from '../prisma/relations.js'
+import { backRelation, isForeignKeyField, manyToManyRelations } from '../prisma/relations.js'
+import { prismaBlocks, relationMaps, viewNames } from '../prisma/schema-text.js'
+import {
+  commentLines,
+  dbNameOf,
+  escapedText,
+  fieldNamesOf,
+  floatLiteral,
+  indexByName,
+  isReadonlyArray,
+  makeTypeName,
+  nonNull,
+  scalarFieldsOf,
   sqlArray,
   sqlString,
-  sqlTimestamp,
-} from '../prisma/postgres.js'
-import type { IndexInfo } from '../prisma/postgres.js'
-import { prismaBlocks, relationMaps, viewNames } from '../prisma/schema-text.js'
+} from '../utils/index.js'
 
 // Generated C# names a framework type through a placeholder, `\0T|System.DateTime\0` in a type
 // position or `\0E|...\0` in an expression. Only once a whole file is assembled is it known which
@@ -212,48 +215,23 @@ export function isCSharpTypeName(name: string) {
   return isCSharpIdentifier(name) && !/^[a-z]+$/u.test(name)
 }
 
-// The UTF-16 code units of a string; a surrogate pair passes through as its two halves.
-function codeUnits(value: string) {
-  return Array.from({ length: value.length }, (_, index) => value.charAt(index))
-}
+const CSHARP_ESCAPES: ReadonlyMap<string, string> = new Map([
+  ['\\', '\\\\'],
+  ['"', '\\"'],
+  ['\n', '\\n'],
+  ['\r', '\\r'],
+  ['\t', '\\t'],
+  ['\0', '\\0'],
+])
 
 function csharpString(value: string) {
-  const escaped = codeUnits(value)
-    .map((char) => {
-      const code = char.codePointAt(0) ?? 0
-      if (char === '\\') return '\\\\'
-      if (char === '"') return '\\"'
-      if (char === '\n') return '\\n'
-      if (char === '\r') return '\\r'
-      if (char === '\t') return '\\t'
-      if (char === '\0') return '\\0'
-      // C0 and C1 controls and the Unicode line terminators cannot stand raw in a string literal.
-      if (code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x20_28 || code === 0x20_29) {
-        return `\\u${code.toString(16).toUpperCase().padStart(4, '0')}`
-      }
-      return char
-    })
-    .join('')
-  return `"${escaped}"`
+  return `"${escapedText(value, CSHARP_ESCAPES)}"`
 }
-
-/** An index, with the condition of a partial one (`where`, as SQL in parentheses). */
-type EfIndex = IndexInfo & { readonly where?: string }
 
 // A partial unique index holds only some rows unique, so it keys nothing: not the entity, and not
 // the principal end of a relation.
-function keyIndexes(indexes: readonly EfIndex[]) {
+function keyIndexes(indexes: readonly PartialIndex[]) {
   return indexes.filter((index) => index.where === undefined)
-}
-
-function partialIndex(index: IndexInfo, where: string): EfIndex {
-  return {
-    type: index.type,
-    fields: index.fields,
-    ...(index.dbName === undefined ? {} : { dbName: index.dbName }),
-    ...(index.algorithm === undefined ? {} : { algorithm: index.algorithm }),
-    where,
-  }
 }
 
 type ForeignKey = {
@@ -269,30 +247,32 @@ type ForeignKey = {
 
 function foreignKeys(
   models: readonly DMMF.Model[],
-  indexesOf: (model: DMMF.Model) => readonly EfIndex[],
+  indexesOf: (model: DMMF.Model) => readonly PartialIndex[],
 ) {
-  const modelByName = new Map(models.map((m) => [m.name, m]))
+  const modelByName = indexByName(models)
   return models.flatMap((dependent) =>
     dependent.fields
-      .filter((f) => f.kind === 'object' && (f.relationFromFields ?? []).length > 0)
+      .filter((f) => isForeignKeyField(f))
       .flatMap((navigation): ForeignKey[] => {
         const principal = modelByName.get(navigation.type)
         if (principal === undefined) return []
-        const from = navigation.relationFromFields ?? []
+        const from = navigation.relationFromFields
         const to = navigation.relationToFields ?? []
         const sourceOf = new Map(to.map((target, index) => [target, from[index]]))
         const principalIndexes = keyIndexes(indexesOf(principal))
         const referenced = principalIndexes.find(
           (index) =>
             (index.type === 'id' || index.type === 'unique') &&
-            isSameFieldSet(fieldNames(index), to),
+            isSameFieldSet(fieldNamesOf(index), to),
         )
         // EF Core matches a foreign key to a key by position, so the pairs follow the order of the
         // key they reference rather than the order `references` lists them in.
-        const pairs = (referenced === undefined ? to : fieldNames(referenced)).flatMap((target) => {
-          const source = sourceOf.get(target)
-          return source === undefined ? [] : [{ from: source, to: target }]
-        })
+        const pairs = (referenced === undefined ? to : fieldNamesOf(referenced)).flatMap(
+          (target) => {
+            const source = sourceOf.get(target)
+            return source === undefined ? [] : [{ from: source, to: target }]
+          },
+        )
         const isKey =
           referenced !== undefined && referenced === entityKey(principal, principalIndexes)
         return [
@@ -383,8 +363,8 @@ function planNames(
   // case: two files that differ only in case are one file on macOS and Windows.
   const types = allocate(
     [
-      ...models.map((m) => ({ key: `model:${m.name}`, candidate: pascalCase(m.name) })),
-      ...enums.map((e) => ({ key: `enum:${e.name}`, candidate: pascalCase(e.name) })),
+      ...models.map((m) => ({ key: `model:${m.name}`, candidate: makeTypeName(m.name) })),
+      ...enums.map((e) => ({ key: `enum:${e.name}`, candidate: makeTypeName(e.name) })),
       ...fileClasses.map(({ key, candidate }) => ({ key: `file:${key}`, candidate })),
     ],
     [options.context],
@@ -403,7 +383,7 @@ function planNames(
       models.map((model) => [
         model.name,
         allocate(
-          model.fields.map((f) => ({ key: f.name, candidate: pascalCase(f.name) })),
+          model.fields.map((f) => ({ key: f.name, candidate: makeTypeName(f.name) })),
           [classes.get(model.name) ?? model.name, ...OBJECT_MEMBERS],
           (name) => name,
         ),
@@ -413,7 +393,7 @@ function planNames(
       enums.map((e) => [
         e.name,
         allocate(
-          e.values.map((v) => ({ key: v.name, candidate: pascalCase(v.name) })),
+          e.values.map((v) => ({ key: v.name, candidate: makeTypeName(v.name) })),
           [],
           (name) => name,
         ),
@@ -865,11 +845,6 @@ function integerLiteral(value: string | number | boolean) {
   return typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : null
 }
 
-function doubleLiteral(value: number) {
-  const text = String(value)
-  return /^-?\d+$/u.test(text) ? `${text}.0` : text
-}
-
 // Prisma Client holds a DateTime as a JavaScript Date, which keeps milliseconds: a literal's
 // microseconds never reach the row it writes.
 function clockArgs(moment: ReturnType<typeof shift>) {
@@ -929,7 +904,7 @@ const CLR_LITERAL: { readonly [clr: string]: (value: string | number | boolean) 
     // DMMF carries a BigInt default as a string of digits when it is past 2^53.
     long: (value) => (/^-?\d+$/u.test(String(value)) ? `${value}L` : null),
     ulong: (value) => (/^\d+$/u.test(String(value)) ? `${value}UL` : null),
-    double: (value) => (typeof value === 'number' ? doubleLiteral(value) : null),
+    double: (value) => (typeof value === 'number' ? floatLiteral(value) : null),
     float: (value) =>
       typeof value === 'number' && Math.abs(value) <= FLOAT_MAX ? `${value}f` : null,
     decimal: (value) =>
@@ -1008,10 +983,7 @@ type DefaultPlan =
 // no native type — and refuses the bare form for any n but 0.
 function nowSql(field: DMMF.Field, clr: ClrMapping, provider: Provider) {
   if (provider !== 'mysql' || clr.temporal !== 'timestamp') return 'CURRENT_TIMESTAMP'
-  const precision =
-    field.nativeType === undefined || field.nativeType === null
-      ? '3'
-      : (lengthArg(field.nativeType[1]) ?? '0')
+  const precision = !hasNativeType(field) ? '3' : (lengthArg(field.nativeType[1]) ?? '0')
   return precision === '0' ? 'CURRENT_TIMESTAMP' : `CURRENT_TIMESTAMP(${precision})`
 }
 
@@ -1076,7 +1048,7 @@ function defaultPlan(
   // Migrate writes for it, so the column keeps the literal verbatim while the property holds what
   // Prisma Client would write.
   const isTemporal = clr.temporal !== null
-  if (isListDefault(def)) return listDefaultPlan(def, field, clr, names, enums)
+  if (isReadonlyArray(def)) return listDefaultPlan(def, field, clr, names, enums)
   const expr = literal(def, field, clr, names, enums)
   if (expr !== null) {
     return { kind: 'literal', expr, sql: isTemporal ? sqlString(sqlTimestamp(def)) : null }
@@ -1190,7 +1162,7 @@ type EfCorePlan = {
   readonly enums: readonly DMMF.DatamodelEnum[]
   /** The names of the models that are a `view` in the schema. */
   readonly views: ReadonlySet<string>
-  readonly indexesOf: (model: DMMF.Model) => readonly EfIndex[]
+  readonly indexesOf: (model: DMMF.Model) => readonly PartialIndex[]
   readonly foreignKeys: readonly ForeignKey[]
   /** The name `@relation(map: "...")` gives a foreign key, by `Model.field` of the dependent. */
   readonly foreignKeyNames: ReadonlyMap<string, string>
@@ -1201,13 +1173,8 @@ type EfCorePlan = {
 // escaped; a blank line stays a bare `///`.
 function summaryLines(text: string | undefined, indent: string) {
   if (text === undefined) return []
-  const body = text
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .split('\n')
-    .map((line) => (line === '' ? `${indent}///` : `${indent}/// ${line}`))
-  return [`${indent}/// <summary>`, ...body, `${indent}/// </summary>`]
+  const xml = text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+  return [`${indent}/// <summary>`, ...commentLines(xml, `${indent}///`), `${indent}/// </summary>`]
 }
 
 const INTEGER_CLR_TYPES = new Set([
@@ -1280,7 +1247,7 @@ function isComparedKeyPart(
       .some(
         (index) =>
           (index.type === 'id' || index.type === 'unique') &&
-          fieldNames(index).includes(field.name),
+          fieldNamesOf(index).includes(field.name),
       )
   const referenced = inKey || field.isList ? undefined : referencedField(plan, field)
   return (
@@ -1322,7 +1289,7 @@ function valueGenerators(plan: EfCorePlan) {
   return [
     ...new Map(
       plan.models.flatMap((model) =>
-        scalarFields(model).flatMap((field) => {
+        scalarFieldsOf(model).flatMap((field) => {
           const { def } = fieldPlan(plan, field)
           return def?.kind === 'generator'
             ? [[generatorKey(def.generator), def.generator] as const]
@@ -1337,9 +1304,9 @@ function dateConverters(plan: EfCorePlan) {
   return [
     ...new Set(
       plan.models.flatMap((model) =>
-        scalarFields(model).flatMap((field) => {
+        scalarFieldsOf(model).flatMap((field) => {
           const converter = dateConverter(fieldPlan(plan, field).clr, field.isList, plan.provider)
-          return converter === null ? [] : [converter]
+          return nonNull(converter)
         }),
       ),
     ),
@@ -1358,14 +1325,14 @@ function dateConverters(plan: EfCorePlan) {
  */
 function isWideNumeric(field: DMMF.Field, provider: Provider) {
   if (provider !== 'postgresql' || field.kind !== 'scalar' || field.type !== 'Decimal') return false
-  if (field.nativeType === undefined || field.nativeType === null) return true
+  if (!hasNativeType(field)) return true
   const [name, args] = field.nativeType
   return name === 'Decimal' && Number(args[1] ?? '0') > 28
 }
 
 function hasWideNumeric(plan: Pick<EfCorePlan, 'models' | 'provider'>) {
   return plan.models.some((model) =>
-    scalarFields(model).some((field) => isWideNumeric(field, plan.provider)),
+    scalarFieldsOf(model).some((field) => isWideNumeric(field, plan.provider)),
   )
 }
 
@@ -1544,10 +1511,10 @@ export function planEfCore(
   const whereOf = partialIndexWhere(blocks, options.provider)
   // DMMF leaves an `@ignore` field out of the model, but not out of an index that lists it: the
   // entity has no property for such an index to name, so it is left out with the field.
-  const planIndexes = (model: DMMF.Model): readonly EfIndex[] => {
-    const fieldNamesOf = new Set(model.fields.map((field) => field.name))
+  const planIndexes = (model: DMMF.Model): readonly PartialIndex[] => {
+    const names = new Set(fieldNamesOf(model))
     return modelIndexes(model, datamodel.indexes ?? [])
-      .filter((index) => index.fields.every((f) => fieldNamesOf.has(f.name)))
+      .filter((index) => index.fields.every((f) => names.has(f.name)))
       .map((index) => {
         const where = whereOf(model, index)
         return where === undefined ? index : partialIndex(index, where)
@@ -1582,7 +1549,7 @@ export function planEfCore(
   ].map((key) => ({ key, candidate: key }))
   const enumClasses = enumConverters(preliminary).map((e) => ({
     key: `enum:${e.name}`,
-    candidate: `${pascalCase(e.name)}Converter`,
+    candidate: `${makeTypeName(e.name)}Converter`,
   }))
   return {
     ...schema,
@@ -1696,7 +1663,7 @@ export function enumFile(plan: EfCorePlan, e: DMMF.DatamodelEnum) {
   const name = enumName(plan.names, e.name)
   const members = e.values.map((value) => [
     ...(plan.provider === 'postgresql'
-      ? [`    [${typeRef(CS.PgName)}(${csharpString(value.dbName ?? value.name)})]`]
+      ? [`    [${typeRef(CS.PgName)}(${csharpString(dbNameOf(value))})]`]
       : []),
     `    ${plan.names.enumMembers.get(e.name)?.get(value.name) ?? value.name},`,
   ])
@@ -1837,7 +1804,7 @@ function propertyConfig(
     isShared,
   )
   const facets = columnFacets(field, clr)
-  const column = columnName(field)
+  const column = dbNameOf(field)
   const calls = [
     ...valueGeneration,
     ...facets.filter((f) => !f.startsWith('.HasColumnType')),
@@ -1881,7 +1848,7 @@ function relationConfig(plan: EfCorePlan, fk: ForeignKey) {
   const withCall = `.With${isOneToOne ? 'One' : 'Many'}(${
     fk.inverse === undefined ? '' : `p => p.${propertyName(names, fk.principal, fk.inverse.name)}`
   })`
-  const dependentFields = new Map(fk.dependent.fields.map((f) => [f.name, f]))
+  const dependentFields = indexByName(fk.dependent.fields)
   const isRequired = fk.pairs.every((pair) => dependentFields.get(pair.from)?.isRequired === true)
   const principalKey =
     fk.alternateKey === null
@@ -1898,10 +1865,10 @@ function relationConfig(plan: EfCorePlan, fk: ForeignKey) {
     plan.foreignKeyNames.get(`${fk.dependent.name}.${fk.navigation.name}`) ??
     prismaConstraintName(
       [
-        tableName(fk.dependent),
+        dbNameOf(fk.dependent),
         ...(fk.navigation.relationFromFields ?? []).map((from) => {
           const field = dependentFields.get(from)
-          return field === undefined ? from : columnName(field)
+          return field === undefined ? from : dbNameOf(field)
         }),
       ].join('_'),
       '_fkey',
@@ -1962,8 +1929,13 @@ function prefixLengthCalls(plan: EfCorePlan, model: DMMF.Model, index: IndexInfo
   return lengths.some((length) => length > 0) ? [`.HasPrefixLength(${lengths.join(', ')})`] : []
 }
 
-function indexConfig(plan: EfCorePlan, model: DMMF.Model, index: EfIndex, isAlternateKey: boolean) {
-  const properties = fieldNames(index).map((f) => propertyName(plan.names, model, f))
+function indexConfig(
+  plan: EfCorePlan,
+  model: DMMF.Model,
+  index: PartialIndex,
+  isAlternateKey: boolean,
+) {
+  const properties = fieldNamesOf(index).map((f) => propertyName(plan.names, model, f))
   const name = csharpString(indexName(model, index))
   if (isAlternateKey) {
     return chain(
@@ -1978,7 +1950,7 @@ function indexConfig(plan: EfCorePlan, model: DMMF.Model, index: EfIndex, isAlte
   const method =
     index.algorithm === undefined || !isPostgres ? undefined : INDEX_METHODS[index.algorithm]
   // Npgsql writes no operator class for a column given an empty one: that column keeps the default.
-  const fieldByName = new Map(model.fields.map((mf) => [mf.name, mf]))
+  const fieldByName = indexByName(model.fields)
   const operators = index.fields.map((f) =>
     f.operatorClass === undefined || !isPostgres
       ? ''
@@ -2007,7 +1979,7 @@ function entityConfig(plan: EfCorePlan, model: DMMF.Model) {
   const names = plan.names
   const indexes = plan.indexesOf(model)
   const key = entityKey(model, keyIndexes(indexes))
-  const keyFields = key === null ? [] : fieldNames(key)
+  const keyFields = key === null ? [] : fieldNamesOf(key)
   const keyLine =
     key === null
       ? ['            entity.HasNoKey();']
@@ -2027,14 +1999,14 @@ function entityConfig(plan: EfCorePlan, model: DMMF.Model) {
   const mapTo = plan.views.has(model.name) ? 'ToView' : 'ToTable'
   const table =
     model.schema !== null
-      ? `            entity.${mapTo}(${csharpString(tableName(model))}, ${csharpString(model.schema)});`
-      : `            entity.${mapTo}(${csharpString(tableName(model))});`
+      ? `            entity.${mapTo}(${csharpString(dbNameOf(model))}, ${csharpString(model.schema)});`
+      : `            entity.${mapTo}(${csharpString(dbNameOf(model))});`
   // A unique criterion another model's foreign key references is an alternate key to EF Core,
   // which enforces it with a unique constraint of that name in place of the unique index.
   const referencedKeys = new Set(
     plan.foreignKeys.flatMap((fk) =>
       fk.principal === model && fk.alternateKey !== null
-        ? [fieldSetKey(fieldNames(fk.alternateKey))]
+        ? [fieldSetKey(fieldNamesOf(fk.alternateKey))]
         : [],
     ),
   )
@@ -2047,7 +2019,7 @@ function entityConfig(plan: EfCorePlan, model: DMMF.Model) {
         index,
         index.type === 'unique' &&
           index.where === undefined &&
-          referencedKeys.has(fieldSetKey(fieldNames(index))),
+          referencedKeys.has(fieldSetKey(fieldNamesOf(index))),
       ),
     )
   return [
@@ -2057,7 +2029,7 @@ function entityConfig(plan: EfCorePlan, model: DMMF.Model) {
       keyLine,
       [table],
       ...indexBlocks,
-      scalarFields(model).flatMap((field) => propertyConfig(plan, model, field, keyFields)),
+      scalarFieldsOf(model).flatMap((field) => propertyConfig(plan, model, field, keyFields)),
       ...plan.foreignKeys
         .filter((fk) => fk.dependent === model)
         .map((fk) => relationConfig(plan, fk)),
@@ -2081,7 +2053,7 @@ function updatedAtValue(clr: ClrMapping) {
 function stampUpdatedAt(plan: EfCorePlan) {
   const state = exprRef(CS.EntityState)
   const blocks = plan.models.flatMap((model) => {
-    const fields = scalarFields(model).filter((field) => field.isUpdatedAt === true)
+    const fields = scalarFieldsOf(model).filter((field) => field.isUpdatedAt === true)
     if (fields.length === 0) return []
     const stamps = fields.map((field) => {
       const name = propertyName(plan.names, model, field.name)
@@ -2254,7 +2226,7 @@ function enumConverter(plan: EfCorePlan, name: string, e: DMMF.DatamodelEnum) {
   const enumType = generatedRef(plan.names, enumName(plan.names, e.name))
   const members = e.values.map((value) => ({
     member: `${exprRef(enumType)}.${plan.names.enumMembers.get(e.name)?.get(value.name) ?? value.name}`,
-    label: csharpString(value.dbName ?? value.name),
+    label: csharpString(dbNameOf(value)),
   }))
   const toLabel = members.map(({ member, label }) => `v == ${member} ? ${label} : `).join('')
   const fromLabel = members.map(({ member, label }) => `v == ${label} ? ${member} : `).join('')
@@ -2287,7 +2259,7 @@ export function contextFile(plan: EfCorePlan) {
     `    public static void MapEnums(${typeRef(type)} ${parameter})`,
     '    {',
     ...plan.enums.map(
-      (e) => `        ${parameter}.MapEnum<${enumType(e)}>(${csharpString(e.dbName ?? e.name)});`,
+      (e) => `        ${parameter}.MapEnum<${enumType(e)}>(${csharpString(dbNameOf(e))});`,
     ),
     ...(wideNumeric ? numeric : []),
     '    }',
@@ -2359,7 +2331,7 @@ export function contextFile(plan: EfCorePlan) {
       isPostgres
         ? plan.enums.map(
             (e) =>
-              `        modelBuilder.HasPostgresEnum<${enumType(e)}>(name: ${csharpString(e.dbName ?? e.name)});`,
+              `        modelBuilder.HasPostgresEnum<${enumType(e)}>(name: ${csharpString(dbNameOf(e))});`,
           )
         : [],
       ...plan.models.map((model) => entityConfig(plan, model)),

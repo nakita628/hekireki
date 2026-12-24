@@ -1,4 +1,5 @@
-import { docBlockLines, makeValidationExtractor } from '../annotation/index.js'
+import { makeValidationExtractor } from '../annotation/index.js'
+import { docBlockLines, quotedList } from '../utils/index.js'
 import { schemaFromFields, validationSchemas } from './validation-schema.js'
 
 export function makeEffectInfer(modelName: string) {
@@ -30,7 +31,7 @@ export function makeEffectProperties(
 }
 
 export function makeEffectEnumExpression(values: readonly string[]) {
-  return `Schema.Literal(${values.map((v) => `'${v}'`).join(', ')})`
+  return `Schema.Literal(${quotedList(values, "'")})`
 }
 
 function makeEffectListExpression(element: string) {

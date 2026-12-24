@@ -1,11 +1,13 @@
 import type { DMMF } from '@prisma/generator-helper'
 import { Effect } from 'effect'
 
+import { isForeignKeyField } from '../../prisma/relations.js'
+import { describeValue, isReadonlyArray } from '../../utils/index.js'
 import type { SeedRow } from '../config.js'
 import { SeedGenerationError } from '../errors.js'
 import type { ModelTable } from '../plan.js'
 import type { Context } from './context.js'
-import { describeValue, inverseOwner, isKeyObject, isSeedList } from './context.js'
+import { inverseOwner, isKeyObject } from './context.js'
 
 /** Queues the rows nested under one parent-side field, each with its key to the parent filled. */
 function nestField(
@@ -19,7 +21,7 @@ function nestField(
     const owner = inverseOwner(context.tables, table, field)
     const nested = given[field.name]
     if (owner === undefined || nested === undefined || nested === null) return
-    const children = isSeedList(nested) ? nested : [nested]
+    const children = isReadonlyArray(nested) ? nested : [nested]
     const link = Object.fromEntries(
       (owner.relationFromFields ?? []).map((from, i) => [
         from,
@@ -57,9 +59,7 @@ function nestField(
  */
 export function nestChildren(context: Context, table: ModelTable, given: SeedRow, row: SeedRow) {
   return Effect.forEach(
-    table.model.fields.filter(
-      (field) => field.kind === 'object' && (field.relationFromFields ?? []).length === 0,
-    ),
+    table.model.fields.filter((field) => field.kind === 'object' && !isForeignKeyField(field)),
     (field) => nestField(context, table, field, given, row),
     { discard: true, concurrency: 1 },
   )

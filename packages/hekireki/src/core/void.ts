@@ -3,12 +3,11 @@ import { Effect } from 'effect'
 
 import { emit } from '../emit/index.js'
 import { fmt } from '../format/index.js'
-import { parsePrismaProvider } from '../generator/drizzle.js'
 import { externalProblem, voidSchema } from '../generator/void.js'
 import type { ExternalTables } from '../helper/drizzle.js'
-import { getBool, getString } from '../prisma/config.js'
 import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
 import { parseSchema, schemaText } from '../schema/index.js'
+import { activeProvider, getBool, getString, isSqlProvider } from '../utils/index.js'
 import { GeneratorConfigError } from './errors.js'
 import { outputFile, requireOutput } from './output.js'
 import { schemaFiles } from './schema-source.js'
@@ -19,13 +18,13 @@ const PROVIDERS = 'sqlite (D1), postgresql, cockroachdb, and mysql'
 function voidProvider(provider: string | null) {
   return Effect.gen(function* () {
     const named = provider ?? 'sqlite'
-    const result = parsePrismaProvider(named === 'postgres' ? 'postgresql' : named)
-    if (!result.ok) {
+    const known = named === 'postgres' ? 'postgresql' : named
+    if (!isSqlProvider(known)) {
       return yield* new GeneratorConfigError({
         message: `Unsupported provider for Hekireki-Void: ${named}. Supported providers are ${PROVIDERS}.`,
       })
     }
-    return result.value
+    return known
   })
 }
 
@@ -71,7 +70,7 @@ const AUTH_TABLES: ExternalTables = {
 export function voidCloud(options: GeneratorOptions) {
   return Effect.gen(function* () {
     const output = yield* requireOutput(options, 'Hekireki-Void')
-    const provider = yield* voidProvider(options.datasources[0]?.activeProvider ?? null)
+    const provider = yield* voidProvider(activeProvider(options) ?? null)
     const config = options.generator.config
     // A model mapped to a table of Better Auth is Void's to declare, unless `auth = false` says
     // the project makes those tables itself.

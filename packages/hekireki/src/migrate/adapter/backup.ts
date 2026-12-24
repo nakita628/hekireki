@@ -4,7 +4,7 @@ import { Effect } from 'effect'
 import { quoteIdentifier, stringLiteral } from 'er-sql'
 
 import type { Driver } from '../../database/driver.js'
-import { exists, fileStamp, makeDirectory, readDirectory, writeFile } from '../../file/index.js'
+import { entryNames, exists, fileStamp, makeDirectory, writeFile } from '../../file/index.js'
 import { MigrateConfigError } from '../errors.js'
 import { createPostgresBackup, restorePostgresBackup } from './backup-postgres.js'
 
@@ -87,9 +87,7 @@ export function listBackups(input: { readonly driver: Driver; readonly schemaDir
     if (driver.remote === true) return []
     if (driver.dialect === 'sqlite') {
       const directory = backupsDirectory(input.schemaDir)
-      const names = yield* readDirectory(directory).pipe(
-        Effect.orElseSucceed((): readonly string[] => []),
-      )
+      const names = yield* entryNames(directory)
       const files = names
         .filter((one) => /^backup_\d+\.db$/u.test(one))
         .toSorted()

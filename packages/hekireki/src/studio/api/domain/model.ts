@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import { dbNameOf, idFieldOf, indexByName, scalarFieldsOf } from '../../../utils/index.js'
 import * as ValuesDomain from './values.js'
 
 const Model = z
@@ -102,7 +103,7 @@ const TableColumnsInput = z
  * // ['id', 'role']
  */
 export function tableColumns(input: z.infer<typeof TableColumnsInput>) {
-  return input.model.fields.filter((f) => f.kind !== 'object')
+  return scalarFieldsOf(input.model)
 }
 
 const ColumnNameInput = z
@@ -131,7 +132,7 @@ const ColumnNameInput = z
  * // 'created_at'
  */
 export function columnName(input: z.infer<typeof ColumnNameInput>) {
-  return input.field.dbName ?? input.field.name
+  return dbNameOf(input.field)
 }
 
 const KeyFieldsInput = z.object({ model: Model }).readonly().meta({ description: 'A studio model' })
@@ -149,7 +150,7 @@ export function keyFields(input: z.infer<typeof KeyFieldsInput>) {
   const { model } = input
   const composite = model.primaryKey ?? []
   if (composite.length > 0) return composite
-  const id = model.fields.find((f) => f.isId)
+  const id = idFieldOf(model)
   if (id !== undefined) return [id.name]
   const unique = model.fields.find((f) => f.isUnique && f.kind !== 'object')
   return unique !== undefined ? [unique.name] : []
@@ -167,7 +168,7 @@ const TableNameInput = z.object({ model: Model }).readonly().meta({ description:
  * // 'users'
  */
 export function tableName(input: z.infer<typeof TableNameInput>) {
-  return input.model.dbName ?? input.model.name
+  return dbNameOf(input.model)
 }
 
 /** The stored name of every member of an enum: its `@map`, else the member name. */
@@ -175,7 +176,7 @@ function memberNames(enums: z.infer<typeof Enums>, type: string) {
   const declared = enums.find((e) => e.name === type)
   return (declared?.values ?? []).map((value) => ({
     name: value.name,
-    dbName: value.dbName ?? value.name,
+    dbName: dbNameOf(value),
   }))
 }
 
@@ -278,7 +279,7 @@ const MakeColumnValuesInput = z
  * // { id: 1, user_role: 'admin' }
  */
 export function makeColumnValues(input: z.infer<typeof MakeColumnValuesInput>) {
-  const fields = new Map(tableColumns({ model: input.model }).map((f) => [f.name, f]))
+  const fields = indexByName(tableColumns({ model: input.model }))
   const enumValues = makeEnumWriteValues({ model: input.model, enums: input.enums ?? [] })
   return Object.fromEntries(
     Object.entries(input.row).flatMap(([name, value]) => {

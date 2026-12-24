@@ -9,9 +9,10 @@ import { resolveDatabaseUrl } from '../database/resolve.js'
 import type { Dialect } from '../database/url.js'
 import { emitRaw } from '../emit/index.js'
 import { exists } from '../file/index.js'
-import { dialectOf, parseSchema, readSchemaFiles, schemaText } from '../schema/index.js'
+import { parseSchema, readSchemaFiles, schemaText } from '../schema/index.js'
 import type { GeneratorBlock, SchemaFile } from '../schema/index.js'
 import { DEFAULT_SCHEMA_PATHS, prismaSchemaPath } from '../schema/path.js'
+import { dialectOrNull, errorMessage } from '../utils/index.js'
 import { seedWithClient } from './client.js'
 import type { SeedConfig } from './config.js'
 import { discoverClient } from './discover.js'
@@ -128,7 +129,7 @@ function withOverrides(config: SeedConfig, overrides: SeedOverrides) {
 
 /** The dialect the SQL is written for; the seeder writes the three databases Prisma has adapters for. */
 function requireDialect(provider: string | null, purpose: string) {
-  const dialect = dialectOf(provider)
+  const dialect = dialectOrNull(provider)
   return dialect === null
     ? Effect.fail(
         new SeedConfigError({
@@ -157,7 +158,7 @@ function findClient(input: {
         try: () => Promise.resolve(factory()),
         catch: (error) =>
           new SeedDatabaseError({
-            message: `\`client\` threw: ${error instanceof Error ? error.message : String(error)}`,
+            message: `\`client\` threw: ${errorMessage(error)}`,
           }),
       })
       return { client, source: 'config' }
@@ -218,7 +219,7 @@ function seedProgram(overrides: SeedOverrides, cwd: string) {
       tables,
       config,
       faker,
-      dialect: dialectOf(schema.provider),
+      dialect: dialectOrNull(schema.provider),
     })
     const report = {
       seed: config.seed,

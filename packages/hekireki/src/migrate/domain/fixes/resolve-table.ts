@@ -1,3 +1,4 @@
+import { indexByName } from '../../../utils/index.js'
 import type { makeConversions } from '../conversion.js'
 import type { ModelFixes } from '../decisions.js'
 import type { makeExpectedTables } from '../tables.js'
@@ -23,7 +24,7 @@ export function resolveTable(input: {
   const where = table.model
   const inDatabase = (column: string) => actual.columns.some((c) => c.name === column)
   const fieldOf = (field: string) => table.columns.find((c) => c.field === field)
-  const actualColumnOf = new Map(actual.columns.toReversed().map((c) => [c.name, c]))
+  const actualColumnOf = indexByName(actual.columns.toReversed())
   const fields = Object.entries(config.fields ?? {}).map(([field, fix]) => {
     const column = fieldOf(field)
     if (column === undefined) {

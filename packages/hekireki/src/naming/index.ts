@@ -1,23 +1,4 @@
-/**
- * A Prisma name as a type name: the underscores join words, each word starts in upper case, and a
- * word in capitals throughout (`PENDING`, `ID`) is lower-cased after its first letter; any other
- * casing is the schema author's and is kept (`sku_code` → `SkuCode`, `userID` → `UserID`,
- * `PENDING_REVIEW` → `PendingReview`).
- *
- * @param name - A Prisma model, field or enum value name.
- * @returns The PascalCase name.
- */
-export function pascalCase(name: string) {
-  const text = name
-    .split('_')
-    .filter((word) => word !== '')
-    .map((word) => {
-      const rest = word.slice(1)
-      return `${word.charAt(0).toUpperCase()}${word === word.toUpperCase() ? rest.toLowerCase() : rest}`
-    })
-    .join('')
-  return /^\p{L}/u.test(text) ? text : `_${text}`
-}
+// Names that must not meet: two columns that come to one property, a model called as a keyword is.
 
 /**
  * The first of `candidate`, `candidate1`, `candidate2`, ... that is free — the numbering
@@ -35,6 +16,19 @@ export function uniqueName(candidate: string, isTaken: (name: string) => boolean
   return candidate
 }
 
+/**
+ * A name for each key, in the order given: the candidate as it is, or numbered where one before it,
+ * or a reserved name, already has it.
+ *
+ * @param candidates - The preferred name of each key.
+ * @param reserved - The names that are taken from the start.
+ * @param fold - What two names are compared by: the name itself, or its lower case for a target that
+ *   does not tell them apart.
+ * @returns The name of each key.
+ * @example
+ * allocate([{ key: 'a', candidate: 'Tag' }, { key: 'b', candidate: 'Tag' }], [], (name) => name)
+ * // Map { 'a' => 'Tag', 'b' => 'Tag1' }
+ */
 export function allocate(
   candidates: readonly { readonly key: string; readonly candidate: string }[],
   reserved: readonly string[],

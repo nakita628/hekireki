@@ -6,6 +6,17 @@ import { BASE_RULES, JEST_RULES, LINT_CATEGORIES, LINT_OPTIONS } from '../../lin
 // is the client, which Vite bundles for the browser.
 const STUDIO_SERVER = ['src/studio/api/**', 'src/studio/{index,start,dev}.*']
 
+// Where a reusable function is: `utils` for one that needs nothing but its arguments, and the
+// directory of its subject for one that needs more.
+const SHARED = [
+  'src/utils/**',
+  'src/annotation/**',
+  'src/literal/**',
+  'src/naming/**',
+  'src/prisma/**',
+  'src/sql/**',
+]
+
 export default defineConfig({
   pack: {
     entry: {
@@ -529,9 +540,14 @@ export default defineConfig({
         },
       },
       {
-        // A module is named for what it holds, never `utils` (lint/codegen.js).
+        // A function several modules need is in src/utils/index.ts, or in the directory of its
+        // subject, and is written once (lint/reuse.js).
         files: ['src/**'],
-        rules: { 'custom/no-utils-module': 'error' },
+        rules: {
+          'custom/one-utils-module': 'error',
+          'custom/no-restated-util': 'error',
+          'custom/no-duplicate-function': 'error',
+        },
       },
       // Architecture rules for src: each directory may import only the siblings
       // listed in its message. Regexes match relative specifiers only, so external
@@ -544,18 +560,22 @@ export default defineConfig({
       // is why the leaf directories are split into blocks below instead of
       // sharing one.
       {
+        // The functions any layer may call, in Node and in the browser alike. Each does one thing
+        // and stands alone: the module imports nothing, not a type either, holds exported functions
+        // only, and none of them calls another (lint/reuse.js).
+        files: ['src/utils/**'],
+        rules: {
+          'custom/standalone-function': 'error',
+          'custom/single-responsibility': 'error',
+        },
+      },
+      {
         // The modules the generators are built from, each named for what it holds: annotation
-        // (`///` comments), naming (cases and names), prisma (DMMF and the schema text), literal
-        // (other languages' literals), list and network. They read each other, and of the rest of
-        // the project only the shared types.
-        files: [
-          'src/annotation/**',
-          'src/naming/**',
-          'src/prisma/**',
-          'src/literal/**',
-          'src/list/**',
-          'src/network/**',
-        ],
+        // (`///` comments), literal (other languages' literals), naming (plurals and unique names)
+        // and prisma (DMMF and the schema text). A function is here for what it needs to do its
+        // one thing: a table, Prisma's types, another function. They read `utils`, each other and
+        // the shared types, and nothing else of the project.
+        files: ['src/annotation/**', 'src/literal/**', 'src/naming/**', 'src/prisma/**'],
         rules: {
           'no-restricted-imports': [
             'error',
@@ -569,35 +589,14 @@ export default defineConfig({
                   group: [
                     '../**',
                     '!../types/**',
+                    '!../utils/**',
                     '!../annotation/**',
+                    '!../literal/**',
                     '!../naming/**',
                     '!../prisma/**',
-                    '!../literal/**',
-                    '!../list/**',
-                    '!../network/**',
                   ],
                   message:
-                    'leaf module: it imports nothing of the project but the shared types and the other leaves',
-                },
-              ],
-            },
-          ],
-        },
-      },
-      {
-        files: ['src/format/**'],
-        rules: {
-          'no-restricted-imports': [
-            'error',
-            {
-              paths: [
-                { name: 'node:fs', message: 'file I/O belongs in src/file' },
-                { name: 'node:fs/promises', message: 'file I/O belongs in src/file' },
-              ],
-              patterns: [
-                {
-                  group: ['../**', '!../types/**'],
-                  message: 'leaf module: it imports nothing of the project but the shared types',
+                    'leaf module: it imports nothing of the project but the shared types, utils and the other leaves',
                 },
               ],
             },
@@ -628,6 +627,63 @@ export default defineConfig({
         },
       },
       {
+        // What every layer builds on returns the same value for the same arguments, says what it is
+        // for in a TSDoc and has a test beside it.
+        files: SHARED,
+        rules: {
+          'custom/generator-pure': 'error',
+          'custom/require-tsdoc': 'error',
+          'custom/require-test': 'error',
+        },
+      },
+      {
+        // One function, one thing: what outgrows these is two functions, and the smaller one is the
+        // one the next caller needs.
+        files: SHARED,
+        excludeFiles: ['**/*.test.ts'],
+        rules: {
+          complexity: ['error', { max: 10 }],
+          'max-params': ['error', { max: 4 }],
+          'max-lines-per-function': [
+            'error',
+            { max: 30, skipBlankLines: true, skipComments: true },
+          ],
+        },
+      },
+      {
+        // One that needs nothing but its arguments is smaller still.
+        files: ['src/utils/index.ts'],
+        rules: {
+          complexity: ['error', { max: 8 }],
+          'max-params': ['error', { max: 3 }],
+          'max-lines-per-function': [
+            'error',
+            { max: 20, skipBlankLines: true, skipComments: true },
+          ],
+        },
+      },
+      {
+        files: ['src/format/**'],
+        rules: {
+          'no-restricted-imports': [
+            'error',
+            {
+              paths: [
+                { name: 'node:fs', message: 'file I/O belongs in src/file' },
+                { name: 'node:fs/promises', message: 'file I/O belongs in src/file' },
+              ],
+              patterns: [
+                {
+                  group: ['../**', '!../types/**', '!../utils/**'],
+                  message:
+                    'leaf module: it imports nothing of the project but the shared types and utils',
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
         // `src/file` owns node:fs.
         files: ['src/file/**'],
         rules: {
@@ -636,8 +692,8 @@ export default defineConfig({
             {
               patterns: [
                 {
-                  regex: '^\\.\\./',
-                  message: 'leaf module: no project-internal imports allowed',
+                  group: ['../**', '!../utils/**'],
+                  message: 'leaf module: it imports nothing of the project but the utils',
                 },
               ],
             },
@@ -654,8 +710,8 @@ export default defineConfig({
               patterns: [
                 {
                   regex:
-                    '^(\\.\\./)+(bin|core|emit|format|generator|helper|annotation|naming|prisma|literal|list|network)(/.*)?$',
-                  message: 'cli may only import file and studio',
+                    '^(\\.\\./)+(bin|core|emit|format|generator|helper|annotation|literal|naming|prisma)(/.*)?$',
+                  message: 'cli may only import file, studio and utils',
                 },
               ],
             },
@@ -678,7 +734,7 @@ export default defineConfig({
                 {
                   regex: '^(\\.\\./)+(bin|cli|core|emit)(/.*)?$',
                   message:
-                    'the studio server may only import format, file, generator, helper and the leaves (annotation, naming, prisma, literal, list, network)',
+                    'the studio server may only import format, file, generator, helper, utils and the leaves (annotation, literal, naming, prisma, sql)',
                 },
               ],
             },
@@ -695,16 +751,7 @@ export default defineConfig({
       },
       {
         // The generators return the same text for the same schema (lint/codegen.js).
-        files: [
-          'src/helper/**',
-          'src/generator/**',
-          'src/annotation/**',
-          'src/naming/**',
-          'src/prisma/**',
-          'src/literal/**',
-          'src/list/**',
-          'src/network/**',
-        ],
+        files: ['src/helper/**', 'src/generator/**'],
         rules: { 'custom/generator-pure': 'error' },
       },
       {
@@ -770,13 +817,13 @@ export default defineConfig({
       {
         // Every pure half (studio/api, migrate, database) tests each module beside it.
         files: ['src/**/domain/**'],
-        rules: { 'custom/domain-require-test': 'error' },
+        rules: { 'custom/require-test': 'error' },
       },
       {
         // The fixes are one module split in parts: fixes/index.test.ts holds them through
         // fixes/index.ts, the one way the rest of migrate reaches them.
         files: ['src/migrate/domain/fixes/**'],
-        rules: { 'custom/domain-require-test': 'off' },
+        rules: { 'custom/require-test': 'off' },
       },
       {
         files: ['src/studio/api/domain/**'],
@@ -810,7 +857,8 @@ export default defineConfig({
               patterns: [
                 {
                   regex: '^(\\.\\./)+(bin|cli|core|emit|file|format|generator|studio)(/.*)?$',
-                  message: 'migrate/domain may only import sql, and types of database and seed',
+                  message:
+                    'migrate/domain may only import utils, the leaves (prisma, sql, ...), and types of database and seed',
                 },
                 {
                   regex: '^(\\.\\./)+(adapter/.*|check\\.js|report\\.js|errors\\.js|index\\.js)$',
@@ -840,9 +888,9 @@ export default defineConfig({
               ],
               patterns: [
                 {
-                  group: ['../**', '!../../constants/**', '!../../types/**'],
+                  group: ['../**', '!../../constants/**', '!../../types/**', '!../../utils/**'],
                   message:
-                    'database/domain must stay pure: it imports nothing of src/database or the rest of hekireki but the shared constants and types',
+                    'database/domain must stay pure: it imports nothing of src/database or the rest of hekireki but the shared constants, types and utils',
                 },
               ],
             },
@@ -925,7 +973,7 @@ export default defineConfig({
               patterns: [
                 {
                   regex:
-                    '^((\\.\\./)+(bin|cli|core|emit|format|file|generator|helper|annotation|naming|prisma|literal|list|network|api|studio/api)|\\./api)(/.*)?$',
+                    '^((\\.\\./)+(bin|cli|core|emit|format|file|generator|helper|annotation|literal|naming|prisma|api|studio/api)|\\./api)(/.*)?$',
                   message:
                     'browser code may only take types from the server (type-only imports of routes are allowed)',
                   allowTypeImports: true,
@@ -971,8 +1019,8 @@ export default defineConfig({
               patterns: [
                 {
                   regex:
-                    '^(\\.\\./)+(bin|cli|core|generator|helper|annotation|naming|prisma|literal|list|network)(/.*)?$',
-                  message: 'emit may only import format, file',
+                    '^(\\.\\./)+(bin|cli|core|generator|helper|annotation|literal|naming|prisma)(/.*)?$',
+                  message: 'emit may only import format, file and utils',
                 },
               ],
             },
@@ -993,7 +1041,7 @@ export default defineConfig({
                 {
                   regex: '^(\\.\\./)+(bin|cli|core|emit|format|file)(/.*)?$',
                   message:
-                    'generator and helper may only import the leaves (annotation, naming, prisma, literal, list, network) and each other',
+                    'generator and helper may only import utils, the leaves (annotation, literal, naming, prisma, sql) and each other',
                 },
               ],
             },
@@ -1014,7 +1062,7 @@ export default defineConfig({
                 {
                   regex: '^(\\.\\./)+(bin|cli)(/.*)?$',
                   message:
-                    'core may only import the leaves (annotation, naming, prisma, literal, list, network), generator, helper, emit, format, file',
+                    'core may only import utils, the leaves (annotation, literal, naming, prisma, sql), generator, helper, emit, format, file',
                 },
               ],
             },
@@ -1034,8 +1082,9 @@ export default defineConfig({
               patterns: [
                 {
                   regex:
-                    '^(\\.\\./)+(diagram|emit|format|generator|helper|annotation|naming|prisma|literal|list|network)(/.*)?$',
-                  message: 'bin may only import core, cli and file (the layer the entry provides)',
+                    '^(\\.\\./)+(diagram|emit|format|generator|helper|annotation|literal|naming|prisma)(/.*)?$',
+                  message:
+                    'bin may only import core, cli, file (the layer the entry provides) and utils',
                 },
               ],
             },
@@ -1047,19 +1096,7 @@ export default defineConfig({
         // backend: Studio's server, cli, file, emit, format. The generators build source text
         // imperatively and the React client names components in
         // PascalCase, so those rules stop at their doors.
-        files: [
-          'src/helper/**',
-          'src/generator/**',
-          'src/core/**',
-          'src/bin/**',
-          'src/annotation/**',
-          'src/naming/**',
-          'src/prisma/**',
-          'src/literal/**',
-          'src/list/**',
-          'src/network/**',
-          'src/studio/**',
-        ],
+        files: ['src/helper/**', 'src/generator/**', 'src/core/**', 'src/bin/**', 'src/studio/**'],
         excludeFiles: STUDIO_SERVER,
         rules: {
           'custom/no-let': 'off',

@@ -1,4 +1,5 @@
 import { makeValidationExtractor } from '../annotation/index.js'
+import { quotedList } from '../utils/index.js'
 import {
   makePropertiesGenerator,
   schemaFromFields,
@@ -17,7 +18,7 @@ export function makeZodSchema(modelName: string, fields: string, objectType?: 's
 }
 
 export function makeZodEnumExpression(values: readonly string[]) {
-  return `enum([${values.map((v) => `'${v}'`).join(', ')}])`
+  return `enum([${quotedList(values, "'")}])`
 }
 
 export function makeZodListExpression(element: string) {

@@ -1,9 +1,10 @@
 import { buttonVariants } from '@heroui/react'
 import { Link } from '@tanstack/react-router'
 import type { SchemaEnum } from 'er-chart-react'
-import { CopyButton, enumUses, EnumView as EnumPage } from 'er-studio-react'
+import { enumUses, EnumView as EnumPage } from 'er-studio-react'
 import { LuFileText } from 'react-icons/lu'
 
+import { copyButton } from '../../components/copy-button.js'
 import { studioLink } from '../../components/studio-link.js'
 
 type Schema = {
@@ -15,10 +16,6 @@ type Schema = {
       readonly type: string
     }[]
   }[]
-}
-
-function copyButton(text: string, what: string) {
-  return <CopyButton text={text} what={what} />
 }
 
 /** An enum's page, on er-studio-react's: its values, the fields that use it, and the way to its block. */

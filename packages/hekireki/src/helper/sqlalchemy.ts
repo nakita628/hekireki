@@ -1,36 +1,52 @@
 import type { DMMF } from '@prisma/generator-helper'
 
 import { stripAnnotations } from '../annotation/index.js'
-import {
-  jsonToPythonLiteral,
-  PYTHON_KEYWORDS,
-  pythonDocstringLines,
-  toPythonString,
-} from '../literal/python.js'
-import { constraintName, indexPrefix, makePascalCase, makeSnakeCase } from '../naming/case.js'
+import { PYTHON_KEYWORDS, jsonToPythonLiteral, pythonDocstringLines } from '../literal/python.js'
 import { allocate } from '../naming/index.js'
+import { constraintName, serialSequenceName } from '../prisma/constraint.js'
 import {
-  nativeArgs,
-  backRelation,
   cuidDefaultVersion,
-  fieldColumn,
+  dbGeneratedExpression,
   isAutoincrement,
-  isSequenceDefault,
   isFunctionDefault,
   isNowDefault,
+  isSequenceDefault,
   isUlidDefault,
   nanoidDefault,
-  primaryKeyFields,
+  takesWriteTime,
+  uuidDefaultVersion,
+} from '../prisma/default.js'
+import { storedEnumValue } from '../prisma/enum.js'
+import { INDEX_METHODS, indexPrefix, operatorClassName } from '../prisma/indexes.js'
+import { primaryKeyFields } from '../prisma/key.js'
+import { hasNativeType, nativeArgs } from '../prisma/native-type.js'
+import {
+  implicitJoinTables,
+  isForeignKeyField,
   referentialActions,
   relationEnds,
-  uuidDefaultVersion,
-} from '../prisma/model.js'
+} from '../prisma/relations.js'
 import {
-  INDEX_METHODS,
-  operatorClassName,
-  serialSequenceName,
+  dbNameOf,
+  doubleQuoted,
+  fieldColumn,
+  fieldColumns,
+  fieldNamesOf,
+  idFieldOf,
+  indexByName,
+  isIntegerType,
+  isObject,
+  isPostgresFamily,
+  isSameList,
+  makePascalCase,
+  makeSnakeCase,
+  nonNull,
+  quotedList,
+  quotedName,
+  scalarFieldsOf,
+  someField,
   sqlString,
-} from '../prisma/postgres.js'
+} from '../utils/index.js'
 
 const PRISMA_TO_PYTHON: { [k: string]: string } = {
   String: 'str',
@@ -201,25 +217,17 @@ function whereKeyword(provider: string) {
 function whereArg(index: SqlIndex, provider: string) {
   const keyword = whereKeyword(provider)
   if (index.where === undefined || keyword === null) return null
-  return `${keyword}=literal_column(${toPythonString(index.where)})`
-}
-
-// A column name as the dialect quotes it, the quote a name holds doubled.
-function sqlQuoted(name: string, provider: string) {
-  if (provider === 'mysql') return `\`${name.replaceAll('`', '``')}\``
-  if (provider === 'sqlserver') return `[${name.replaceAll(']', ']]')}]`
-  return `"${name.replaceAll('"', '""')}"`
-}
-
-// Whether the provider is PostgreSQL or CockroachDB, whose dialect in SQLAlchemy is PostgreSQL's.
-function isPostgres(provider: string) {
-  return provider === 'postgresql' || provider === 'cockroachdb'
+  return `${keyword}=literal_column(${doubleQuoted(index.where)})`
 }
 
 // The operator class of an index's column (`ops:`) as PostgreSQL names it; null where none is
 // given or the dialect has none.
 function columnOperatorClass(model: DMMF.Model, field: DMMF.IndexField, provider: string) {
-  if (!isPostgres(provider) || field.operatorClass === undefined || field.operatorClass === '') {
+  if (
+    !isPostgresFamily(provider) ||
+    field.operatorClass === undefined ||
+    field.operatorClass === ''
+  ) {
     return null
   }
   const nativeType = model.fields.find((mf) => mf.name === field.name)?.nativeType?.[0]
@@ -240,27 +248,27 @@ function columnPrefix(model: DMMF.Model, field: DMMF.IndexField, provider: strin
 function indexColumnArg(model: DMMF.Model, field: DMMF.IndexField, provider: string) {
   const column = fieldColumn(model, field.name)
   const prefix = columnPrefix(model, field, provider)
-  if (field.sortOrder !== 'desc' && prefix === undefined) return toPythonString(column)
+  if (field.sortOrder !== 'desc' && prefix === undefined) return doubleQuoted(column)
   const operatorClass = columnOperatorClass(model, field, provider)
-  const sql = `${sqlQuoted(column, provider)}${prefix === undefined ? '' : `(${prefix})`}${operatorClass === null ? '' : ` ${operatorClass}`}`
-  return `literal_column(${toPythonString(sql)})${field.sortOrder === 'desc' ? '.desc()' : ''}`
+  const sql = `${quotedName(column, provider)}${prefix === undefined ? '' : `(${prefix})`}${operatorClass === null ? '' : ` ${operatorClass}`}`
+  return `literal_column(${doubleQuoted(sql)})${field.sortOrder === 'desc' ? '.desc()' : ''}`
 }
 
 // The method (`type:`) and the operator classes of the ascending columns of an index on
 // PostgreSQL, as the keywords of Index(): postgresql_ops is keyed by the column's key, which is
 // its name in the database. A B-tree is the default and is left unsaid.
 function postgresIndexArgs(model: DMMF.Model, index: SqlIndex, provider: string) {
-  if (!isPostgres(provider)) return []
+  if (!isPostgresFamily(provider)) return []
   const method = index.algorithm === undefined ? undefined : INDEX_METHODS[index.algorithm]
   const ops = index.fields
     .filter((f) => f.sortOrder !== 'desc')
     .flatMap((f) => {
       const operatorClass = columnOperatorClass(model, f, provider)
       if (operatorClass === null) return []
-      return [`${toPythonString(fieldColumn(model, f.name))}: ${toPythonString(operatorClass)}`]
+      return [`${doubleQuoted(fieldColumn(model, f.name))}: ${doubleQuoted(operatorClass)}`]
     })
   return [
-    ...(method === undefined ? [] : [`postgresql_using=${toPythonString(method)}`]),
+    ...(method === undefined ? [] : [`postgresql_using=${doubleQuoted(method)}`]),
     ...(ops.length === 0 ? [] : [`postgresql_ops={${ops.join(', ')}}`]),
   ]
 }
@@ -280,7 +288,7 @@ function readsLiteralColumn(model: DMMF.Model, indexes: readonly SqlIndex[], pro
 // The indexes and uniques of a model whose fields are all on it: one that lists an `@ignore`d
 // field, which has no column, is left out.
 function modelIndexes(model: DMMF.Model, indexes: readonly SqlIndex[]) {
-  const fieldNames = new Set(model.fields.map((mf) => mf.name))
+  const fieldNames = new Set(fieldNamesOf(model))
   return indexes.filter(
     (idx) =>
       idx.model === model.name &&
@@ -409,7 +417,7 @@ function temporalNativeType(nativeName: string, args: readonly string[], provide
 // where only it carries a length, a precision or `unsigned`.
 function resolveNativeType(field: DMMF.Field, provider: string) {
   const baseType = plainType(field.type, provider)
-  if (field.nativeType === undefined || field.nativeType === null) return baseType
+  if (!hasNativeType(field)) return baseType
 
   const [nativeName] = field.nativeType
   const args = nativeArgs(field)
@@ -473,7 +481,7 @@ function needsExplicitSaType(field: DMMF.Field, provider: string) {
   // BIGINT in the DDL.
   if (field.type === 'BigInt') return true
   // A native type that comes out as the column's plain type is left to type_annotation_map.
-  if (field.nativeType !== undefined && field.nativeType !== null) {
+  if (hasNativeType(field)) {
     const plain = resolveNativeType({ ...field, nativeType: null }, provider)
     if (resolveNativeType(field, provider) !== plain) return true
   }
@@ -481,7 +489,7 @@ function needsExplicitSaType(field: DMMF.Field, provider: string) {
 }
 
 function pythonTypeForNative(field: DMMF.Field) {
-  if (field.nativeType === undefined || field.nativeType === null) {
+  if (!hasNativeType(field)) {
     const raw = prismaTypeToPythonType(field.type)
     return raw === 'Decimal' ? 'DecimalType' : raw
   }
@@ -584,46 +592,21 @@ function getAssociations(model: DMMF.Model, allModels: readonly DMMF.Model[]) {
 }
 
 export function collectManyToManyTables(allModels: readonly DMMF.Model[]) {
-  const modelByName = new Map(allModels.map((m) => [m.name, m]))
-  const candidates = allModels.flatMap((model) =>
-    model.fields.flatMap((field) => {
-      if (field.kind !== 'object' || !field.isList) return []
-      if (!modelByName.has(field.type)) return []
-      const otherSide = backRelation(field, model, allModels)
-      if (otherSide?.isList !== true) return []
-
-      const [leftName, rightName] =
-        model.name < field.type ? [model.name, field.type] : [field.type, model.name]
-      const leftModelObj = modelByName.get(leftName)
-      const rightModelObj = modelByName.get(rightName)
-
-      // Prisma names the implicit join table `_<relationName>` (default
-      // relationName is the two model names alphabetically joined by "To").
-      const relationName = field.relationName ?? `${leftName}To${rightName}`
-      return [
-        {
-          relationName,
-          info: {
-            relationName,
-            tableName: `_${relationName}`,
-            varName: associationVarName(relationName),
-            leftModel: leftName,
-            leftTable: leftModelObj?.dbName ?? leftName,
-            leftPkField: leftModelObj?.fields.find((f) => f.isId),
-            rightModel: rightName,
-            rightTable: rightModelObj?.dbName ?? rightName,
-            rightPkField: rightModelObj?.fields.find((f) => f.isId),
-          },
-        },
-      ]
-    }),
-  )
-
-  const seen = new Set<string>()
-  return candidates.flatMap(({ relationName, info }) => {
-    if (seen.has(relationName)) return []
-    seen.add(relationName)
-    return [info]
+  const modelByName = indexByName(allModels)
+  return implicitJoinTables(allModels).map(({ left, right, relationName }) => {
+    const leftModel = modelByName.get(left)
+    const rightModel = modelByName.get(right)
+    return {
+      relationName,
+      tableName: `_${relationName}`,
+      varName: associationVarName(relationName),
+      leftModel: left,
+      leftTable: leftModel?.dbName ?? left,
+      leftPkField: idFieldOf(leftModel),
+      rightModel: right,
+      rightTable: rightModel?.dbName ?? right,
+      rightPkField: idFieldOf(rightModel),
+    }
   })
 }
 
@@ -714,7 +697,7 @@ function dateTimeDefault(field: DMMF.Field, def: string) {
   if (nativeName === 'Date') return `date.fromisoformat("${iso.slice(0, 10)}")`
   if (nativeName === 'Time') return `time_type.fromisoformat("${iso.slice(11, 23)}")`
   if (nativeName === 'Timetz') return `time_type.fromisoformat("${iso.slice(11, 23)}+00:00")`
-  return `datetime.fromisoformat(${toPythonString(def)})`
+  return `datetime.fromisoformat(${doubleQuoted(def)})`
 }
 
 // DMMF carries BigInt defaults as digit strings, DateTime literals as ISO
@@ -725,11 +708,9 @@ function stringDefault(field: DMMF.Field, def: string) {
   if (field.type === 'DateTime') return dateTimeDefault(field, def)
   if (field.type === 'Json') {
     const parsed: unknown = JSON.parse(def)
-    return typeof parsed === 'object' && parsed !== null
-      ? `lambda: ${jsonToPythonLiteral(parsed)}`
-      : jsonToPythonLiteral(parsed)
+    return isObject(parsed) ? `lambda: ${jsonToPythonLiteral(parsed)}` : jsonToPythonLiteral(parsed)
   }
-  return toPythonString(def)
+  return doubleQuoted(def)
 }
 
 function formatDefault(field: DMMF.Field, enumDef?: DMMF.DatamodelEnum) {
@@ -738,8 +719,7 @@ function formatDefault(field: DMMF.Field, enumDef?: DMMF.DatamodelEnum) {
   // An enum default arrives as the Prisma-level value name; the column stores
   // the @map-ped database value.
   if (field.kind === 'enum' && typeof def === 'string') {
-    const value = enumDef?.values.find((v) => v.name === def)
-    return toPythonString(value?.dbName ?? def)
+    return doubleQuoted(storedEnumValue(enumDef, def))
   }
   // A scalar-list default is a JSON-compatible array; lambda avoids the
   // shared-mutable-default pitfall.
@@ -764,7 +744,7 @@ function sqlLiteral(
   provider: string,
 ) {
   if (field.kind === 'enum') {
-    return sqlString(enumDef?.values.find((v) => v.name === value)?.dbName ?? String(value))
+    return sqlString(storedEnumValue(enumDef, String(value)))
   }
   if (typeof value === 'boolean') return value ? 'true' : 'false'
   // SQLAlchemy puts a MySQL default with a sign or a point in parentheses, which makes it an
@@ -834,17 +814,15 @@ function serverDefault(
 
 function usesNativeType(models: readonly DMMF.Model[], names: readonly string[]) {
   const nameSet = new Set(names)
-  return models.some((m) => m.fields.some((f) => nameSet.has(f.nativeType?.[0] ?? '')))
+  return someField(models, (f) => nameSet.has(f.nativeType?.[0] ?? ''))
 }
 
 // A column read through UtcDateTime, or UtcTimestamp made on it: a DateTime with no native type
 // (through the base's type_annotation_map), a `@db.Timestamp` or a `@db.DateTime`.
 function usesUtcDateTime(models: readonly DMMF.Model[]) {
-  return models.some((m) =>
-    m.fields.some(
-      (f) =>
-        f.type === 'DateTime' && ['', 'Timestamp', 'DateTime'].includes(f.nativeType?.[0] ?? ''),
-    ),
+  return someField(
+    models,
+    (f) => f.type === 'DateTime' && ['', 'Timestamp', 'DateTime'].includes(f.nativeType?.[0] ?? ''),
   )
 }
 
@@ -858,7 +836,7 @@ function needsForeignKeysParam(
 ) {
   const keysTo = (from: string, to: string) =>
     (allModels.find((m) => m.name === from)?.fields ?? []).filter(
-      (f) => f.kind === 'object' && f.type === to && (f.relationFromFields ?? []).length > 0,
+      (f) => f.type === to && isForeignKeyField(f),
     ).length
   const back = modelName === targetModelName ? 0 : keysTo(targetModelName, modelName)
   return keysTo(modelName, targetModelName) + back > 1
@@ -977,7 +955,7 @@ function columnTypeArgs(
     const enumDef = enumMap.get(field.type)
     // The database stores the @map-ped values under the @@map-ped type name.
     const valuesStr =
-      enumDef !== undefined ? enumDef.values.map((v) => `"${v.dbName ?? v.name}"`).join(', ') : ''
+      enumDef !== undefined ? enumDef.values.map((v) => `"${dbNameOf(v)}"`).join(', ') : ''
     const enumType = `Enum(${valuesStr}, name="${enumDef?.dbName ?? field.type}")`
     return [field.isList ? `ARRAY(${enumType})` : enumType]
   }
@@ -1007,7 +985,7 @@ function foreignKeyArgs(
   const targetCol = targetField?.dbName ?? assoc.references
   const fkActions = referentialActionArgs(assoc.onDelete, assoc.onUpdate)
   const fkName = foreignKeyName(assoc.name, [columnName])
-  return [`ForeignKey("${targetTable}.${targetCol}"${fkActions}, name=${toPythonString(fkName)})`]
+  return [`ForeignKey("${targetTable}.${targetCol}"${fkActions}, name=${doubleQuoted(fkName)})`]
 }
 
 function referentialActionArgs(onDelete: string, onUpdate: string) {
@@ -1025,10 +1003,7 @@ function keyArgs(field: DMMF.Field, isPk: boolean, provider: string) {
     ...(isPk && isAutoincrement(field) ? ['autoincrement=True'] : []),
     // SQLAlchemy makes a lone integer key SERIAL or AUTO_INCREMENT unless told otherwise; Prisma
     // Migrate does only for @default(autoincrement()). SQLite's is AUTOINCREMENT either way.
-    ...(provider !== 'sqlite' &&
-    field.isId &&
-    ['Int', 'BigInt'].includes(field.type) &&
-    !isAutoincrement(field)
+    ...(provider !== 'sqlite' && field.isId && isIntegerType(field.type) && !isAutoincrement(field)
       ? ['autoincrement=False']
       : []),
   ]
@@ -1067,7 +1042,7 @@ function autoincrementArgs(
   }
   if (provider === 'sqlserver') return ['server_default=FetchedValue()']
   if (provider === 'cockroachdb') return ['server_default=text("unique_rowid()")']
-  const sequence = toPythonString(serialSequenceName(table, column))
+  const sequence = doubleQuoted(serialSequenceName(table, column))
   return [`server_default=Sequence(${sequence}, metadata=Base.metadata).next_value()`]
 }
 
@@ -1096,8 +1071,7 @@ function utcNowExpr(field: DMMF.Field) {
 
 function nowServerDefault(field: DMMF.Field, provider: string, utcNow: string) {
   // A DateTime with no native type is Prisma's DATETIME(3).
-  const fsp =
-    field.nativeType !== undefined && field.nativeType !== null ? field.nativeType[1][0] : '3'
+  const fsp = hasNativeType(field) ? field.nativeType[1][0] : '3'
   return provider === 'mysql' && utcNow === 'utc_now' && fsp !== undefined && fsp !== '0'
     ? `text("CURRENT_TIMESTAMP(${fsp})")`
     : 'text("CURRENT_TIMESTAMP")'
@@ -1140,7 +1114,7 @@ function literalDefaultArgs(
   const sql = serverDefault(field, enumMap.get(field.type), provider)
   return [
     `default=${defaultVal}`,
-    ...(sql === null ? [] : [`server_default=text(${toPythonString(sql)})`]),
+    ...(sql === null ? [] : [`server_default=text(${doubleQuoted(sql)})`]),
   ]
 }
 
@@ -1153,14 +1127,9 @@ function defaultArgs(
   enumMap: ReadonlyMap<string, DMMF.DatamodelEnum>,
   provider: string,
 ) {
-  const dbGeneratedExpr =
-    isFunctionDefault(field.default) &&
-    field.default.name === 'dbgenerated' &&
-    typeof field.default.args[0] === 'string'
-      ? field.default.args[0]
-      : null
+  const expression = dbGeneratedExpression(field)
   // dbgenerated() is a raw DDL expression no client library can evaluate.
-  if (dbGeneratedExpr !== null) return [`server_default=text(${toPythonString(dbGeneratedExpr)})`]
+  if (expression !== null) return [`server_default=text(${doubleQuoted(expression)})`]
   if (isNowDefault(field)) {
     const utcNow = utcNowExpr(field)
     return [`default=${utcNow}`, `server_default=${nowServerDefault(field, provider, utcNow)}`]
@@ -1197,7 +1166,7 @@ function generateColumn(
 ) {
   // The attribute is the field in Python's case; the column is Prisma's, named
   // positionally whenever the two differ.
-  const columnName = field.dbName ?? field.name
+  const columnName = dbNameOf(field)
   const attrName = attributeName(model, field.name)
   const elemPythonType = field.kind === 'enum' ? 'str' : pythonTypeForNative(field)
   // A scalar list is a collection; collapsing it to its element type silently
@@ -1221,7 +1190,7 @@ function generateColumn(
       : autoincrementArgs(
           field,
           provider,
-          model.dbName ?? model.name,
+          dbNameOf(model),
           columnName,
           isKeyedAutoIncrement(model, field, indexes, provider),
         )),
@@ -1256,7 +1225,7 @@ function keyOrderConstraint(model: DMMF.Model) {
   const keySet = new Set(keyFields)
   const fieldOrder = model.fields.filter((f) => keySet.has(f.name)).map((f) => f.name)
   if (keyFields.every((name, i) => fieldOrder[i] === name)) return null
-  const columns = keyFields.map((name) => toPythonString(fieldColumn(model, name)))
+  const columns = keyFields.map((name) => doubleQuoted(fieldColumn(model, name)))
   return `PrimaryKeyConstraint(${columns.join(', ')})`
 }
 
@@ -1283,8 +1252,8 @@ function prefixedKeyConstraint(
   if (prefixes.length === 0) return null
   const keyFields =
     model.primaryKey?.fields ?? model.fields.filter((f) => f.isId).map((f) => f.name)
-  const columns = keyFields.map((name) => toPythonString(fieldColumn(model, name)))
-  const lengths = prefixes.map((p) => `${toPythonString(p.column)}: ${p.prefix}`).join(', ')
+  const columns = keyFields.map((name) => doubleQuoted(fieldColumn(model, name)))
+  const lengths = prefixes.map((p) => `${doubleQuoted(p.column)}: ${p.prefix}`).join(', ')
   return `PrefixedPrimaryKey(${columns.join(', ')}, mysql_length={${lengths}})`
 }
 
@@ -1420,31 +1389,31 @@ function generateTableArgs(
 ) {
   // A view has no index, no foreign key and no table option: its SQL is written by hand.
   if (views.has(model.name)) return []
-  const tableName = model.dbName ?? model.name
+  const tableName = dbNameOf(model)
 
   // Prisma Migrate makes every unique a unique index, named `<table>_<columns>_key`, and every
   // index `<table>_<columns>_idx`; a partial one keeps its condition, and one on PostgreSQL its
   // method and operator classes.
   const indexConstraints = modelIndexes(model, indexes).map((idx) => {
-    const columns = idx.fields.map((f) => fieldColumn(model, f.name))
+    const columns = fieldColumns(model, fieldNamesOf(idx))
     const unique = idx.type === 'unique'
     const name = idx.dbName ?? constraintName(tableName, columns, unique ? 'key' : 'idx', provider)
     if (isInlineUnique(model, idx, provider)) {
-      const columnArgs = columns.map((c) => toPythonString(c)).join(', ')
-      return `UniqueConstraint(${columnArgs}, name=${toPythonString(name)})`
+      const columnArgs = columns.map((c) => doubleQuoted(c)).join(', ')
+      return `UniqueConstraint(${columnArgs}, name=${doubleQuoted(name)})`
     }
     const where = whereArg(idx, provider)
     const args = [
-      toPythonString(name),
+      doubleQuoted(name),
       ...idx.fields.map((f) => indexColumnArg(model, f, provider)),
       ...(unique ? ['unique=True'] : []),
       ...postgresIndexArgs(model, idx, provider),
-      ...(where === null ? [] : [where]),
+      ...nonNull(where),
     ]
     return `Index(${args.join(', ')})`
   })
 
-  const modelByName = new Map(allModels.map((m) => [m.name, m]))
+  const modelByName = indexByName(allModels)
   // A column takes one inline ForeignKey (foreignKeyArgs), the first relation's over it; another
   // relation over the same single column, with a constraint of its own, is written here.
   const belongsTo = realForeignKeys(model, getAssociations(model, allModels), views)
@@ -1452,27 +1421,19 @@ function generateTableArgs(
     f.relationFromFields?.length === 1 &&
     belongsTo.find((a) => a.foreignKey === f.relationFromFields?.[0])?.name === f.name
   const fkConstraints = model.fields
-    .filter(
-      (f) =>
-        f.kind === 'object' &&
-        f.relationFromFields !== undefined &&
-        f.relationFromFields.length > 0 &&
-        !isInline(f) &&
-        f.relationToFields !== undefined &&
-        !views.has(f.type),
-    )
+    .filter((f) => isForeignKeyField(f) && !isInline(f) && !views.has(f.type))
     .map((f) => {
       const target = modelByName.get(f.type)
-      const targetFields = new Map((target?.fields ?? []).map((mf) => [mf.name, mf]))
+      const targetFields = indexByName(target?.fields ?? [])
       const targetTable = target?.dbName ?? f.type
-      const localCols = (f.relationFromFields ?? []).map((c) => fieldColumn(model, c))
+      const localCols = fieldColumns(model, f.relationFromFields)
       const targetCols = (f.relationToFields ?? []).map(
         (c) => `"${targetTable}.${targetFields.get(c)?.dbName ?? c}"`,
       )
       const { onDelete, onUpdate } = referentialActions(f)
       const actions = referentialActionArgs(onDelete, onUpdate)
       const name = foreignKeyName(f.name, localCols)
-      return `ForeignKeyConstraint([${localCols.map((c) => `"${c}"`).join(', ')}], [${targetCols.join(', ')}]${actions}, name=${toPythonString(name)})`
+      return `ForeignKeyConstraint([${quotedList(localCols)}], [${targetCols.join(', ')}]${actions}, name=${doubleQuoted(name)})`
     })
 
   // The options Prisma Migrate gives each table: MySQL's character set and collation, and
@@ -1481,10 +1442,10 @@ function generateTableArgs(
   const options = tableOptions(model, provider)
   const keyOrder = prefixedKeyConstraint(model, indexes, provider) ?? keyOrderConstraint(model)
   const allConstraints = [
-    ...(keyOrder === null ? [] : [keyOrder]),
+    ...nonNull(keyOrder),
     ...indexConstraints,
     ...fkConstraints,
-    ...(options === null ? [] : [options]),
+    ...nonNull(options),
   ]
   if (allConstraints.length === 0) return []
 
@@ -1537,7 +1498,7 @@ function generateBelongsToRelationships(
   allModels: readonly DMMF.Model[],
   views: ReadonlySet<string>,
 ) {
-  const fieldByName = new Map(model.fields.map((f) => [f.name, f]))
+  const fieldByName = indexByName(model.fields)
   return associations.belongsTo.map((assoc) => {
     const snakeName = attributeName(model, assoc.name)
     const backPop = findBackPopulates(
@@ -1558,8 +1519,7 @@ function generateBelongsToRelationships(
     // since such a column may be a bare annotation.
     const identity = primaryKeyFields(model)
     const referenced = assoc.referencesList
-    const isKey =
-      referenced.length === identity.length && referenced.every((name, i) => name === identity[i])
+    const isKey = isSameList(referenced, identity)
     const remoteSide = isKey
       ? `[${identity.map((name) => attributeName(model, name)).join(', ')}]`
       : inverseForeignKeys(model.name, referenced, allModels)
@@ -1689,7 +1649,7 @@ function generateManyToManyRelationships(
   }[],
 ) {
   const tableByRelation = new Map(m2mTables.map((t) => [t.relationName, t]))
-  const pkField = model.fields.find((f) => f.isId)
+  const pkField = idFieldOf(model)
   return associations.manyToMany.map((assoc) => {
     const snakeName = attributeName(model, assoc.name)
     const backPop = findM2MBackPopulates(
@@ -1762,7 +1722,7 @@ export function generateModelBody(
   views: ReadonlySet<string> = new Set(),
   foreignKeyNames: ReadonlyMap<string, string> = new Map(),
 ) {
-  const idField = model.fields.find((f) => f.isId)
+  const idField = idFieldOf(model)
   const compositePkFieldNames = new Set(model.primaryKey?.fields)
   const identity = primaryKeyFields(model)
 
@@ -1773,10 +1733,10 @@ export function generateModelBody(
     realForeignKeys(model, associations, views).map((a) => a.foreignKey),
   )
 
-  const enumMap = new Map<string, DMMF.DatamodelEnum>((enums ?? []).map((e) => [e.name, e]))
+  const enumMap = indexByName(enums ?? [])
 
-  const tableName = model.dbName ?? model.name
-  const scalarFields = model.fields.filter((f) => f.kind !== 'object')
+  const tableName = dbNameOf(model)
+  const scalarFields = scalarFieldsOf(model)
   // A foreign key is named as its `@relation(map: "...")` says, and otherwise as Prisma Migrate
   // names one, `<table>_<columns>_fkey`.
   const foreignKeyName = (relationField: string, columns: readonly string[]) =>
@@ -1827,7 +1787,7 @@ export function generateModelBody(
     : []
 
   // Each generator writes one line per association, in the order the associations are listed.
-  const fieldByName = new Map(model.fields.map((f) => [f.name, f]))
+  const fieldByName = indexByName(model.fields)
   const relationNames = [
     ...associations.belongsTo,
     ...associations.hasMany,
@@ -1872,10 +1832,6 @@ function importedType(saType: string) {
   return saType.replace(/\(.*\)$/u, '')
 }
 
-function someField(models: readonly DMMF.Model[], test: (field: DMMF.Field) => boolean) {
-  return models.some((m) => m.fields.some(test))
-}
-
 // Whether a field's default is SQL text, a server_default: a now(), a literal default (a key's
 // included), a dbgenerated().
 function hasServerDefaultText(model: DMMF.Model) {
@@ -1885,13 +1841,13 @@ function hasServerDefaultText(model: DMMF.Model) {
       (!isFunctionDefault(f.default) ||
         f.default.name === 'now' ||
         // defaultArgs writes a dbgenerated() only with its SQL text.
-        (f.default.name === 'dbgenerated' && typeof f.default.args[0] === 'string')),
+        dbGeneratedExpression(f) !== null),
   )
 }
 
 function isUuidField(field: DMMF.Field) {
   if (uuidDefaultVersion(field) === 4) return true
-  if (field.nativeType === undefined || field.nativeType === null) return false
+  if (!hasNativeType(field)) return false
   const [n] = field.nativeType
   return n === 'Uuid'
 }
@@ -1901,7 +1857,7 @@ function importNeeds(models: readonly DMMF.Model[], provider: string) {
   const utcDateTime = usesUtcDateTime(models)
   const utcTimestamp = provider === 'mysql' && usesNativeType(models, ['Timestamp'])
   const utcType = utcDateTime || (provider !== 'mysql' && usesNativeType(models, ['Timestamptz']))
-  const utcNow = someField(models, (f) => isNowDefault(f) || f.isUpdatedAt === true)
+  const utcNow = someField(models, (f) => takesWriteTime(f))
   const jsonb = provider === 'sqlite' && someField(models, (f) => f.type === 'Json')
   const xml = usesNativeType(models, ['Xml'])
   // The types create_all declares as Prisma does through a compiler of their own: SQLite's
@@ -2234,7 +2190,7 @@ export function generateBase(
       ]
     : []
   const jsonb =
-    provider === 'sqlite' && models.some((m) => m.fields.some((f) => f.type === 'Json'))
+    provider === 'sqlite' && someField(models, (f) => f.type === 'Json')
       ? [
           'class Jsonb(JSON):',
           '    pass',
@@ -2260,7 +2216,7 @@ export function generateBase(
         '',
       ]
     : []
-  const utcNow = models.some((m) => m.fields.some((f) => isNowDefault(f) || f.isUpdatedAt === true))
+  const utcNow = someField(models, (f) => takesWriteTime(f))
     ? [
         // A Prisma DateTime holds milliseconds; a value with microseconds would differ from the
         // row it is written to, and the session would keep an identity the row does not have.

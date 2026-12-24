@@ -4,14 +4,14 @@ import { Effect } from 'effect'
 import { emitMany } from '../emit/index.js'
 import { exposedFiles } from '../generator/exposed.js'
 import { isKotlinIdentifier } from '../helper/exposed.js'
-import { getString } from '../prisma/config.js'
+import { activeProvider, getString } from '../utils/index.js'
 import { GeneratorConfigError } from './errors.js'
 import { requireOutput } from './output.js'
 
 export function exposed(options: GeneratorOptions) {
   return Effect.gen(function* () {
     const output = yield* requireOutput(options, 'Hekireki-Exposed')
-    const provider = options.datasources[0]?.activeProvider ?? 'postgresql'
+    const provider = activeProvider(options) ?? 'postgresql'
     if (provider !== 'postgresql') {
       return yield* new GeneratorConfigError({
         message: `Unsupported provider for Hekireki-Exposed: ${provider}. Supported providers are postgresql.`,

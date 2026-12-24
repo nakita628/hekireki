@@ -6,10 +6,11 @@ import type * as z from 'zod'
 import { connectDatabase } from '../database/driver.js'
 import type { Driver } from '../database/driver.js'
 import { isDirectory } from '../file/index.js'
-import { dialectOf, parseSchema, readSchemaFiles, schemaText } from '../schema/index.js'
+import { parseSchema, readSchemaFiles, schemaText } from '../schema/index.js'
 import type { SchemaFile } from '../schema/index.js'
 import { readConfigUrl } from '../seed/load-config.js'
 import { withTypeScriptImports } from '../seed/resolve.js'
+import { dialectOrNull, issueLines, nonNull } from '../utils/index.js'
 import { DECISIONS_FILE, readDecisions } from './adapter/decisions-file.js'
 import { introspectDatabase } from './adapter/introspect.js'
 import { adviseChecks, storedValues } from './domain/advice.js'
@@ -81,7 +82,7 @@ function checkProgram(input: {
       })
     }
     const dialect = db.target.dialect
-    const provider = dialectOf(schema.provider)
+    const provider = dialectOrNull(schema.provider)
     if (provider !== null && provider !== dialect) {
       return yield* new MigrateDatabaseError({
         message: `The schema is written for ${schema.provider ?? provider}, but the database URL points at ${dialect}.\n   Pass --url with the database the schema migrates.`,
@@ -142,9 +143,7 @@ export function checkOpened(input: {
     const result = Decisions.safeParse(input.decisions)
     if (!result.success) {
       return yield* new MigrateConfigError({
-        message: `The decisions in ${input.decisionsPath} do not read: ${result.error.issues
-          .map((issue) => `${issue.path.map(String).join('.') || '(root)'}: ${issue.message}`)
-          .join('; ')}`,
+        message: `The decisions in ${input.decisionsPath} do not read: ${issueLines(result.error.issues).join('; ')}`,
       })
     }
     const decisions = result.data
@@ -165,11 +164,7 @@ export function checkOpened(input: {
       )
     if (input.readOnly) yield* run(readOnlyStatements(dialect))
     const schemas = [
-      ...new Set(
-        schema.dmmf.datamodel.models.flatMap((model) =>
-          model.schema === null ? [] : [model.schema],
-        ),
-      ),
+      ...new Set(schema.dmmf.datamodel.models.flatMap((model) => nonNull(model.schema))),
     ]
     const introspected = yield* introspectDatabase({ driver, dialect, schemas }).pipe(
       Effect.mapError(

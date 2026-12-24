@@ -9,13 +9,14 @@ import {
   makeTable,
   makeTableRelations,
   ownModels,
-  resolveDbProvider,
   resolveExportNames,
 } from '../helper/drizzle.js'
 import type { ExternalTables } from '../helper/drizzle.js'
 import { partialIndexWhere } from '../prisma/partial-index.js'
 import { relationMaps } from '../prisma/schema-text.js'
 import type { PrismaBlock } from '../prisma/schema-text.js'
+import type { SqlProvider } from '../types/index.js'
+import { dialectOf } from '../utils/index.js'
 
 /**
  * The `db/schema.ts` of a Void project: the datamodel's enums and tables, written with the
@@ -33,14 +34,14 @@ import type { PrismaBlock } from '../prisma/schema-text.js'
  */
 export function voidSchema(
   datamodel: DMMF.Datamodel,
-  provider: 'postgresql' | 'cockroachdb' | 'mysql' | 'sqlite',
+  provider: SqlProvider,
   indexes: readonly DMMF.Index[],
   views: ReadonlySet<string> = new Set(),
   blocks: readonly PrismaBlock[] = [],
   relation = false,
   external?: ExternalTables,
 ) {
-  const db = resolveDbProvider(provider)
+  const db = dialectOf(provider)
   const imports = createImports('void', external)
   resolveExportNames(imports, datamodel.models, datamodel.enums, db)
   const models = ownModels(datamodel.models, imports)

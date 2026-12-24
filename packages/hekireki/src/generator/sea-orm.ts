@@ -10,6 +10,7 @@ import {
   PRISMA_DATE_TIME_RS,
   rustModule,
 } from '../helper/sea-orm.js'
+import { compareCodeUnits, someField } from '../utils/index.js'
 
 export function seaOrmFiles(
   models: readonly DMMF.Model[],
@@ -55,7 +56,7 @@ export function seaOrmFiles(
   }
 
   const prismaDateTimeFiles =
-    provider === 'sqlite' && models.some((m) => m.fields.some((f) => f.type === 'DateTime'))
+    provider === 'sqlite' && someField(models, (f) => f.type === 'DateTime')
       ? [
           {
             fileName: 'prisma_date_time.rs',
@@ -77,15 +78,9 @@ export function seaOrmFiles(
     .map((e) => e.moduleName)
     .toSorted((a, b) => {
       const [x, y] = [a.replace(/^r#/u, ''), b.replace(/^r#/u, '')]
-      return byCodeUnit(x, y)
+      return compareCodeUnits(x, y)
     })
   const modEntry = { fileName: 'mod.rs', code: generateModRs(moduleNames) }
 
   return [...allEntries.map(({ fileName, code }) => ({ fileName, code })), modEntry]
-}
-
-// Orders two strings by their UTF-16 code units, as rustfmt does.
-function byCodeUnit(a: string, b: string) {
-  if (a < b) return -1
-  return a > b ? 1 : 0
 }

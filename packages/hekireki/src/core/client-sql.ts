@@ -3,6 +3,7 @@ import * as z from 'zod'
 
 import type { ClientQuery } from '../generator/client-queries.js'
 import type { PlannedStatement } from '../generator/query-examples.js'
+import { errorMessage } from '../utils/index.js'
 import { QueryCompilerError } from './errors.js'
 
 /** A query with the statement the library builds for it, or, where it refused the query, why. */
@@ -44,10 +45,6 @@ function paramOf(value: unknown): unknown {
   return Array.isArray(value) ? value.map((item) => paramOf(item)) : value
 }
 
-function messageOf(error: unknown) {
-  return error instanceof Error ? error.message : String(error)
-}
-
 /**
  * The SQL each query sends, taken from the library itself: the module holds each query's own
  * call, ending in `.toSQL()` (Drizzle) or `.compile()` (Kysely) where the docs' call is awaited,
@@ -69,7 +66,7 @@ export function clientSql(input: {
         import(`data:text/javascript,${encodeURIComponent(input.module)}`),
       catch: (error) =>
         new QueryCompilerError({
-          message: `the module that builds the SQL does not load: ${messageOf(error)}`,
+          message: `the module that builds the SQL does not load: ${errorMessage(error)}`,
         }),
     })
     const module = SqlModule.safeParse(loaded)
@@ -83,7 +80,7 @@ export function clientSql(input: {
       (example, index) =>
         Effect.try({
           try: () => Statement.parse(module.data.default[index]?.()),
-          catch: (error) => messageOf(error),
+          catch: (error) => errorMessage(error),
         }).pipe(
           Effect.match({
             onSuccess: ({ sql, params, parameters }): BuiltQuery => ({

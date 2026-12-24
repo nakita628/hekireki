@@ -1,68 +1,45 @@
 import { describe, expect, it, vi } from 'vite-plus/test'
 
-import { collectRelationProps, makeRelationsOnly } from './extract-relations.js'
+import { makeRelationsOnly, relationProps } from './extract-relations.js'
 
 /** A comment for each model with relations, and nothing for one without. */
 const relationsComment: Parameters<typeof makeRelationsOnly>[2] = (model, relProps) =>
   relProps.length === 0 ? null : `// relations for ${model.name}`
 
-describe('collectRelationProps', () => {
-  it('should collect relation props from User and Post', () => {
-    const result = collectRelationProps([
-      {
-        name: 'User',
+describe('relationProps', () => {
+  it('is the relation fields of a model, a list of the related one marked as many', () => {
+    expect(
+      relationProps({
         fields: [
           { name: 'id', type: 'String', kind: 'scalar', isList: false },
-          { name: 'posts', kind: 'object', type: 'Post', isList: true },
+          { name: 'tags', type: 'String', kind: 'scalar', isList: true },
+          { name: 'posts', type: 'Post', kind: 'object', isList: true },
+          { name: 'profile', type: 'Profile', kind: 'object', isList: false },
         ],
-      },
-      {
-        name: 'Post',
-        fields: [
-          { name: 'id', type: 'String', kind: 'scalar', isList: false },
-          { name: 'user', kind: 'object', type: 'User', isList: false },
-        ],
-      },
-    ])
-    expect(result).toStrictEqual([
-      { model: 'User', key: 'posts', targetModel: 'Post', isMany: true },
-      { model: 'Post', key: 'user', targetModel: 'User', isMany: false },
+      }),
+    ).toStrictEqual([
+      { key: 'posts', targetModel: 'Post', isMany: true },
+      { key: 'profile', targetModel: 'Profile', isMany: false },
     ])
   })
 
-  it('should return empty array for model with no relations', () => {
-    const result = collectRelationProps([
-      {
-        name: 'Setting',
-        fields: [
-          { name: 'id', type: 'Int', kind: 'scalar', isList: false },
-          { name: 'key', type: 'String', kind: 'scalar', isList: false },
-          { name: 'value', type: 'String', kind: 'scalar', isList: false },
-        ],
-      },
-    ])
-    expect(result).toStrictEqual([])
+  it('is none for a model without relations', () => {
+    expect(
+      relationProps({ fields: [{ name: 'id', type: 'Int', kind: 'scalar', isList: false }] }),
+    ).toStrictEqual([])
   })
 
-  it('should handle self-referencing relations', () => {
-    const result = collectRelationProps([
-      {
-        name: 'Employee',
+  it('names the model itself for a self-relation', () => {
+    expect(
+      relationProps({
         fields: [
-          { name: 'id', type: 'Int', kind: 'scalar', isList: false },
-          { name: 'manager', kind: 'object', type: 'Employee', isList: false },
-          {
-            name: 'subordinates',
-            kind: 'object',
-            type: 'Employee',
-            isList: true,
-          },
+          { name: 'manager', type: 'Employee', kind: 'object', isList: false },
+          { name: 'subordinates', type: 'Employee', kind: 'object', isList: true },
         ],
-      },
-    ])
-    expect(result).toStrictEqual([
-      { model: 'Employee', key: 'manager', targetModel: 'Employee', isMany: false },
-      { model: 'Employee', key: 'subordinates', targetModel: 'Employee', isMany: true },
+      }),
+    ).toStrictEqual([
+      { key: 'manager', targetModel: 'Employee', isMany: false },
+      { key: 'subordinates', targetModel: 'Employee', isMany: true },
     ])
   })
 })

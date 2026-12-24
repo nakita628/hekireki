@@ -3,7 +3,8 @@ import path from 'node:path'
 import { Effect } from 'effect'
 import * as z from 'zod'
 
-import { exists, makeDirectory, readFile, writeFile } from '../../file/index.js'
+import { isThere, makeDirectory, readFile, writeFile } from '../../file/index.js'
+import { errorMessage, issueLines } from '../../utils/index.js'
 import { Decisions } from '../domain/decisions.js'
 import { MigrateConfigError } from '../errors.js'
 
@@ -25,21 +26,17 @@ const SavedDecisions = z
  */
 export function readDecisions(file: string) {
   return Effect.gen(function* () {
-    const there = yield* exists(file).pipe(Effect.orElseSucceed(() => false))
+    const there = yield* isThere(file)
     if (!there) return []
     // Each step fails with why it could not be read; the one message around it is made below.
     const text = yield* readFile(file).pipe(Effect.mapError((error) => error.message))
     const json = yield* Effect.try({
       try: (): unknown => JSON.parse(text),
-      catch: (error) => (error instanceof Error ? error.message : String(error)),
+      catch: (error) => errorMessage(error),
     })
     const result = SavedDecisions.safeParse(json)
     if (!result.success) {
-      return yield* Effect.fail(
-        result.error.issues
-          .map((issue) => `${issue.path.map(String).join('.') || '(root)'}: ${issue.message}`)
-          .join('; '),
-      )
+      return yield* Effect.fail(issueLines(result.error.issues).join('; '))
     }
     return result.data.decisions
   }).pipe(
@@ -77,9 +74,7 @@ export function writeDecisions(input: z.input<typeof WriteDecisionsInput>) {
     const result = WriteDecisionsInput.safeParse(input)
     if (!result.success) {
       return yield* new MigrateConfigError({
-        message: `The decisions do not read: ${result.error.issues
-          .map((issue) => `${issue.path.map(String).join('.') || '(root)'}: ${issue.message}`)
-          .join('; ')}`,
+        message: `The decisions do not read: ${issueLines(result.error.issues).join('; ')}`,
       })
     }
     yield* makeDirectory(path.dirname(result.data.file))

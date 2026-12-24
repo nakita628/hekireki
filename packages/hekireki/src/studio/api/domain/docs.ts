@@ -1,7 +1,7 @@
 import type { DMMF } from '@prisma/generator-helper'
 import * as z from 'zod'
 
-import { lowerFirst } from '../../../naming/case.js'
+import { lowerFirst, nonNull, upperFirst } from '../../../utils/index.js'
 
 const MakeDocsInput = z
   .object({
@@ -85,10 +85,6 @@ const OPERATIONS = [
   'deleteMany',
 ] as const
 
-function capitalize(text: string) {
-  return text.charAt(0).toUpperCase() + text.slice(1)
-}
-
 function describeOperation(name: (typeof OPERATIONS)[number], singular: string, plural: string) {
   switch (name) {
     case 'create':
@@ -158,7 +154,7 @@ function fieldDirectives(field: DMMF.Field) {
     if (directive === undefined || set !== true) return []
     if (key !== 'hasDefaultValue' || field.default === undefined) return [directive]
     const text = defaultText(field.default)
-    return text === null ? [] : [text]
+    return nonNull(text)
   })
 }
 
@@ -257,8 +253,8 @@ export function makeDocs(input: z.infer<typeof MakeDocsInput>) {
   const lists: SchemaTypeLists = dmmf.schema
   const operationsOf = new Map(dmmf.mappings.modelOperations.map((m) => [m.model, m]))
   const models = dmmf.datamodel.models.map((model) => {
-    const singular = capitalize(model.name)
-    const plural = capitalize(singular)
+    const singular = upperFirst(model.name)
+    const plural = upperFirst(singular)
     const names = clientNames(operationsOf.get(model.name))
     return {
       name: model.name,

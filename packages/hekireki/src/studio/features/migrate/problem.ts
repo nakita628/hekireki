@@ -1,6 +1,4 @@
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
+import { isRecord } from '../../../utils/index.js'
 
 /**
  * Why a request failed, as the server said it. A request the API refuses throws an error whose

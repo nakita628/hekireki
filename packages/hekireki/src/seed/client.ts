@@ -1,8 +1,7 @@
 import { Effect } from 'effect'
 
 import type { Dialect } from '../database/url.js'
-import { chunks } from '../list/index.js'
-import { lowerFirst } from '../naming/case.js'
+import { chunks, errorMessage, hasMethods, lowerFirst } from '../utils/index.js'
 import type { SeedRow, SeedValue } from './config.js'
 import { SeedDatabaseError } from './errors.js'
 import type { JoinTable, ModelTable, SeedTableRows } from './plan.js'
@@ -28,21 +27,13 @@ type Delegate = {
   }) => unknown
 }
 
-function hasFunctions(value: unknown, names: readonly string[]) {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    names.every((name) => typeof Reflect.get(value, name) === 'function')
-  )
-}
-
 /** Whether the value walks and talks like a Prisma Client. */
 export function isSeedClient(value: unknown): value is SeedClient {
-  return hasFunctions(value, ['$transaction', '$executeRawUnsafe', '$disconnect'])
+  return hasMethods(value, ['$transaction', '$executeRawUnsafe', '$disconnect'])
 }
 
 function isDelegate(value: unknown): value is Delegate {
-  return hasFunctions(value, ['createMany', 'deleteMany', 'update'])
+  return hasMethods(value, ['createMany', 'deleteMany', 'update'])
 }
 
 function delegateOf(client: SeedClient, model: string) {
@@ -136,7 +127,7 @@ export function seedWithClient(input: {
       try: () => client.$transaction([...resets, ...creates, ...connects, ...sequences]),
       catch: (error) =>
         new SeedDatabaseError({
-          message: error instanceof Error ? error.message : String(error),
+          message: errorMessage(error),
         }),
     }).pipe(
       // A disconnect that rejects is a failure to drop, not a defect: as a defect it would stand

@@ -9,6 +9,7 @@ import * as z from 'zod'
 import { DISCONNECTED, NO_SQLITE, READ_STATEMENT } from '../constants/index.js'
 import { importFromProject, removePath } from '../file/index.js'
 import type { Dialect, UrlSource } from '../types/index.js'
+import { errorMessage } from '../utils/index.js'
 import {
   LibsqlResultSet,
   makeLibsqlQueryResult,
@@ -136,7 +137,7 @@ function openSqlite(url: string, baseDir: string) {
       try: () => new result.data.DatabaseSync(makeSqliteFilePath({ url, baseDir })),
       catch: (error) =>
         new DatabaseUnavailableError({
-          reason: error instanceof Error ? error.message : String(error),
+          reason: errorMessage(error),
         }),
     })
     const driver: Driver = {
@@ -221,7 +222,7 @@ function openLibsql(url: string, cwd: string) {
       try: () => result.data.createClient({ url }),
       catch: (error) =>
         new DatabaseUnavailableError({
-          reason: error instanceof Error ? error.message : String(error),
+          reason: errorMessage(error),
         }),
     })
     const execute = (statement: { readonly sql: string; readonly params: readonly unknown[] }) =>
@@ -308,7 +309,7 @@ function openPostgres(url: string, cwd: string) {
       },
       catch: (error) =>
         new DatabaseUnavailableError({
-          reason: error instanceof Error ? error.message : String(error),
+          reason: errorMessage(error),
         }),
     })
     const driver: Driver = {
@@ -384,7 +385,7 @@ function openMysql(url: string, cwd: string) {
       try: () => result.data.createConnection(url),
       catch: (error) =>
         new DatabaseUnavailableError({
-          reason: error instanceof Error ? error.message : String(error),
+          reason: errorMessage(error),
         }),
     })
     const driver: Driver = {
@@ -501,7 +502,7 @@ const ConnectDatabaseInput = z
 // What a statement failed with: the driver's own message. The schema engine parses it to tell a
 // missing table from a broken database, and the database use case words it for a person.
 function driverError(error: unknown) {
-  return new DatabaseError({ cause: error instanceof Error ? error.message : String(error) })
+  return new DatabaseError({ cause: errorMessage(error) })
 }
 
 /**

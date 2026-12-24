@@ -8,6 +8,7 @@ import * as z from 'zod'
 import type { Dialect } from '../database/url.js'
 import { planStatements } from '../generator/query-examples.js'
 import type { PlannedStatement, QueryExample } from '../generator/query-examples.js'
+import { isObject } from '../utils/index.js'
 import { QueryCompilerError } from './errors.js'
 
 /** A query with the statements it sends, or, where the compiler refused it, why. */
@@ -31,7 +32,7 @@ const CompilerModule = z
   .meta({ description: "The bindings of Prisma's query compiler, one module per database" })
 
 const ModuleImports = z
-  .custom<WebAssembly.ModuleImports>((value) => typeof value === 'object' && value !== null)
+  .custom<WebAssembly.ModuleImports>((value) => isObject(value))
   .meta({ description: 'The bindings module, as the instance imports it' })
 
 const WasmModule = z

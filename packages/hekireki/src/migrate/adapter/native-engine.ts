@@ -8,7 +8,8 @@ import { Effect, Stream } from 'effect'
 import * as z from 'zod'
 
 import { environmentVariable } from '../../database/url.js'
-import { exists, readDirectory } from '../../file/index.js'
+import { entryNames, isThere } from '../../file/index.js'
+import { isObject } from '../../utils/index.js'
 import type { Engine } from './engine.js'
 
 // Prisma's schema engine as `prisma migrate` runs it: the native binary `@prisma/engines` installs,
@@ -58,29 +59,25 @@ const RpcMessage = z
   .meta({ description: 'One line the schema engine writes on its stdout' })
 
 const DiffResult = z
-  .custom<Awaited<ReturnType<Engine['diff']>>>(
-    (value) => typeof value === 'object' && value !== null && 'exitCode' in value,
-  )
+  .custom<Awaited<ReturnType<Engine['diff']>>>((value) => isObject(value) && 'exitCode' in value)
   .meta({
     description: 'What `diff` returns: its exit code, and the script when it was not printed.',
   })
 
 const DiagnoseResult = z
   .custom<Awaited<ReturnType<Engine['diagnoseMigrationHistory']>>>(
-    (value) => typeof value === 'object' && value !== null && 'failedMigrationNames' in value,
+    (value) => isObject(value) && 'failedMigrationNames' in value,
   )
   .meta({ description: 'What `diagnoseMigrationHistory` returns.' })
 
 const ApplyResult = z
   .custom<Awaited<ReturnType<Engine['applyMigrations']>>>(
-    (value) => typeof value === 'object' && value !== null && 'appliedMigrationNames' in value,
+    (value) => isObject(value) && 'appliedMigrationNames' in value,
   )
   .meta({ description: 'What `applyMigrations` returns.' })
 
 const MarkedResult = z
-  .custom<Awaited<ReturnType<Engine['markMigrationApplied']>>>(
-    (value) => typeof value === 'object' && value !== null,
-  )
+  .custom<Awaited<ReturnType<Engine['markMigrationApplied']>>>((value) => isObject(value))
   .meta({ description: 'What `markMigrationApplied` and `markMigrationRolledBack` return.' })
 
 /**
@@ -95,15 +92,13 @@ export function findSchemaEngineBinary(cwd: string) {
     const configured = yield* environmentVariable('PRISMA_SCHEMA_ENGINE_BINARY')
     if (configured !== null) {
       const file = path.resolve(cwd, configured)
-      return (yield* exists(file).pipe(Effect.orElseSucceed(() => false))) ? file : null
+      return (yield* isThere(file)) ? file : null
     }
     const directory = yield* Effect.try({ try: () => getEnginesPath(), catch: () => null }).pipe(
       Effect.orElseSucceed(() => null),
     )
     if (directory === null) return null
-    const names = yield* readDirectory(directory).pipe(
-      Effect.orElseSucceed((): readonly string[] => []),
-    )
+    const names = yield* entryNames(directory)
     const found = names.find(
       (name) => /^schema-engine-[\w.-]+$/u.test(name) && !name.endsWith('.gz'),
     )

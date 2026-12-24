@@ -10,21 +10,19 @@ import {
   prismaDateTimeFiles,
 } from '../generator/activerecord.js'
 import { activeRecordLocaleFiles, activeRecordProblems } from '../helper/activerecord.js'
-import { getString } from '../prisma/config.js'
-import { GeneratorConfigError } from './errors.js'
+import { activeProvider, getString } from '../utils/index.js'
+import { GeneratorConfigError, refuseProblems } from './errors.js'
 import { requireOutput } from './output.js'
 
 export function activerecord(options: GeneratorOptions) {
   return Effect.gen(function* () {
     const output = yield* requireOutput(options, 'Hekireki-ActiveRecord')
-    const problems = activeRecordProblems(options.dmmf.datamodel.models)
-    if (problems.length > 0) {
-      return yield* new GeneratorConfigError({
-        message: `Hekireki-ActiveRecord cannot read this schema:\n${problems.map((p) => `  - ${p}`).join('\n')}`,
-      })
-    }
+    yield* refuseProblems(
+      'Hekireki-ActiveRecord cannot read this schema',
+      activeRecordProblems(options.dmmf.datamodel.models),
+    )
     const enums = options.dmmf.datamodel.enums
-    const provider = options.datasources[0]?.activeProvider
+    const provider = activeProvider(options)
     const files = [
       ...prismaDateTimeFiles(options.dmmf.datamodel.models, provider),
       ...activeRecordModelFiles(options.dmmf.datamodel.models, enums, provider),

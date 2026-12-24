@@ -1,8 +1,6 @@
-import { layer as nodeFileSystemLayer } from '@effect/platform-node/NodeFileSystem'
-import { Effect } from 'effect'
-
 import { schemaDocsFiles } from './core/docs.js'
 import type { DocsFile, SchemaDocsOptions } from './core/docs.js'
+import { runWithFiles } from './file/run.js'
 
 export type { DocsFile, SchemaDocsOptions } from './core/docs.js'
 
@@ -21,10 +19,5 @@ export type { DocsFile, SchemaDocsOptions } from './core/docs.js'
  * ```
  */
 export function schemaDocs(options: SchemaDocsOptions): Promise<readonly DocsFile[]> {
-  return Effect.runPromise(
-    schemaDocsFiles(options).pipe(
-      Effect.mapError((error) => new Error(error.message)),
-      Effect.provide(nodeFileSystemLayer),
-    ),
-  )
+  return runWithFiles(schemaDocsFiles(options))
 }

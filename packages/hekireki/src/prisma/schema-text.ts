@@ -9,7 +9,7 @@ const PRISMA_ESCAPES: Readonly<Record<string, string>> = {
   t: '\t',
 }
 
-// A Prisma string literal's value: Prisma takes JSON's escapes, and only those.
+/** A Prisma string literal's value: Prisma takes JSON's escapes, and only those. */
 export function prismaString(literal: string) {
   return literal
     .slice(1, -1)
@@ -20,9 +20,7 @@ export function prismaString(literal: string) {
     )
 }
 
-// The blocks of a Prisma schema with their lines, comments cut. The schema is line-based: a block
-// opens with `keyword Name {` on a line of its own and closes with `}` on one, and blocks do not
-// nest; a field or an attribute, arguments and all, stands on one line.
+/** A block of a Prisma schema: `model User { … }`, with its lines, comments cut. */
 export type PrismaBlock = {
   readonly keyword: string
   readonly name: string
@@ -35,6 +33,14 @@ function blockEnd(lines: readonly string[], opening: number) {
   return lines.indexOf('}', opening + 1)
 }
 
+/**
+ * The blocks of a Prisma schema in order. The schema is line-based: a block opens with
+ * `keyword Name {` on a line of its own and closes with `}` on one, and blocks do not nest; a field or
+ * an attribute, arguments and all, stands on one line.
+ *
+ * @param source - The text of the schema.
+ * @returns Each block, one without its closing `}` up to the end of the text.
+ */
 export function prismaBlocks(source: string): readonly PrismaBlock[] {
   const lines = source
     .split(/\r?\n/u)
@@ -53,6 +59,7 @@ export function prismaBlocks(source: string): readonly PrismaBlock[] {
   })
 }
 
+/** A string literal of a Prisma schema, as the source of a regular expression. */
 export const PRISMA_STRING = String.raw`"(?:[^"\\]|\\.)*"`
 
 /**

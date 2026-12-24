@@ -62,7 +62,7 @@ const DOMAIN_ALLOWED = [
   // The SQL words (`quoteIdentifier`, `splitStatements`) that were `src/sql`: pure, and a package now.
   /^er-sql$/u,
   /^\.\/[^/]+$/u,
-  /^(\.\.\/)+(types|annotation|naming|prisma|literal|list|network|sql)(\/[\w-]+)?(\.js)?$/u,
+  /^(\.\.\/)+(types|utils|annotation|literal|naming|prisma|sql)(\/[\w-]+)?(\.js)?$/u,
 ]
 
 // `import type` / `export type` carry no behaviour, so no layer rule counts them.
@@ -72,6 +72,11 @@ function isTypeOnly(node) {
     node.specifiers?.length > 0 &&
     node.specifiers.every((s) => s.importKind === 'type' || s.exportKind === 'type')
   )
+}
+
+// `export * from './plan.js'`, which is all a barrel holds.
+function isReExport(statement) {
+  return statement.type.startsWith('Export') && Boolean(statement.source)
 }
 
 function onImports(check) {
@@ -209,7 +214,7 @@ export const layerRules = {
           if (DOMAIN_ALLOWED.some((pattern) => pattern.test(source))) return
           context.report({
             node: node.source,
-            message: `Domain may import only zod, acorn, er-sql, other domain modules and the package's pure modules (types, annotation, naming, prisma, literal, list, network, sql), not \`${source}\`. Anything that talks to the outside world belongs in a service; the usecase passes the result in as a value. \`import type\` is fine.`,
+            message: `Domain may import only zod, acorn, er-sql, other domain modules and the package's pure modules (types, utils, annotation, literal, naming, prisma, sql), not \`${source}\`. Anything that talks to the outside world belongs in a service; the usecase passes the result in as a value. \`import type\` is fine.`,
           })
         }),
         ImportExpression(node) {
@@ -320,26 +325,25 @@ export const layerRules = {
     },
   },
 
-  // Why: domain is the pure half, the part a test can hold without a database or a file. Each
-  //      module has its own test beside it, so a decision added there is tested where it is.
+  // Why: a pure module, in a domain layer, in src/utils or in a leaf, is the part a test can hold
+  //      without a database or a file. Each has its own test beside it, so a decision added there
+  //      is tested where it is.
   //   NG: domain/plan.ts with no domain/plan.test.ts
-  //   OK: domain/plan.ts and domain/plan.test.ts; a barrel (index.ts) needs none
-  'domain-require-test': {
-    meta: {
-      docs: { description: 'every domain module has a .test.ts of the same name beside it' },
-    },
+  //   OK: domain/plan.ts and domain/plan.test.ts; a barrel (`export … from` and nothing else)
+  //       needs none
+  'require-test': {
+    meta: { docs: { description: 'a pure module has a .test.ts of the same name beside it' } },
     create(context) {
       const filename = filenameOf(context)
-      if (TEST_FILE.test(filename) || INDEX_FILE.test(filename) || filename.endsWith('.d.ts')) {
-        return {}
-      }
+      if (TEST_FILE.test(filename) || filename.endsWith('.d.ts')) return {}
       const testFile = filename.replace(/\.tsx?$/u, '.test.ts')
       if (existsSync(testFile)) return {}
       return {
         Program(node) {
+          if (node.body.every((statement) => isReExport(statement))) return
           context.report({
             node,
-            message: `Write ${testFile.split(/[\\/]/u).at(-1)} beside this domain module: domain is pure, and each module is tested where it is.`,
+            message: `Write ${testFile.split(/[\\/]/u).at(-1)} beside this module: it is pure, and each pure module is tested where it is.`,
           })
         },
       }

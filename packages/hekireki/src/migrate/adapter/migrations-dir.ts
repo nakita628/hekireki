@@ -3,11 +3,12 @@ import path from 'node:path'
 import { Effect } from 'effect'
 
 import {
-  exists,
+  entryNames,
   fileStamp,
+  isThere,
   makeDirectory,
-  readDirectory,
   readFile,
+  readFileOrNull,
   writeFile,
 } from '../../file/index.js'
 import { readPrismaConfig } from '../../schema/path.js'
@@ -28,7 +29,7 @@ import {
  */
 export function readMigrationsList(baseDir: string) {
   return Effect.gen(function* () {
-    const there = yield* exists(baseDir).pipe(Effect.orElseSucceed(() => false))
+    const there = yield* isThere(baseDir)
     if (!there) {
       return {
         baseDir,
@@ -37,9 +38,7 @@ export function readMigrationsList(baseDir: string) {
         migrationDirectories: [],
       }
     }
-    const entries = yield* readDirectory(baseDir).pipe(
-      Effect.orElseSucceed((): readonly string[] => []),
-    )
+    const entries = yield* entryNames(baseDir)
     const names = entries.filter((name) => MIGRATION_DIRECTORY.test(name)).toSorted()
     const migrationDirectories = yield* Effect.forEach(
       names,
@@ -64,9 +63,7 @@ export function readMigrationsList(baseDir: string) {
         ),
       { concurrency: 1 },
     )
-    const lock = yield* readFile(path.join(baseDir, LOCK_FILE)).pipe(
-      Effect.orElseSucceed(() => null),
-    )
+    const lock = yield* readFileOrNull(path.join(baseDir, LOCK_FILE))
     return {
       baseDir,
       lockfile: { path: LOCK_FILE, content: lock },
@@ -114,9 +111,7 @@ export function resolveMigrationsDir(input: { readonly cwd: string; readonly sch
  */
 export function migrationsStamp(baseDir: string) {
   return Effect.gen(function* () {
-    const entries = yield* readDirectory(baseDir).pipe(
-      Effect.orElseSucceed((): readonly string[] => []),
-    )
+    const entries = yield* entryNames(baseDir)
     const names = entries.filter((name) => MIGRATION_DIRECTORY.test(name)).toSorted()
     const stamps = yield* Effect.forEach(
       names,
@@ -148,7 +143,7 @@ export function writeMigration(input: {
     const directory = path.join(input.baseDir, input.name)
     yield* makeDirectory(directory)
     const lock = path.join(input.baseDir, LOCK_FILE)
-    const locked = yield* exists(lock).pipe(Effect.orElseSucceed(() => false))
+    const locked = yield* isThere(lock)
     if (!locked) yield* writeFile(lock, `provider = "${input.provider}"\n`)
     const file = path.join(directory, MIGRATION_FILE)
     yield* writeFile(file, input.sql)

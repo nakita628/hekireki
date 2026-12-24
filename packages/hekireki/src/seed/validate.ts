@@ -2,10 +2,11 @@ import type { DMMF } from '@prisma/generator-helper'
 import { Effect } from 'effect'
 import * as z from 'zod'
 
-import type { SeedRow, SeedValue } from './config.js'
+import { defaultFunction } from '../prisma/default.js'
+import { describeValue, indexByName, positiveInteger } from '../utils/index.js'
+import type { SeedRow } from './config.js'
 import { SeedGenerationError } from './errors.js'
 import type { EnumMember, ModelTable } from './plan.js'
-import { fieldDefault } from './plan.js'
 import { nativeTypeOf } from './values.js'
 
 const INT_RANGES: Readonly<Record<string, readonly [number, number]>> = {
@@ -20,7 +21,7 @@ const INT_RANGES: Readonly<Record<string, readonly [number, number]>> = {
 
 /** The zod format of an id, from its `@default` or `@db.Uuid`: uuid, uuidv7, cuid, cuid2, ulid, nanoid. */
 function idSchema(field: DMMF.Field) {
-  const generated = fieldDefault(field)
+  const generated = defaultFunction(field)
   const argument = String(generated?.args[0] ?? '')
   switch (generated?.name ?? '') {
     case 'uuid':
@@ -33,8 +34,8 @@ function idSchema(field: DMMF.Field) {
     case 'ulid':
       return z.ulid()
     case 'nanoid': {
-      const length = Number(argument)
-      return Number.isInteger(length) && length > 0 && length !== 21
+      const length = positiveInteger(argument)
+      return length !== null && length !== 21
         ? z
             .string()
             .regex(new RegExp(`^[\\w-]{${length}}$`, 'u'), `Invalid nanoid of ${length} characters`)
@@ -127,7 +128,7 @@ export function fieldSchema(field: DMMF.Field, enumValues: readonly EnumMember[]
 
 /** The zod schema a whole row of the table must pass, one field per insertable column. */
 function rowSchema(table: ModelTable) {
-  const fields = new Map(table.model.fields.map((f) => [f.name, f]))
+  const fields = indexByName(table.model.fields)
   return z.object(
     Object.fromEntries(
       table.columns.flatMap((column) => {
@@ -136,14 +137,6 @@ function rowSchema(table: ModelTable) {
       }),
     ),
   )
-}
-
-function describeValue(value: SeedValue | undefined) {
-  if (value === undefined) return 'nothing'
-  if (typeof value === 'bigint') return `${value.toString()}n`
-  if (value instanceof Date) return value.toISOString()
-  if (value instanceof Uint8Array) return `<${value.length} bytes>`
-  return JSON.stringify(value)
 }
 
 /** `["tags", 0]` as zod reports a path, as `tags[0]` and the field name. */

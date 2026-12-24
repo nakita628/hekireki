@@ -3,27 +3,46 @@ import { createHash } from 'node:crypto'
 import type { DMMF } from '@prisma/generator-helper'
 
 import { stripAnnotations } from '../annotation/index.js'
+import { PYTHON_KEYWORDS, jsonToPythonLiteral, pythonDocstringLines } from '../literal/python.js'
+import { constraintName } from '../prisma/constraint.js'
 import {
-  jsonToPythonLiteral,
-  PYTHON_KEYWORDS,
-  pythonDocstringLines,
-  toPythonString,
-} from '../literal/python.js'
-import { constraintName, makePascalCase, makeSnakeCase } from '../naming/case.js'
-import {
-  nativeArgs,
-  backRelation,
   cuidDefaultVersion,
+  dbGeneratedExpression,
   isAutoincrement,
   isFunctionDefault,
   isNowDefault,
   isSequenceDefault,
   isUlidDefault,
   nanoidDefault,
-  primaryKeyFields,
+  takesWriteTime,
   uuidDefaultVersion,
-} from '../prisma/model.js'
-import { operatorClassName } from '../prisma/postgres.js'
+} from '../prisma/default.js'
+import { operatorClassName } from '../prisma/indexes.js'
+import { primaryKeyFields } from '../prisma/key.js'
+import {
+  hasNativeType,
+  isBitBoolean,
+  isMoney,
+  isPlainJson,
+  nativeArgs,
+} from '../prisma/native-type.js'
+import { backRelation, implicitJoinTables } from '../prisma/relations.js'
+import {
+  dbNameOf,
+  doubleQuoted,
+  fieldNamesOf,
+  indexByName,
+  isIntegerType,
+  isObject,
+  isPostgresFamily,
+  isRecord,
+  makePascalCase,
+  makeSnakeCase,
+  nonNull,
+  quotedName,
+  scalarFieldsOf,
+  someField,
+} from '../utils/index.js'
 
 const PRISMA_TO_DJANGO: { [k: string]: string } = {
   String: 'TextField',
@@ -206,12 +225,7 @@ function resolveDjangoField(field: DMMF.Field) {
       : { ctor: base, typeArgs: [] }
   // A Boolean or Bytes column holds its own Python value whatever its native type: MySQL's
   // `Boolean @db.TinyInt` and `@db.Bit(1)`, and `Bytes @db.Bit(n)`.
-  if (
-    field.nativeType === undefined ||
-    field.nativeType === null ||
-    field.type === 'Boolean' ||
-    field.type === 'Bytes'
-  ) {
+  if (!hasNativeType(field) || field.type === 'Boolean' || field.type === 'Bytes') {
     return baseResolved
   }
 
@@ -227,14 +241,6 @@ function resolveDjangoField(field: DMMF.Field) {
   }
   const ctor = NATIVE_DJANGO_FIELDS[nativeName]
   return ctor === undefined ? baseResolved : { ctor, typeArgs: [] }
-}
-
-function dbGeneratedExpr(field: DMMF.Field) {
-  return isFunctionDefault(field.default) &&
-    field.default.name === 'dbgenerated' &&
-    typeof field.default.args[0] === 'string'
-    ? field.default.args[0]
-    : null
 }
 
 // The Python type a DateTime column's value is: a date or time column holds
@@ -259,7 +265,7 @@ function dateTimeLiteral(field: DMMF.Field, iso: string) {
     const parts = [at.getUTCHours(), at.getUTCMinutes(), at.getUTCSeconds()]
     return `time(${[...parts, ...(micro > 0 ? [micro] : [])].join(', ')})`
   }
-  return `datetime.fromisoformat(${toPythonString(iso)})`
+  return `datetime.fromisoformat(${doubleQuoted(iso)})`
 }
 
 // Prisma keeps a DateTime as a UTC instant with no zone: timestamp(3) on
@@ -268,7 +274,7 @@ function dateTimeLiteral(field: DMMF.Field, iso: string) {
 // so every one but PostgreSQL's timestamptz goes through UtcDateTimeField.
 function holdsUtc(field: DMMF.Field, provider: string) {
   if (field.type !== 'DateTime' || resolveDjangoField(field).ctor !== 'DateTimeField') return false
-  const zoned = provider === 'postgresql' || provider === 'cockroachdb'
+  const zoned = isPostgresFamily(provider)
   return !(zoned && field.nativeType?.[0] === 'Timestamptz')
 }
 
@@ -283,7 +289,7 @@ function precisionOf(field: DMMF.Field) {
 function dateTimeColumnType(field: DMMF.Field) {
   const precision = precisionOf(field)
   const sized = (type: string) => (precision === undefined ? type : `${type}(${precision})`)
-  if (field.nativeType === undefined || field.nativeType === null) return 'timestamp(3)'
+  if (!hasNativeType(field)) return 'timestamp(3)'
   switch (field.nativeType[0]) {
     case 'Timestamp':
       return sized('timestamp')
@@ -336,7 +342,7 @@ function nativeColumnType(field: DMMF.Field, provider: string) {
 // where Django makes datetime(6), a bare @db.DateTime, @db.Timestamp or @db.Time has precision 0,
 // and Django has no timestamp.
 function mysqlDateTimeColumnType(field: DMMF.Field) {
-  if (field.nativeType === undefined || field.nativeType === null) return 'datetime(3)'
+  if (!hasNativeType(field)) return 'datetime(3)'
   const precision = precisionOf(field)
   const sized = (type: string) => (precision === undefined ? type : `${type}(${precision})`)
   switch (field.nativeType[0]) {
@@ -378,7 +384,7 @@ const MYSQL_SIZED_COLUMN_TYPES: { readonly [nativeType: string]: string } = {
 // Prisma's column of a MySQL native type Django has no field for, by the native type's name.
 function mysqlNativeColumnType(field: DMMF.Field) {
   // A `Boolean @db.TinyInt` is Prisma's BOOLEAN, which Django's BooleanField makes too.
-  if (field.type === 'Boolean' || field.nativeType === undefined || field.nativeType === null) {
+  if (field.type === 'Boolean' || !hasNativeType(field)) {
     return null
   }
   const [name, args] = field.nativeType
@@ -415,19 +421,6 @@ function declaredColumnTypeOf(field: DMMF.Field, provider: string) {
   return field.type === 'DateTime' ? dateTimeColumnType(field) : nativeColumnType(field, provider)
 }
 
-/**
- * A PostgreSQL @db.Money, which MoneyField reads as numeric. Not a list: ArrayField selects its
- * column itself, and psycopg has no loader for money[].
- */
-function isMoney(field: DMMF.Field, provider: string) {
-  return (
-    provider === 'postgresql' &&
-    field.type === 'Decimal' &&
-    field.nativeType?.[0] === 'Money' &&
-    !field.isList
-  )
-}
-
 function scalarElementLiteral(field: DMMF.Field, value: unknown) {
   const { type } = field
   if (typeof value === 'boolean') return value ? 'True' : 'False'
@@ -441,13 +434,9 @@ function scalarElementLiteral(field: DMMF.Field, value: unknown) {
     // A Json list default arrives as one JSON document per element; the column
     // stores the parsed value, not the text of it.
     if (type === 'Json') return jsonToPythonLiteral(JSON.parse(value))
-    return toPythonString(value)
+    return doubleQuoted(value)
   }
   return jsonToPythonLiteral(value)
-}
-
-function fieldColumnName(field: DMMF.Field) {
-  return field.dbName ?? field.name
 }
 
 // Prisma field names are unique per model and model names are unique, so a
@@ -609,7 +598,7 @@ export function resolveNames(
 type Names = ReturnType<typeof resolveNames>
 
 function attrNameOf(names: Names, model: DMMF.Model, field: DMMF.Field) {
-  return names.attr.get(nameKey(model.name, field.name)) ?? djangoAttrName(fieldColumnName(field))
+  return names.attr.get(nameKey(model.name, field.name)) ?? djangoAttrName(dbNameOf(field))
 }
 
 function helperNameOf(names: Names, model: DMMF.Model, field: DMMF.Field) {
@@ -651,7 +640,7 @@ function fieldDefaultHelper(
   }
   if (field.type === 'Json' && typeof field.default === 'string') {
     const parsed: unknown = JSON.parse(field.default)
-    if (typeof parsed === 'object' && parsed !== null) {
+    if (isObject(parsed)) {
       const isEmpty = Array.isArray(parsed) ? parsed.length === 0 : Object.keys(parsed).length === 0
       if (isEmpty) return null
       const returnType = Array.isArray(parsed) ? 'list[Any]' : 'dict[str, Any]'
@@ -689,33 +678,29 @@ export function collectDefaultHelpers(
   names: Names,
   enums?: readonly DMMF.DatamodelEnum[],
 ) {
-  const enumMap = new Map((enums ?? []).map((e) => [e.name, e]))
+  const enumMap = indexByName(enums ?? [])
   const idHelpers = [
-    models.some((m) =>
-      m.fields.some((f) => uuidDefaultVersion(f) === 4 && f.nativeType?.[0] !== 'Uuid'),
-    )
+    someField(models, (f) => uuidDefaultVersion(f) === 4 && f.nativeType?.[0] !== 'Uuid')
       ? ['def uuid4_str() -> str:', '    return str(uuid.uuid4())'].join('\n')
       : null,
-    models.some((m) =>
-      m.fields.some((f) => uuidDefaultVersion(f) === 7 && f.nativeType?.[0] !== 'Uuid'),
-    )
+    someField(models, (f) => uuidDefaultVersion(f) === 7 && f.nativeType?.[0] !== 'Uuid')
       ? ['def uuid7_str() -> str:', '    return str(uuid6.uuid7())'].join('\n')
       : null,
-    models.some((m) => m.fields.some((f) => isUlidDefault(f)))
+    someField(models, (f) => isUlidDefault(f))
       ? ['def ulid_str() -> str:', '    return str(ULID())'].join('\n')
       : null,
     // cuid ships no types, so mypy reads its call as Any: str() gives the helper the str it returns.
-    models.some((m) => m.fields.some((f) => cuidDefaultVersion(f) === 1))
+    someField(models, (f) => cuidDefaultVersion(f) === 1)
       ? ['def cuid_str() -> str:', '    return str(cuid.cuid())'].join('\n')
       : null,
-    models.some((m) => m.fields.some((f) => cuidDefaultVersion(f) === 2))
+    someField(models, (f) => cuidDefaultVersion(f) === 2)
       ? ['def cuid2_str() -> str:', '    return cuid2.create_id()'].join('\n')
       : null,
   ].filter((h) => h !== null)
 
   // One helper for every length, so that a migration naming it still loads after
   // a length changes. generate() takes the alphabet first: the length goes by name.
-  const nanoidHelpers = models.some((m) => m.fields.some((f) => nanoidDefault(f) !== null))
+  const nanoidHelpers = someField(models, (f) => nanoidDefault(f) !== null)
     ? [
         ['def nanoid_str(size: int = 21) -> str:', '    return nanoid.generate(size=size)'].join(
           '\n',
@@ -726,9 +711,7 @@ export function collectDefaultHelpers(
   // What now() and @updatedAt stamp on a date or a time column: the UTC date or
   // time of day, as Prisma Client writes them.
   const nowKinds = new Set(
-    models.flatMap((m) =>
-      m.fields.filter((f) => isNowDefault(f) || f.isUpdatedAt === true).map((f) => dateTimeKind(f)),
-    ),
+    models.flatMap((m) => m.fields.filter((f) => takesWriteTime(f)).map((f) => dateTimeKind(f))),
   )
   // Prisma's DateTime is timestamp(3) / datetime(3): a now() or @updatedAt stamp
   // with microseconds would leave the instance (and a primary key it is part of)
@@ -754,8 +737,7 @@ export function collectDefaultHelpers(
   ].filter((h) => h !== null)
 
   const fieldHelpers = models.flatMap((model) =>
-    model.fields
-      .filter((f) => f.kind !== 'object')
+    scalarFieldsOf(model)
       .map((field) => fieldDefaultHelper(model, field, names, enumMap))
       .filter((h) => h !== null),
   )
@@ -992,7 +974,7 @@ function isIdentity(field: DMMF.Field, provider: string) {
     isSequenceDefault(field) &&
     field.isRequired &&
     !field.isList &&
-    (field.type === 'Int' || field.type === 'BigInt') &&
+    isIntegerType(field.type) &&
     ['Int2', 'Int4', 'Int8'].includes(field.nativeType?.[0] ?? 'Int4')
   )
 }
@@ -1115,7 +1097,7 @@ function unsignedKeyBases(models: readonly DMMF.Model[], provider: string) {
     if (pk.length !== 1) return []
     const key = model.fields.find((f) => f.name === pk[0])
     const base = key === undefined ? null : unsignedKeyBase(key, true, provider)
-    return base === null ? [] : [base]
+    return nonNull(base)
   })
 }
 
@@ -1139,7 +1121,7 @@ function autoIncrementBases(models: readonly DMMF.Model[], provider: string) {
 
 // cspell:ignore datetimefield
 function utcDateTimeField(provider: string) {
-  const zoneless = hasEnumTypes(provider)
+  const zoneless = isPostgresFamily(provider)
   const columnType = hasColumnTypes(provider) ? `${columnTypeMethods(provider)}\n\n` : ''
   const instant = zoneless ? `${utcInstant(provider)}\n\n\n` : ''
   return `${instant}class UtcDateTimeField(models.DateTimeField):  # type: ignore[type-arg]
@@ -1205,15 +1187,7 @@ class AutoNowQuerySet(models.QuerySet[_M]):
 
 /** The databases whose columns a field class can make as Prisma does, through `db_column_type`. */
 function hasColumnTypes(provider: string) {
-  return hasEnumTypes(provider) || provider === 'mysql'
-}
-
-/**
- * A MySQL `Boolean @db.Bit(1)`: Prisma's bit(1), which mysqlclient reads as bytes, so
- * BitBooleanField reads it back as a bool.
- */
-function isBitBoolean(field: DMMF.Field, provider: string) {
-  return provider === 'mysql' && field.type === 'Boolean' && field.nativeType?.[0] === 'Bit'
+  return isPostgresFamily(provider) || provider === 'mysql'
 }
 
 // MySQL's bit(1) column of a Boolean: mysqlclient reads it as b"\x00" or b"\x01", which Django's
@@ -1224,16 +1198,6 @@ const BIT_BOOLEAN_FIELD = `class BitBooleanField(models.BooleanField):  # type: 
 
     def from_db_value(self, value: Any, expression: Any, connection: BaseDatabaseWrapper) -> Any:
         return int.from_bytes(value, "big") != 0 if isinstance(value, bytes) else value`
-
-/** PostgreSQL and CockroachDB, where Prisma makes an enum a type of its own and a list an array. */
-function hasEnumTypes(provider: string) {
-  return provider === 'postgresql' || provider === 'cockroachdb'
-}
-
-/** `"Name"`, as PostgreSQL quotes an identifier. */
-function quotedIdentifier(name: string) {
-  return `"${name.replaceAll('"', '""')}"`
-}
 
 /**
  * The SQL type Prisma creates for each enum: its `@@map` name, in its `@@schema` when it names one.
@@ -1249,8 +1213,8 @@ export function enumSqlTypes(
   return new Map(
     enums.map((e) => {
       const schema = schemas.get(e.name)
-      const type = quotedIdentifier(e.dbName ?? e.name)
-      return [e.name, schema === undefined ? type : `${quotedIdentifier(schema)}.${type}`]
+      const type = quotedName(dbNameOf(e), 'postgresql')
+      return [e.name, schema === undefined ? type : `${quotedName(schema, 'postgresql')}.${type}`]
     }),
   )
 }
@@ -1381,14 +1345,9 @@ const PLAIN_JSON_ARRAY_FIELD = `class PlainJSONArrayField(ArrayField):  # type: 
             return db_functions.Cast(value, ArrayField(models.JSONField()))
         return value`
 
-/** A `@db.Json` column on PostgreSQL: the field PlainJSONField declares. */
-function isPlainJson(field: DMMF.Field, provider: string) {
-  return field.type === 'Json' && field.nativeType?.[0] === 'Json' && provider === 'postgresql'
-}
-
 /** An enum list on a database that has enum types: the field EnumArrayField declares. */
 function isEnumArray(field: DMMF.Field, provider: string) {
-  return field.kind === 'enum' && field.isList && hasEnumTypes(provider)
+  return field.kind === 'enum' && field.isList && isPostgresFamily(provider)
 }
 
 // Django's auto_now takes the local date or time of day, and an instant with
@@ -1478,7 +1437,7 @@ function stampedFieldClass(field: DMMF.Field, provider: string): StampedField['n
 // @updatedAt column, the one an enum list is declared with, and the QuerySet a model with an @updatedAt field is
 // managed by, each written once per file.
 export function collectFieldClasses(models: readonly DMMF.Model[], provider: string) {
-  const scalarFields = models.flatMap((m) => m.fields.filter((f) => f.kind !== 'object'))
+  const scalarFields = models.flatMap((m) => scalarFieldsOf(m))
   const stamped = new Set(scalarFields.map((f) => stampedFieldClass(f, provider)))
   const stampedClasses = STAMPED_FIELDS.filter((f) => stamped.has(f.name))
   const columnFields = ownColumnFields(models)
@@ -1512,12 +1471,7 @@ export function collectFieldClasses(models: readonly DMMF.Model[], provider: str
 
 /** `{}`: an object, not an array, with no key. */
 function isEmptyObject(value: unknown) {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.keys(value).length === 0
-  )
+  return isRecord(value) && Object.keys(value).length === 0
 }
 
 // What now() stamps, by the kind of value the column holds.
@@ -1542,8 +1496,7 @@ function nowDbDefault(field: DMMF.Field, provider: string | undefined) {
   if (!isNowDefault(field) || field.isUpdatedAt === true || !takesDbDefault(field)) return null
   if (provider !== 'mysql') return 'CURRENT_TIMESTAMP'
   if (dateTimeKind(field) !== 'datetime') return null
-  const precision =
-    field.nativeType === undefined || field.nativeType === null ? '3' : precisionOf(field)
+  const precision = !hasNativeType(field) ? '3' : precisionOf(field)
   return precision === undefined ? 'CURRENT_TIMESTAMP' : `CURRENT_TIMESTAMP(${precision})`
 }
 
@@ -1556,9 +1509,9 @@ function generatedDefaultArgs(field: DMMF.Field, provider: string | undefined) {
   // default/db_default.
   if (field.isUpdatedAt === true) return ['auto_now=True']
 
-  const generated = dbGeneratedExpr(field)
+  const generated = dbGeneratedExpression(field)
   // dbgenerated() is a raw DDL expression no client library can evaluate.
-  if (generated !== null) return [`db_default=RawSQL(${toPythonString(generated)}, [])`]
+  if (generated !== null) return [`db_default=RawSQL(${doubleQuoted(generated)}, [])`]
 
   // Prisma Client fills now() itself, in UTC, and so does `default=`: with both set, Django 5 fills
   // the instance from `default=`, so the database's clock (in the session's zone) is never what a
@@ -1573,7 +1526,7 @@ function generatedDefaultArgs(field: DMMF.Field, provider: string | undefined) {
     const args = [NOW_DEFAULTS[dateTimeKind(field)]]
     return dbDefault === null
       ? args
-      : [...args, `db_default=RawSQL(${toPythonString(dbDefault)}, [])`]
+      : [...args, `db_default=RawSQL(${doubleQuoted(dbDefault)}, [])`]
   }
 
   const uuidVersion = uuidDefaultVersion(field)
@@ -1607,7 +1560,7 @@ function stringDefaultArgs(model: DMMF.Model, field: DMMF.Field, def: string, na
     if (isEmptyObject(parsed)) return ['default=dict']
     return [`default=${helperNameOf(names, model, field)}`]
   }
-  return tableDefault(field, toPythonString(def))
+  return tableDefault(field, doubleQuoted(def))
 }
 
 // Native types whose column is not read as a plain value, scalar or list alike: a money is selected
@@ -1686,6 +1639,7 @@ function scalarFieldClass(field: DMMF.Field, provider: string, ctor: string) {
   const stamped = stampedFieldClass(field, provider)
   if (stamped !== null) return stamped
   if (holdsUtc(field, provider)) return 'UtcDateTimeField'
+  // One amount, not a list: ArrayField selects its column itself, and psycopg has no loader for money[].
   if (isMoney(field, provider)) return 'MoneyField'
   if (isBitBoolean(field, provider)) return 'BitBooleanField'
   if (isPlainJson(field, provider)) return 'PlainJSONField'
@@ -1727,7 +1681,7 @@ function columnTypeArgs(field: DMMF.Field, provider: string) {
   if (columnType === null) return []
   const range = INTEGER_RANGES[field.nativeType?.[0] ?? '']
   return [
-    `db_column_type=${toPythonString(columnType)}`,
+    `db_column_type=${doubleQuoted(columnType)}`,
     ...(range === undefined
       ? []
       : [`validators=[MinValueValidator(${range[0]}), MaxValueValidator(${range[1]})]`]),
@@ -1741,9 +1695,7 @@ function columnDjangoField(field: DMMF.Field, provider: string) {
   if (field.kind === 'enum') {
     return { ctor: 'TextField', typeArgs: [`choices=${makePascalCase(field.type)}.choices`] }
   }
-  return provider === 'mysql' &&
-    field.type === 'String' &&
-    (field.nativeType === undefined || field.nativeType === null)
+  return provider === 'mysql' && field.type === 'String' && !hasNativeType(field)
     ? { ctor: 'CharField', typeArgs: ['max_length=191'] }
     : resolveDjangoField(field)
 }
@@ -1757,8 +1709,8 @@ function arrayFieldOf(
   outerArgs: readonly string[],
 ) {
   if (isEnumArray(field, provider)) {
-    const sqlType = enumTypes.get(field.type) ?? quotedIdentifier(field.type)
-    const dbEnum = `db_enum=${toPythonString(sqlType)}`
+    const sqlType = enumTypes.get(field.type) ?? quotedName(field.type, 'postgresql')
+    const dbEnum = `db_enum=${doubleQuoted(sqlType)}`
     return `EnumArrayField(${[inner, dbEnum, ...outerArgs].join(', ')})`
   }
   const arrayClass = isPlainJson(field, provider) ? 'PlainJSONArrayField' : 'ArrayField'
@@ -1773,7 +1725,7 @@ function generateScalarField(
   provider: string,
   enumTypes: ReadonlyMap<string, string>,
 ) {
-  const columnName = fieldColumnName(field)
+  const columnName = dbNameOf(field)
   const attrName = attrNameOf(names, model, field)
 
   const resolved = columnDjangoField(field, provider)
@@ -1805,7 +1757,7 @@ function generateScalarField(
     // A primary key is unique already; a @unique standing in for a missing @id
     // would only say it twice.
     field.isUnique && !isPk ? 'unique=True' : null,
-    attrName !== columnName ? `db_column=${toPythonString(columnName)}` : null,
+    attrName !== columnName ? `db_column=${doubleQuoted(columnName)}` : null,
     ...defaultArgs,
     emptyStringPk ? 'default=None' : null,
   ].filter((a) => a !== null)
@@ -1846,7 +1798,7 @@ function toFieldArg(relationField: DMMF.Field, allModels: readonly DMMF.Model[],
   return referencedField !== undefined &&
     targetModel !== undefined &&
     !(targetPk.length === 1 && targetPk[0] === referencedName)
-    ? `to_field=${toPythonString(attrNameOf(names, targetModel, referencedField))}`
+    ? `to_field=${doubleQuoted(attrNameOf(names, targetModel, referencedField))}`
     : null
 }
 
@@ -1861,7 +1813,7 @@ function generateForeignKeyField(
   provider: string,
 ) {
   const attrName = attrNameOf(names, model, relationField)
-  const columnName = fieldColumnName(scalarField)
+  const columnName = dbNameOf(scalarField)
   const backField = backRelation(relationField, model, allModels)
   const ctor = backField !== undefined && !backField.isList ? 'OneToOneField' : 'ForeignKey'
   const target =
@@ -1869,7 +1821,7 @@ function generateForeignKeyField(
   // The reverse accessor is read as an attribute on the target, so it goes
   // through the same folding a field name does.
   const relatedName =
-    backField !== undefined ? toPythonString(djangoAttrName(makeSnakeCase(backField.name))) : '"+"'
+    backField !== undefined ? doubleQuoted(djangoAttrName(makeSnakeCase(backField.name))) : '"+"'
 
   const args = [
     target,
@@ -1879,7 +1831,7 @@ function generateForeignKeyField(
     `related_name=${relatedName}`,
     toFieldArg(relationField, allModels, names),
     isPk ? 'primary_key=True' : null,
-    columnName !== `${attrName}_id` ? `db_column=${toPythonString(columnName)}` : null,
+    columnName !== `${attrName}_id` ? `db_column=${doubleQuoted(columnName)}` : null,
     // The column is nullable as its scalar field is: a relation can be optional
     // (`PublicTypebot?`) over a required key, which a CompositePrimaryKey then
     // takes (models.E042 refuses a null=True field there).
@@ -1915,49 +1867,20 @@ export function collectManyToManyTables(
   allModels: readonly DMMF.Model[],
   enums?: readonly DMMF.DatamodelEnum[],
 ) {
-  const candidates = allModels.flatMap((model) =>
-    model.fields.flatMap((field) => {
-      if (field.kind !== 'object' || !field.isList) return []
-      const otherSide = backRelation(field, model, allModels)
-      if (otherSide?.isList !== true) return []
-
-      const [leftName, rightName] =
-        model.name < field.type ? [model.name, field.type] : [field.type, model.name]
-
-      // Prisma names the implicit join table `_<relationName>` (default
-      // relationName is the two model names alphabetically joined by "To").
-      const relationName = field.relationName ?? `${leftName}To${rightName}`
-      return [
-        {
-          relationName,
-          tableName: `_${relationName}`,
-          preferredClassName: makePascalCase(relationName),
-          leftModel: leftName,
-          rightModel: rightName,
-        },
-      ]
-    }),
-  )
-
   const taken = new Set([
     ...allModels.map((m) => makePascalCase(m.name)),
     ...(enums ?? []).map((e) => makePascalCase(e.name)),
   ])
-  const seen = new Set<string>()
-  return candidates.flatMap((candidate) => {
-    if (seen.has(candidate.relationName)) return []
-    seen.add(candidate.relationName)
-    const className = uniqueClassName(candidate.preferredClassName, taken)
+  return implicitJoinTables(allModels).map(({ left, right, relationName }) => {
+    const className = uniqueClassName(makePascalCase(relationName), taken)
     taken.add(className)
-    return [
-      {
-        relationName: candidate.relationName,
-        tableName: candidate.tableName,
-        className,
-        leftModel: candidate.leftModel,
-        rightModel: candidate.rightModel,
-      },
-    ]
+    return {
+      relationName,
+      tableName: `_${relationName}`,
+      className,
+      leftModel: left,
+      rightModel: right,
+    }
   })
 }
 
@@ -1980,7 +1903,7 @@ export function generateThroughModel(info: {
     `    b = models.ForeignKey("${makePascalCase(info.rightModel)}", on_delete=models.CASCADE, related_name="+", db_column="B", db_index=False)`,
     '',
     '    class Meta:',
-    `        db_table = ${toPythonString(info.tableName)}`,
+    `        db_table = ${doubleQuoted(info.tableName)}`,
     '        indexes = [',
     '            models.Index(fields=["b"]),',
     '        ]',
@@ -2004,7 +1927,7 @@ function generateManyToManyField(
   if (table === undefined) return null
   const attrName = attrNameOf(names, model, field)
   const relatedName =
-    backField !== undefined ? toPythonString(djangoAttrName(makeSnakeCase(backField.name))) : '"+"'
+    backField !== undefined ? doubleQuoted(djangoAttrName(makeSnakeCase(backField.name))) : '"+"'
   const targetClass = makePascalCase(field.type)
   const args = [
     // A self-referential many-to-many names its own class rather than "self":
@@ -2128,7 +2051,7 @@ function singleColumnBelongsTo(model: DMMF.Model) {
 function declaredUniqueNames(uniqueIndexes: readonly DMMF.Index[]) {
   const names = new Map<string, string | undefined>()
   for (const idx of uniqueIndexes) {
-    const key = idx.fields.map((f) => f.name).join(',')
+    const key = fieldNamesOf(idx).join(',')
     if (!names.has(key)) names.set(key, idx.dbName)
   }
   return names
@@ -2169,13 +2092,13 @@ function likeIndexNames(
     (idx) => idx.model === model.name && idx.dbName?.endsWith('_like') === true,
   )
   if (provider !== 'postgresql' || !named) return new Map<string, string>()
-  const tableName = model.dbName ?? model.name
+  const tableName = dbNameOf(model)
   const pkFields = primaryKeyFields(model)
   const singlePk = pkFields.length === 1 ? pkFields[0] : undefined
   const ownerByScalarName = new Map(
     singleColumnBelongsTo(model).map((f) => [f.relationFromFields?.[0], f]),
   )
-  const modelsByName = new Map(allModels.map((m) => [m.name, m]))
+  const modelsByName = indexByName(allModels)
   const isText = (column: DMMF.Field | undefined) =>
     column !== undefined &&
     !column.isList &&
@@ -2194,7 +2117,7 @@ function likeIndexNames(
         return (isPk || (back !== undefined && !back.isList)) && isText(referenced)
       })
       .flatMap((field): [string, string][] => {
-        const name = likeIndexName(tableName, fieldColumnName(field))
+        const name = likeIndexName(tableName, dbNameOf(field))
         return name === null ? [] : [[name, field.name]]
       }),
   )
@@ -2211,10 +2134,7 @@ function writtenIndexes(
     (idx) =>
       idx.model === model.name &&
       (idx.type === 'normal' || idx.type === 'fulltext') &&
-      coversWrittenFields(
-        model,
-        idx.fields.map((f) => f.name),
-      ) &&
+      coversWrittenFields(model, fieldNamesOf(idx)) &&
       !(idx.fields.length === 1 && idx.fields[0]?.name === likeNames.get(idx.dbName ?? '')),
   )
 }
@@ -2236,14 +2156,14 @@ function partialIndexComment(
   const suffix = index.type === 'unique' ? 'key' : 'idx'
   const name = index.dbName ?? constraintName(tableName, columns, suffix, provider)
   const kind = index.type === 'unique' ? 'unique index' : 'index'
-  const on = columns.map((c) => quotedIdentifier(c)).join(', ')
+  const on = columns.map((c) => quotedName(c, 'postgresql')).join(', ')
   // A comment is one line: a raw condition that spans lines is read as one.
   const condition = where
     .split(/\r\n|\r|\n/u)
     .map((line) => line.trim())
     .join(' ')
   return [
-    `        # The partial ${kind} ${quotedIdentifier(name)} on (${on}) WHERE ${condition} is left out:`,
+    `        # The partial ${kind} ${quotedName(name, 'postgresql')} on (${on}) WHERE ${condition} is left out:`,
     "        # Django's condition= takes a Q, not SQL, so it is left to a migration (e.g. RunSQL).",
   ]
 }
@@ -2257,7 +2177,7 @@ function generateMetaLines(
   provider: string,
   partials: readonly PartialIndex[],
 ) {
-  const tableName = model.dbName ?? model.name
+  const tableName = dbNameOf(model)
 
   // Meta constraints/indexes name Django *fields*: a column held by a
   // ForeignKey is reached through the relation attribute, not the raw column,
@@ -2266,7 +2186,7 @@ function generateMetaLines(
     names.attr.get(nameKey(model.name, prismaFieldName)) ?? makeSnakeCase(prismaFieldName)
   const columnRef = (prismaFieldName: string) => {
     const fieldObj = model.fields.find((f) => f.name === prismaFieldName)
-    return fieldObj !== undefined ? fieldColumnName(fieldObj) : prismaFieldName
+    return fieldObj !== undefined ? dbNameOf(fieldObj) : prismaFieldName
   }
 
   // A @@unique carries its own name only when it was given one with map:;
@@ -2279,10 +2199,10 @@ function generateMetaLines(
   const constraints = model.uniqueFields
     .filter((fields) => coversWrittenFields(model, fields))
     .map((fields) => {
-      const fieldNames = fields.map((f) => toPythonString(fieldRef(f))).join(', ')
+      const fieldNames = fields.map((f) => doubleQuoted(fieldRef(f))).join(', ')
       const declared = declaredNames.get(fields.join(','))
       const name = declared ?? `${tableName}_${fields.map((f) => columnRef(f)).join('_')}_key`
-      return `models.UniqueConstraint(fields=[${fieldNames}], name=${toPythonString(name)})`
+      return `models.UniqueConstraint(fields=[${fieldNames}], name=${doubleQuoted(name)})`
     })
 
   const likeNames = likeIndexNames(model, allModels, indexes, provider)
@@ -2312,7 +2232,7 @@ function generateMetaLines(
     const fieldNames = idx.fields
       .map((f) => {
         const ref = fieldRef(f.name)
-        return toPythonString(f.sortOrder === 'desc' ? `-${ref}` : ref)
+        return doubleQuoted(f.sortOrder === 'desc' ? `-${ref}` : ref)
       })
       .join(', ')
     // An explicit @@index(map:) name is carried over only when Django accepts
@@ -2327,7 +2247,7 @@ function generateMetaLines(
       /^[a-zA-Z]/u.test(idx.dbName) &&
       // An index over other columns that took the name of Django's own.
       !likeNames.has(idx.dbName)
-    const name = carriesName ? `, name=${toPythonString(idx.dbName)}` : ''
+    const name = carriesName ? `, name=${doubleQuoted(idx.dbName)}` : ''
     // An explicit index method has its own class in django.contrib.postgres;
     // an unrecognised one falls back to the plain btree Index rather than
     // naming a class that does not exist.
@@ -2336,7 +2256,7 @@ function generateMetaLines(
     if (opclasses === null) return `${ctor}(fields=[${fieldNames}]${name})`
     // An operator class (`ops:`, e.g. the varchar_pattern_ops twin Django makes for LIKE) needs a
     // name, so one Django refuses is made into one it takes.
-    const opName = toPythonString(
+    const opName = doubleQuoted(
       carriesName && idx.dbName
         ? idx.dbName
         : madeIndexName(
@@ -2351,7 +2271,7 @@ function generateMetaLines(
             takenNames,
           ),
     )
-    const list = opclasses.map((o) => toPythonString(o)).join(', ')
+    const list = opclasses.map((o) => doubleQuoted(o)).join(', ')
     return `${ctor}(fields=[${fieldNames}], name=${opName}, opclasses=[${list}])`
   })
 
@@ -2366,9 +2286,9 @@ function generateMetaLines(
           'idx',
           provider,
         )
-      const on = idx.fields.map((f) => quotedIdentifier(columnRef(f.name))).join(', ')
+      const on = idx.fields.map((f) => quotedName(columnRef(f.name), 'postgresql')).join(', ')
       return [
-        `        # The index ${quotedIdentifier(name)} on (${on}) is left out: only some of its fields have an operator class,`,
+        `        # The index ${quotedName(name, 'postgresql')} on (${on}) is left out: only some of its fields have an operator class,`,
         '        # and Index.opclasses takes one per field, so it is left to a migration (e.g. RunSQL).',
       ]
     })
@@ -2381,7 +2301,7 @@ function generateMetaLines(
   return [
     '',
     '    class Meta:',
-    `        db_table = ${toPythonString(tableName)}`,
+    `        db_table = ${doubleQuoted(tableName)}`,
     // A Prisma `view` is a database view whose SQL is written by hand: `migrate` leaves it alone.
     ...(views.has(model.name) ? ['        managed = False'] : []),
     ...(constraints.length > 0
@@ -2414,7 +2334,7 @@ function compositePkLine(model: DMMF.Model, names: Names) {
     // CompositePrimaryKey takes attnames: a ForeignKey contributes
     // `<attr>_id`, a scalar contributes its own attribute name.
     const isForeignKey = foreignKeys.has(prismaFieldName)
-    return toPythonString(isForeignKey ? `${attr}_id` : attr)
+    return doubleQuoted(isForeignKey ? `${attr}_id` : attr)
   })
   return `    pk = models.CompositePrimaryKey(${attnames.join(', ')})`
 }
@@ -2471,7 +2391,7 @@ export function findNameConflicts(enums?: readonly DMMF.DatamodelEnum[]) {
 // An @@index or @@unique that lists an @ignore field is left out: the field is
 // not in the DMMF model, so there is no attribute for the entry to name.
 function coversWrittenFields(model: DMMF.Model, fieldNames: readonly string[]) {
-  const written = new Set(model.fields.map((f) => f.name))
+  const written = new Set(fieldNamesOf(model))
   return fieldNames.every((name) => written.has(name))
 }
 
@@ -2539,7 +2459,7 @@ export function generateModelBody(
   return [
     `class ${makePascalCase(model.name)}(models.Model):`,
     ...classDocstring(stripAnnotations(model.documentation)),
-    ...(compositePk === null ? [] : [compositePk]),
+    ...nonNull(compositePk),
     ...fieldLines,
     ...(model.fields.some((f) => f.isUpdatedAt === true)
       ? ['    objects = AutoNowQuerySet.as_manager()']
@@ -2554,9 +2474,7 @@ export function generateEnumClass(enumDef: DMMF.DatamodelEnum) {
   return [
     `class ${makePascalCase(enumDef.name)}(models.TextChoices):`,
     ...classDocstring(stripAnnotations(enumDef.documentation)),
-    ...enumDef.values.map(
-      (v) => `    ${enumMemberName(v.name)} = ${toPythonString(v.dbName ?? v.name)}`,
-    ),
+    ...enumDef.values.map((v) => `    ${enumMemberName(v.name)} = ${doubleQuoted(dbNameOf(v))}`),
   ].join('\n')
 }
 
@@ -2690,7 +2608,7 @@ export function collectGlobalImports(
   provider: string,
   allModels: readonly DMMF.Model[] = models,
 ) {
-  const scalarFields = models.flatMap((m) => m.fields.filter((f) => f.kind !== 'object'))
+  const scalarFields = models.flatMap((m) => scalarFieldsOf(m))
   const needsUtcField = scalarFields.some((f) => holdsUtc(f, provider))
   const columnFields = ownColumnFields(models)
   const autoIncrement = autoIncrementBases(models, provider).length > 0
@@ -2707,9 +2625,7 @@ export function collectGlobalImports(
           (Array.isArray(f.default) && f.default.some((v) => typeof v === 'string'))),
     )
     .map((f) => dateTimeKind(f))
-  const nowKinds = scalarFields
-    .filter((f) => isNowDefault(f) || f.isUpdatedAt === true)
-    .map((f) => dateTimeKind(f))
+  const nowKinds = scalarFields.filter((f) => takesWriteTime(f)).map((f) => dateTimeKind(f))
   // utc_today() and utc_time() read the clock through datetime, as
   // UtcDateTimeField checks a value against it and now_milliseconds() returns one.
   const nowHelperKinds = nowKinds.filter((kind) => kind !== 'datetime')
@@ -2728,7 +2644,7 @@ export function collectGlobalImports(
     partial: scalarFields.some((f) => (nanoidDefault(f)?.length ?? null) !== null),
     array: scalarFields.some((f) => f.isList),
     rawSql: scalarFields.some(
-      (f) => dbGeneratedExpr(f) !== null || nowDbDefault(f, provider) !== null,
+      (f) => dbGeneratedExpression(f) !== null || nowDbDefault(f, provider) !== null,
     ),
     utcField: needsUtcField,
     enumArray: scalarFields.some((f) => isEnumArray(f, provider)),

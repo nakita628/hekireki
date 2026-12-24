@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { Effect, FileSystem, Schema, SchemaIssue } from 'effect'
 
 import { exists, readFile, writeFile } from '../file/index.js'
+import { errorMessage, isObject, issueLines } from '../utils/index.js'
 import type { LooseFieldRule, SeedValue as ConfigSeedValue } from './config.js'
 import { SeedConfigError } from './errors.js'
 
@@ -117,9 +118,7 @@ const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
 
 /** The default export of an imported module, when it has one. */
 function defaultExportOf(namespace: unknown) {
-  return typeof namespace === 'object' && namespace !== null && 'default' in namespace
-    ? namespace.default
-    : undefined
+  return isObject(namespace) && 'default' in namespace ? namespace.default : undefined
 }
 
 /**
@@ -165,7 +164,7 @@ function importModule(file: string) {
 function importError(file: string, failure: ImportFailure) {
   const { error } = failure
   return new SeedConfigError({
-    message: `Cannot load ${file}: ${error instanceof Error ? error.message : String(error)}`,
+    message: `Cannot load ${file}: ${errorMessage(error)}`,
   })
 }
 
@@ -224,16 +223,14 @@ export function loadSeedConfig(file: string) {
       })
     }
     // The decisions of a data migration used to be written here; they are made in Studio now.
-    if (typeof exported === 'object' && exported !== null && 'migrate' in exported) {
+    if (isObject(exported) && 'migrate' in exported) {
       return yield* new SeedConfigError({
         message: `Invalid config in ${file}:\n   migrate: the config no longer holds the decisions of a data migration.\n   Make them on the Migrate page of hekireki studio, which keeps them in .hekireki/migrate.json beside the schema for hekireki migrate check and plan to read.`,
       })
     }
     return yield* decodeConfig(exported).pipe(
       Effect.mapError((error) => {
-        const issues = formatIssues(error.issue).issues.map(
-          (issue) => `${(issue.path ?? []).map(String).join('.') || '(root)'}: ${issue.message}`,
-        )
+        const issues = issueLines(formatIssues(error.issue).issues)
         return new SeedConfigError({
           message: `Invalid config in ${file}:\n   ${issues.join('\n   ')}`,
         })

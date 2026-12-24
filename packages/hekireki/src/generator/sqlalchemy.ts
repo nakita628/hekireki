@@ -9,6 +9,7 @@ import {
 } from '../helper/sqlalchemy.js'
 import type { SqlIndex } from '../helper/sqlalchemy.js'
 import { withPlainUniques } from '../prisma/partial-index.js'
+import { indexByName } from '../utils/index.js'
 
 // An index with its condition, if it is partial.
 function withWhere(index: DMMF.Index, where: string | undefined): SqlIndex {
@@ -26,7 +27,7 @@ export function generateSingleFile(
 ) {
   const models = withPlainUniques(schemaModels, indexes ?? [], partialWhere)
   // Each partial index (the `partialIndexes` preview feature) with its condition, which DMMF drops.
-  const modelByName = new Map(models.map((m) => [m.name, m]))
+  const modelByName = indexByName(models)
   const idx = (indexes ?? []).map((index) => {
     const model = modelByName.get(index.model)
     return withWhere(index, model === undefined ? undefined : partialWhere(model, index))

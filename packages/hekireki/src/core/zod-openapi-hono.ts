@@ -16,8 +16,8 @@ import {
   routeOperations,
   zodOpenapiHonoYaml,
 } from '../generator/zod-openapi-hono.js'
-import { getString } from '../prisma/config.js'
 import type { AuthKind } from '../types/index.js'
+import { errorMessage, getString, quotedList } from '../utils/index.js'
 import { GeneratorConfigError, HonoTakibiError } from './errors.js'
 import { requireOutput } from './output.js'
 
@@ -37,7 +37,7 @@ function honoTakibi(input: string, output: string) {
     },
     catch: (error) =>
       new HonoTakibiError({
-        message: `Hekireki-ZodOpenAPIHono runs hono-takibi (npm install -D hono-takibi): ${error instanceof Error ? error.message : String(error)}`,
+        message: `Hekireki-ZodOpenAPIHono runs hono-takibi (npm install -D hono-takibi): ${errorMessage(error)}`,
       }),
   })
 }
@@ -92,7 +92,7 @@ export function zodOpenapiHono(options: GeneratorOptions) {
     const auth = AUTH_KINDS.find((kind) => kind === authOption)
     if (authOption !== undefined && auth === undefined) {
       return yield* new GeneratorConfigError({
-        message: `auth for Hekireki-ZodOpenAPIHono must be one of ${AUTH_KINDS.map((kind) => `"${kind}"`).join(', ')}: ${authOption}`,
+        message: `auth for Hekireki-ZodOpenAPIHono must be one of ${quotedList(AUTH_KINDS)}: ${authOption}`,
       })
     }
     const datamodel = options.dmmf.datamodel

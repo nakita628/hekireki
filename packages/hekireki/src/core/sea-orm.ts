@@ -3,8 +3,8 @@ import { Effect } from 'effect'
 
 import { emitMany } from '../emit/index.js'
 import { seaOrmFiles } from '../generator/sea-orm.js'
-import { getString } from '../prisma/config.js'
 import { prismaBlocks, relationMaps, viewNames } from '../prisma/schema-text.js'
+import { activeProvider, getString } from '../utils/index.js'
 import { GeneratorConfigError } from './errors.js'
 import { requireOutput } from './output.js'
 
@@ -24,7 +24,7 @@ export function seaOrm(options: GeneratorOptions) {
         message: `@db.Timetz is not supported by Hekireki-SeaORM (sqlx cannot read TIMETZ into a Rust type): ${timetz.join(', ')}. Use @db.Time or @db.Timestamptz instead.`,
       })
     }
-    const provider = options.datasources[0]?.activeProvider
+    const provider = activeProvider(options)
     const blocks = prismaBlocks(options.datamodel)
     const files = seaOrmFiles(
       models,

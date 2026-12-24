@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 
-import { jsonToPythonLiteral, pythonDocstringLines, toPythonString } from './python.js'
-
-describe('toPythonString', () => {
-  it('escapes what would end or break the literal', () => {
-    expect(toPythonString('a "b" \\ c\nd\re')).toBe(String.raw`"a \"b\" \\ c\nd\re"`)
-  })
-})
+import { jsonToPythonLiteral, pythonDocstringLines } from './python.js'
 
 describe('jsonToPythonLiteral', () => {
   it.each([

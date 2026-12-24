@@ -9,6 +9,7 @@ import * as z from 'zod'
 import { parseSchema, readConfig } from '../../../schema/index.js'
 import type { SchemaFile } from '../../../schema/index.js'
 import { clientSource } from '../../../seed/discover.js'
+import { errorMessage, hasMethods } from '../../../utils/index.js'
 import { ClientUnavailableError } from '../errors/index.js'
 
 const NO_SERVICE =
@@ -17,9 +18,7 @@ const NO_SERVICE =
 const TypeScriptModule = z
   .custom<typeof ts>(
     (value) =>
-      typeof value === 'object' &&
-      value !== null &&
-      typeof Reflect.get(value, 'createLanguageService') === 'function' &&
+      hasMethods(value, ['createLanguageService']) &&
       typeof Reflect.get(value, 'version') === 'string',
   )
   .meta({ description: 'The typescript package, with the language service API of the 5.x line.' })
@@ -42,7 +41,7 @@ function loadTypeScript(cwd: string) {
       },
       catch: (error) =>
         new ClientUnavailableError({
-          reason: `Cannot load "typescript" from ${cwd}: ${error instanceof Error ? error.message : String(error)}\n   Install it with \`npm install -D typescript@5\` so the editor can complete against the client's types.`,
+          reason: `Cannot load "typescript" from ${cwd}: ${errorMessage(error)}\n   Install it with \`npm install -D typescript@5\` so the editor can complete against the client's types.`,
         }),
     })
     const result = TypeScriptModule.safeParse(namespace)

@@ -16,16 +16,23 @@ import {
 import { erDiagramSvg, neighborhood, schemaSvg } from '../generator/dbml.js'
 import type { DiagramStyle } from '../generator/dbml.js'
 import { DOCS_FILES, docsMarkdown, modelDiagramPath } from '../generator/docs.js'
-import { drizzleSchema, parsePrismaProvider } from '../generator/drizzle.js'
+import { drizzleSchema } from '../generator/drizzle.js'
 import type { PlannedStatement } from '../generator/query-examples.js'
 import { queryExamples } from '../generator/query-examples.js'
 import { schemaSql } from '../migrate/adapter/schema-sql.js'
-import { getString } from '../prisma/config.js'
 import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
-import { dialectOf, parseSchema, readSchemaFiles, schemaText } from '../schema/index.js'
+import { parseSchema, readSchemaFiles, schemaText } from '../schema/index.js'
 import type { SchemaFile } from '../schema/index.js'
 import { formatSql } from '../sql/index.js'
 import { makeSchema } from '../studio/api/domain/schema.js'
+import type { Dialect } from '../types/index.js'
+import {
+  activeProvider,
+  dialectOrNull,
+  getString,
+  isSqlProvider,
+  quotedList,
+} from '../utils/index.js'
 import type { BuiltQuery } from './client-sql.js'
 import { clientSql } from './client-sql.js'
 import { diagramStyle } from './diagram-style.js'
@@ -57,7 +64,7 @@ type DocsSettings = { readonly client: QueryClient; readonly style: DiagramStyle
 
 // CockroachDB reads as PostgreSQL elsewhere, but its tables are not PostgreSQL's to write.
 function sqlDialect(provider: string | null) {
-  return provider === 'cockroachdb' ? null : dialectOf(provider)
+  return provider === 'cockroachdb' ? null : dialectOrNull(provider)
 }
 
 /**
@@ -133,7 +140,7 @@ export function docs(options: GeneratorOptions) {
     const unread = Object.keys(config).filter((name) => !OPTIONS.has(name))
     if (unread.length > 0) {
       return yield* new GeneratorConfigError({
-        message: `Hekireki-Docs does not read ${unread.map((name) => `"${name}"`).join(', ')}; it takes theme, wireStyle, client.`,
+        message: `Hekireki-Docs does not read ${quotedList(unread)}; it takes theme, wireStyle, client.`,
       })
     }
     const client = yield* queryClient(getString(config['client']))
@@ -141,7 +148,7 @@ export function docs(options: GeneratorOptions) {
       { theme: getString(config['theme']), wireStyle: getString(config['wireStyle']) },
       'Hekireki-Docs',
     )
-    const provider = options.datasources[0]?.activeProvider ?? null
+    const provider = activeProvider(options) ?? null
     const source = {
       dmmf: options.dmmf,
       provider,
@@ -225,11 +232,7 @@ function queryClient(setting: string | undefined) {
 
 // Prisma Client's queries, compiled by the query compiler of the `@prisma/client` hekireki
 // depends on; the calls alone for a database hekireki writes no SQL for.
-function prismaQueries(
-  dmmf: DMMF.Document,
-  dialect: 'postgresql' | 'mysql' | 'sqlite' | null,
-  datamodel: string,
-) {
+function prismaQueries(dmmf: DMMF.Document, dialect: Dialect | null, datamodel: string) {
   return Effect.gen(function* () {
     const examples = queryExamples(dmmf)
     return dialect === null
@@ -241,15 +244,10 @@ function prismaQueries(
 // Drizzle's or Kysely's queries over what `hekireki-drizzle` or `hekireki-kysely` writes for the
 // schema, built by hekireki's own drizzle-orm or kysely; the calls alone for a database hekireki
 // writes no SQL for.
-function clientQueries(
-  source: DocsSource,
-  client: 'drizzle' | 'kysely',
-  dialect: 'postgresql' | 'mysql' | 'sqlite' | null,
-) {
+function clientQueries(source: DocsSource, client: 'drizzle' | 'kysely', dialect: Dialect | null) {
   return Effect.gen(function* () {
     const provider = source.provider ?? 'postgresql'
-    const parsed = parsePrismaProvider(provider)
-    if (!parsed.ok) {
+    if (!isSqlProvider(provider)) {
       return yield* new GeneratorConfigError({
         message: `client "${client}" for Hekireki-Docs does not take ${provider}. Supported providers are postgresql, cockroachdb, mysql, and sqlite.`,
       })
@@ -259,8 +257,8 @@ function clientQueries(
     const views = viewNames(blocks)
     const examples =
       client === 'drizzle'
-        ? drizzleQueries(datamodel, parsed.value, views)
-        : kyselyQueries(datamodel, parsed.value, views)
+        ? drizzleQueries(datamodel, provider, views)
+        : kyselyQueries(datamodel, provider, views)
     if (dialect === null) {
       return examples.map((example): BuiltQuery => ({ example, statements: null, error: null }))
     }
@@ -268,8 +266,8 @@ function clientQueries(
     const module =
       client === 'drizzle'
         ? drizzleSqlModule(
-            drizzleSchema(datamodel, parsed.value, datamodel.indexes, views, blocks),
-            parsed.value,
+            drizzleSchema(datamodel, provider, datamodel.indexes, views, blocks),
+            provider,
             examples,
             (specifier) => import.meta.resolve(specifier),
           )
@@ -278,10 +276,7 @@ function clientQueries(
   })
 }
 
-function formatStatements(
-  statements: readonly PlannedStatement[],
-  dialect: 'postgresql' | 'mysql' | 'sqlite' | null,
-) {
+function formatStatements(statements: readonly PlannedStatement[], dialect: Dialect | null) {
   return Effect.forEach(
     statements,
     ({ sql, params }) =>

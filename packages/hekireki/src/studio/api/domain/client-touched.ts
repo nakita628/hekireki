@@ -1,5 +1,7 @@
 import * as z from 'zod'
 
+import { indexByName } from '../../../utils/index.js'
+
 const MakeClientTouchedInput = z
   .object({
     calls: z
@@ -95,12 +97,7 @@ function namedIn(
   }
   // A date, like any other value that is not an object, names nothing.
   if (typeof value !== 'object' || value === null) return []
-  const fields = new Map(
-    (models.find((entry) => entry.name === model)?.fields ?? []).map((entry) => [
-      entry.name,
-      entry,
-    ]),
-  )
+  const fields = indexByName(models.find((entry) => entry.name === model)?.fields ?? [])
   const modelNames = new Set(models.map((entry) => entry.name))
   const entries = Object.entries(value).map(([key, inner]: [string, unknown]) => ({
     key,

@@ -2,7 +2,15 @@ import type { DMMF } from '@prisma/generator-helper'
 import * as z from 'zod'
 
 import { isAnnotationLine } from '../../../annotation/index.js'
-import { erKey, erRelations } from '../../../prisma/relation.js'
+import { erKey, erRelations } from '../../../prisma/er-relations.js'
+import { hasNativeType } from '../../../prisma/native-type.js'
+import {
+  dbNameOf,
+  fieldNamesOf,
+  indexByName,
+  nonNull,
+  scalarFieldsOf,
+} from '../../../utils/index.js'
 
 const DefaultValue = z
   .union([
@@ -87,7 +95,7 @@ const Field = z
   .readonly()
   .meta({ description: 'A DMMF field as Prisma parsed it' })
 
-// Stays a DMMF model: makeRelations hands it to prisma/relation.ts, which is typed on Prisma's own.
+// Stays a DMMF model: makeRelations hands it to prisma/er-relations.ts, typed on Prisma's own.
 const Model = z.custom<DMMF.Model>().meta({ description: 'A DMMF model as Prisma parsed it' })
 
 // The part of a DMMF index the renderers read.
@@ -224,7 +232,7 @@ const MakeNativeTypeAttributeInput = z
  * // '@db.VarChar(64)'
  */
 export function makeNativeTypeAttribute(input: z.infer<typeof MakeNativeTypeAttributeInput>) {
-  if (input.nativeType === undefined || input.nativeType === null) return null
+  if (!hasNativeType(input)) return null
   const [name, args] = input.nativeType
   return args.length > 0 ? `@db.${name}(${args.join(', ')})` : `@db.${name}`
 }
@@ -348,7 +356,7 @@ export function makeIndexAttribute(input: z.infer<typeof MakeIndexAttributeInput
     index.type
   ]
   const parts = [
-    `[${index.fields.map((f) => f.name).join(', ')}]`,
+    `[${fieldNamesOf(index).join(', ')}]`,
     ...(isFilled(index.name) ? [`name: ${JSON.stringify(index.name)}`] : []),
     ...(isFilled(index.dbName) ? [`map: ${JSON.stringify(index.dbName)}`] : []),
   ]
@@ -364,7 +372,7 @@ function makeIndex(input: z.infer<typeof MakeIndexInput>) {
     type: index.type,
     name: index.name ?? null,
     dbName: index.dbName ?? null,
-    fields: index.fields.map((f) => f.name),
+    fields: fieldNamesOf(index),
     attribute: makeIndexAttribute(input),
   }
 }
@@ -417,8 +425,8 @@ function makeField(input: z.infer<typeof MakeFieldInput>) {
     ...(defaultValue === null ? [] : [`@default(${defaultValue})`]),
     ...(field.isUpdatedAt === true ? ['@updatedAt'] : []),
     ...(isFilled(field.dbName) ? [`@map(${JSON.stringify(field.dbName)})`] : []),
-    ...(nativeType === null ? [] : [nativeType]),
-    ...(relationAttribute === null ? [] : [relationAttribute]),
+    ...nonNull(nativeType),
+    ...nonNull(relationAttribute),
   ]
   const relation = relationOf(field)
   return {
@@ -614,7 +622,7 @@ const MakeRelationsInput = z
  */
 export function makeRelations(input: z.infer<typeof MakeRelationsInput>) {
   const { models } = input
-  const byName = new Map(models.map((m) => [m.name, m]))
+  const byName = indexByName(models)
   return erRelations(models).map((relation) => {
     const child = byName.get(relation.to.model)
     const fkField = child?.fields.find(
@@ -885,14 +893,12 @@ export function makeAnalysisSchema(input: z.infer<typeof MakeAnalysisSchemaInput
   return {
     dialect,
     tables: input.models.map((model) => ({
-      name: model.dbName ?? model.name,
-      columns: model.fields
-        .filter((field) => field.kind !== 'object')
-        .map((field) => ({
-          name: field.dbName ?? field.name,
-          dataType: columnDataType(dialect, field),
-          nullable: !field.isRequired,
-        })),
+      name: dbNameOf(model),
+      columns: scalarFieldsOf(model).map((field) => ({
+        name: dbNameOf(field),
+        dataType: columnDataType(dialect, field),
+        nullable: !field.isRequired,
+      })),
     })),
   }
 }

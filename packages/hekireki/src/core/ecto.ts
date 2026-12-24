@@ -4,20 +4,18 @@ import { Effect } from 'effect'
 import { emitMany } from '../emit/index.js'
 import { ectoSchemaFiles } from '../generator/ecto.js'
 import { ectoProblems } from '../helper/ecto.js'
-import { getString } from '../prisma/config.js'
 import { prismaBlocks, relationMaps, relationMode } from '../prisma/schema-text.js'
-import { GeneratorConfigError } from './errors.js'
+import { activeProvider, getString } from '../utils/index.js'
+import { GeneratorConfigError, refuseProblems } from './errors.js'
 import { requireOutput } from './output.js'
 
 export function ecto(options: GeneratorOptions) {
   return Effect.gen(function* () {
     const output = yield* requireOutput(options, 'Hekireki-Ecto')
-    const problems = ectoProblems(options.dmmf.datamodel.models)
-    if (problems.length > 0) {
-      return yield* new GeneratorConfigError({
-        message: `Hekireki-Ecto cannot read this schema:\n${problems.map((p) => `  - ${p}`).join('\n')}`,
-      })
-    }
+    yield* refuseProblems(
+      'Hekireki-Ecto cannot read this schema',
+      ectoProblems(options.dmmf.datamodel.models),
+    )
     // Which server a MySQL datasource is, for PrismaJson: the value alone cannot tell.
     const setting = options.generator.config['mysqlFlavor']
     const flavor = getString(setting)
@@ -34,7 +32,7 @@ export function ecto(options: GeneratorOptions) {
     // DMMF drops the name `@relation(map: ...)` gives a foreign key, and the relation mode: both
     // are read off the schema's text, parsed into its blocks once.
     const blocks = prismaBlocks(options.datamodel)
-    const provider = options.datasources[0]?.activeProvider
+    const provider = activeProvider(options)
     const files = ectoSchemaFiles(options.dmmf.datamodel.models, app, enums, {
       ...(provider === undefined ? {} : { provider }),
       indexes: options.dmmf.datamodel.indexes,

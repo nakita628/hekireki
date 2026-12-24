@@ -10,7 +10,7 @@ import {
   hasInetField,
   hasJsonField,
 } from '../helper/ecto.js'
-import { makeSnakeCase } from '../naming/case.js'
+import { makeSnakeCase } from '../utils/index.js'
 
 export function ectoSchemaFiles(
   models: readonly DMMF.Model[],
@@ -24,16 +24,17 @@ export function ectoSchemaFiles(
     readonly mysqlFlavor?: 'mysql' | 'mariadb'
   } = {},
 ) {
+  const appName = Array.isArray(app) ? app.join('.') : app
   return [
     ...models.map((model) => ({
       fileName: `${makeSnakeCase(model.name)}.ex`,
-      code: ectoSchemas([model], app, models, enums, options),
+      code: ectoSchemas([model], appName, models, enums, options),
     })),
     // The types a DateTime is kept in, written beside the schemas that name them.
     {
       fileName: 'prisma_date_time.ex',
       code: ectoDateTypes(
-        Array.isArray(app) ? app.join('.') : app,
+        appName,
         options.provider,
         new Set(
           models.flatMap((model) => dateTimeFields(model).map((field) => dateTimeModule(field))),
@@ -44,19 +45,13 @@ export function ectoSchemaFiles(
     {
       fileName: 'prisma_json.ex',
       code: models.some((model) => hasJsonField(model))
-        ? ectoJsonType(
-            Array.isArray(app) ? app.join('.') : app,
-            options.provider,
-            options.mysqlFlavor,
-          )
+        ? ectoJsonType(appName, options.provider, options.mysqlFlavor)
         : '',
     },
     // The type an inet address is kept in, likewise.
     {
       fileName: 'prisma_inet.ex',
-      code: models.some((model) => hasInetField(model))
-        ? ectoInetType(Array.isArray(app) ? app.join('.') : app)
-        : '',
+      code: models.some((model) => hasInetField(model)) ? ectoInetType(appName) : '',
     },
   ].filter((entry) => entry.code.trim().length > 0)
 }

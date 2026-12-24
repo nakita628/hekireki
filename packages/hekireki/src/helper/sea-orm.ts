@@ -1,15 +1,27 @@
 import type { DMMF } from '@prisma/generator-helper'
 
 import { stripAnnotations } from '../annotation/index.js'
-import { constraintName, makePascalCase, makeSnakeCase } from '../naming/case.js'
 import { allocate } from '../naming/index.js'
+import { constraintName } from '../prisma/constraint.js'
+import { isAutoincrement, isFunctionDefault, takesWriteTime } from '../prisma/default.js'
+import { storedDefault } from '../prisma/enum.js'
+import { primaryKeyFields } from '../prisma/key.js'
+import { hasNativeType, nativeArgs } from '../prisma/native-type.js'
+import { implicitRelationName, referentialActions, relationEnds } from '../prisma/relations.js'
+import type { Dialect } from '../types/index.js'
 import {
-  nativeArgs,
-  isAutoincrement,
-  isFunctionDefault,
-  primaryKeyFields,
-  relationEnds,
-} from '../prisma/model.js'
+  commentLines,
+  compareCodeUnits,
+  dbNameOf,
+  dialectOrNull,
+  doubleQuoted,
+  idFieldOf,
+  isPostgresFamily,
+  makePascalCase,
+  makeSnakeCase,
+  scalarFieldsOf,
+  upperFirst,
+} from '../utils/index.js'
 
 const PRISMA_TO_RUST: { [k: string]: string } = {
   String: 'String',
@@ -186,9 +198,10 @@ export function rustModule(name: string) {
  * `column_name` maps back to its own column.
  */
 function seaOrmFieldNames(model: DMMF.Model) {
-  const candidates = model.fields
-    .filter((f) => f.kind !== 'object')
-    .map((f) => ({ key: f.name, candidate: makeSnakeCase(f.name) }))
+  const candidates = scalarFieldsOf(model).map((f) => ({
+    key: f.name,
+    candidate: makeSnakeCase(f.name),
+  }))
   const names = allocate(
     [
       ...candidates.filter((c) => c.candidate === c.key),
@@ -361,11 +374,11 @@ function sizedColumnType(
   }
 }
 
-function nativeColumnType(field: DMMF.Field, provider: string | undefined) {
+function nativeColumnType(field: DMMF.Field, dialect: Dialect | null) {
   const [nativeName] = field.nativeType ?? ['']
   const [first, second] = nativeArgs(field)
   const fractional = lookup(FRACTIONAL_NATIVE_TYPES, nativeName)
-  const defaultPrecision = provider === 'mysql' ? 0 : 6
+  const defaultPrecision = dialect === 'mysql' ? 0 : 6
   if (fractional !== undefined && first !== undefined && Number(first) !== defaultPrecision) {
     return `custom("${fractional}(${first})")`
   }
@@ -374,11 +387,6 @@ function nativeColumnType(field: DMMF.Field, provider: string | undefined) {
   const custom = lookup(CUSTOM_NATIVE_TYPES, nativeName)
   if (custom !== undefined) return `custom("${custom}")`
   return lookup(NATIVE_COLUMN_TYPES, nativeName) ?? null
-}
-
-// CockroachDB takes PostgreSQL's types and the pgsql driver, as Prisma's connector does.
-function columnDialect(provider: string | undefined) {
-  return provider === 'cockroachdb' ? 'postgresql' : provider
 }
 
 /**
@@ -395,11 +403,10 @@ function columnDialect(provider: string | undefined) {
  */
 export function resolveSeaOrmColumnType(field: DMMF.Field, provider?: string) {
   if (field.kind !== 'scalar') return null
-  const dialect = columnDialect(provider)
-  const columnType =
-    field.nativeType === undefined || field.nativeType === null
-      ? (lookup(SCALAR_COLUMN_TYPES[dialect ?? ''] ?? {}, field.type) ?? null)
-      : nativeColumnType(field, dialect)
+  const dialect = dialectOrNull(provider)
+  const columnType = !hasNativeType(field)
+    ? (lookup(SCALAR_COLUMN_TYPES[dialect ?? ''] ?? {}, field.type) ?? null)
+    : nativeColumnType(field, dialect)
   if (columnType === null || !field.isList) return columnType
   return `Array(RcOrArc::new(ColumnType::${columnType}))`
 }
@@ -428,12 +435,7 @@ const TEXT_NATIVE_TYPES: { readonly [nativeType: string]: string } = {
  * ```
  */
 function seaOrmCasts(field: DMMF.Field, provider?: string) {
-  if (
-    columnDialect(provider) !== 'postgresql' ||
-    field.kind !== 'scalar' ||
-    field.nativeType === undefined ||
-    field.nativeType === null
-  ) {
+  if (!isPostgresFamily(provider) || field.kind !== 'scalar' || !hasNativeType(field)) {
     return null
   }
   const [nativeName] = field.nativeType
@@ -468,17 +470,7 @@ function formatRustDefault(def: DMMF.Field['default']) {
   if (def === undefined) return null
   if (typeof def === 'boolean') return def ? 'true' : 'false'
   if (typeof def === 'number') return String(def)
-  return typeof def === 'string' ? rustString(def) : null
-}
-
-/** A Rust string literal: a backslash, a quote and a line break are escaped. */
-function rustString(value: string) {
-  const escaped = value
-    .replaceAll('\\', '\\\\')
-    .replaceAll('"', '\\"')
-    .replaceAll('\n', '\\n')
-    .replaceAll('\r', '\\r')
-  return `"${escaped}"`
+  return typeof def === 'string' ? doubleQuoted(def) : null
 }
 
 // The columns rustfmt counts for a character: two for a wide one (CJK, most emoji), none for a
@@ -563,16 +555,6 @@ function relatedImplHeader(targetModule: string) {
     : line
 }
 
-// An enum default arrives as the Prisma-level value name; the column
-// stores the @map-ped database value.
-function enumMappedDefault(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[] | undefined) {
-  if (field.kind !== 'enum' || typeof field.default !== 'string') return null
-  return (
-    enums?.find((e) => e.name === field.type)?.values.find((v) => v.name === field.default)
-      ?.dbName ?? null
-  )
-}
-
 // The `column_type` argument of a column type, its quotes escaped in the Rust string.
 function columnTypePart(columnType: string) {
   return `column_type = "${columnType.replaceAll('"', '\\"')}"`
@@ -629,7 +611,7 @@ function columnAttributeParts(
 
   // column_name: emit when the real column differs from the one sea-orm derives
   // from the (possibly keyword-escaped) Rust field identifier.
-  const columnName = field.dbName ?? field.name
+  const columnName = dbNameOf(field)
   const snakeName = derivedColumn ?? makeSnakeCase(field.name)
   if (columnName !== snakeName) {
     columnParts.push(`column_name = "${columnName}"`)
@@ -649,7 +631,7 @@ function columnAttributeParts(
   // A DateTime default (now() or a literal) is filled in by ActiveModelBehavior, as Prisma Client
   // does: sea-query would write a literal back as `2024-01-15 10:30:00 +00:00`.
   if ((!isPk || isCompositePk) && field.type !== 'DateTime') {
-    const defaultVal = formatRustDefault(enumMappedDefault(field, enums) ?? field.default)
+    const defaultVal = formatRustDefault(storedDefault(field, enums))
     if (defaultVal !== null) {
       columnParts.push(`default_value = ${defaultVal}`)
     }
@@ -657,7 +639,7 @@ function columnAttributeParts(
   const defaultExpr =
     databaseDefaultExpr(field, provider) ?? rowidDefaultExpr(field, isPk, isCompositePk, provider)
   if (defaultExpr !== null) {
-    columnParts.push(`default_expr = ${rustString(defaultExpr)}`)
+    columnParts.push(`default_expr = ${doubleQuoted(defaultExpr)}`)
   }
   return columnParts
 }
@@ -684,7 +666,7 @@ function databaseDefaultExpr(field: DMMF.Field, provider: string | undefined) {
   }
   const [sql] = field.default.args
   if (field.default.name !== 'dbgenerated' || typeof sql !== 'string' || sql === '') return null
-  return `Expr::cust(${rustString(sql)})`
+  return `Expr::cust(${doubleQuoted(sql)})`
 }
 
 // CockroachDB's DEFAULT for an autoincrement column off the single key (a `@unique` one, or one of a
@@ -774,12 +756,8 @@ export function buildSeaOrmAttributes(
  */
 function foreignKeyActions(model: DMMF.Model, field: DMMF.Field, provider: string | undefined) {
   const keyFields = new Set(field.relationFromFields)
-  const nullable = model.fields.every((f) => !keyFields.has(f.name) || !f.isRequired)
-  const required = provider === 'sqlserver' ? 'NoAction' : 'Restrict'
-  return {
-    onDelete: field.relationOnDelete ?? (nullable ? 'SetNull' : required),
-    onUpdate: field.relationOnUpdate ?? 'Cascade',
-  }
+  const isRequired = model.fields.some((f) => keyFields.has(f.name) && f.isRequired)
+  return referentialActions({ ...field, isRequired }, provider)
 }
 
 function getAssociations(model: DMMF.Model, allModels: readonly DMMF.Model[], provider?: string) {
@@ -833,7 +811,7 @@ function getAssociations(model: DMMF.Model, allModels: readonly DMMF.Model[], pr
       manyToMany.push({
         name: field.name,
         targetModel: field.type,
-        relationName: field.relationName ?? `${model.name}To${field.type}`,
+        relationName: implicitRelationName(field, model),
         isSideA: end.isSideA,
       })
       continue
@@ -856,7 +834,7 @@ function getAssociations(model: DMMF.Model, allModels: readonly DMMF.Model[], pr
 const NON_EQ_PRISMA_TYPES = new Set(['Float'])
 
 export function canDeriveEq(fields: readonly DMMF.Field[]) {
-  return fields.filter((f) => f.kind !== 'object').every((f) => !NON_EQ_PRISMA_TYPES.has(f.type))
+  return fields.every((f) => f.kind === 'object' || !NON_EQ_PRISMA_TYPES.has(f.type))
 }
 
 function buildSerdeAttributes(opts: { readonly renameAll?: string }) {
@@ -868,21 +846,6 @@ function buildSerdeAttributes(opts: { readonly renameAll?: string }) {
   return [`#[serde(${parts.join(', ')})]`]
 }
 
-/**
- * The prose of a `///` comment as Rust `///` doc lines at `indent`, a blank line as a bare `///`.
- *
- * @param text - the prose, as `stripAnnotations` returns it
- * @param indent - the indentation of the documented item
- * @returns the doc lines, none when there is no prose
- */
-function rustDocLines(text: string | undefined, indent: string) {
-  return text === undefined
-    ? []
-    : text
-        .split('\n')
-        .map((line) => `${indent}///${line.trimEnd() === '' ? '' : ` ${line.trimEnd()}`}`)
-}
-
 export function generateEnum(e: DMMF.DatamodelEnum, serde: { readonly renameAll?: string } = {}) {
   const variants = e.values.map((value) => {
     // SCREAMING_SNAKE values must become UpperCamelCase variants, or
@@ -891,9 +854,9 @@ export function generateEnum(e: DMMF.DatamodelEnum, serde: { readonly renameAll?
     const pascalName = value.name
       .split('_')
       .filter((part) => part !== '')
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+      .map((part) => upperFirst(part.toLowerCase()))
       .join('')
-    return `${seaOrmAttribute('    ', [`string_value = "${value.dbName ?? value.name}"`])}\n    ${pascalName},`
+    return `${seaOrmAttribute('    ', [`string_value = "${dbNameOf(value)}"`])}\n    ${pascalName},`
   })
 
   const derives =
@@ -902,14 +865,10 @@ export function generateEnum(e: DMMF.DatamodelEnum, serde: { readonly renameAll?
   const serdeAttrs = buildSerdeAttributes(serde)
 
   return [
-    ...rustDocLines(stripAnnotations(e.documentation), ''),
+    ...commentLines(stripAnnotations(e.documentation), '///'),
     derives,
     ...serdeAttrs,
-    seaOrmAttribute('', [
-      'rs_type = "String"',
-      'db_type = "Enum"',
-      `enum_name = "${e.dbName ?? e.name}"`,
-    ]),
+    seaOrmAttribute('', ['rs_type = "String"', 'db_type = "Enum"', `enum_name = "${dbNameOf(e)}"`]),
     `pub enum ${e.name} {`,
     ...variants,
     '}',
@@ -940,11 +899,11 @@ function foreignKeyName(
   relationMaps: ReadonlyMap<string, string>,
   provider: string | undefined,
 ) {
-  const columnOf = new Map(model.fields.map((f) => [f.name, f.dbName ?? f.name]))
+  const columnOf = new Map(model.fields.map((f) => [f.name, dbNameOf(f)]))
   const columns = fieldNames.map((name) => columnOf.get(name) ?? name)
   return (
     relationMaps.get(`${model.name}.${relationField}`) ??
-    constraintName(model.dbName ?? model.name, columns, 'fkey', provider ?? '')
+    constraintName(dbNameOf(model), columns, 'fkey', provider ?? '')
   )
 }
 
@@ -1003,7 +962,7 @@ function generateRelationEnum(
       `to = "${toCol}"`,
       `on_update = "${assoc.onUpdate}"`,
       `on_delete = "${assoc.onDelete}"`,
-      `fk_name = ${rustString(foreignKeyName(model, assoc.name, assoc.foreignKeys, relationMaps, provider))}`,
+      `fk_name = ${doubleQuoted(foreignKeyName(model, assoc.name, assoc.foreignKeys, relationMaps, provider))}`,
     ])
     variants.push(`${attribute}\n    ${variantName},`)
   }
@@ -1161,12 +1120,6 @@ function generateRelatedImpls(model: DMMF.Model, associations: ReturnType<typeof
   return impls
 }
 
-// rustfmt orders a path segment by segment: `status` before `status2`.
-function compareModules(a: string, b: string) {
-  if (a < b) return -1
-  return a > b ? 1 : 0
-}
-
 function fieldRustType(
   field: DMMF.Field,
   enumNames: ReadonlySet<string>,
@@ -1187,10 +1140,7 @@ function fieldRustType(
 function stampValue(field: DMMF.Field, elemType: string) {
   if (field.type !== 'DateTime' || field.isList) return null
   const form = isDateTimeForm(elemType) ? DATE_TIME_FORMS[elemType] : DATE_TIME_FORMS.DateTime
-  if (
-    field.isUpdatedAt === true ||
-    (isFunctionDefault(field.default) && field.default.name === 'now')
-  ) {
+  if (takesWriteTime(field)) {
     return `now${form.fromUtc}`
   }
   return typeof field.default === 'string'
@@ -1369,14 +1319,14 @@ export function generateEntityFile(
 
   if (primaryKey.size === 0) return ''
 
-  const tableName = model.dbName ?? model.name
+  const tableName = dbNameOf(model)
   const associations = getAssociations(model, allModels, provider)
   const enumNames = new Set(enums.map((e) => e.name))
   const fieldNames = seaOrmFieldNames(model)
   const identOf = (field: DMMF.Field) =>
     fieldNames.get(field.name) ?? rustFieldIdent(makeSnakeCase(field.name))
 
-  const scalarFields = model.fields.filter((f) => f.kind !== 'object')
+  const scalarFields = scalarFieldsOf(model)
   const columns = scalarFields.map((field) => {
     const isPk = primaryKey.has(field.name)
     const { ident, derivedColumn } = identOf(field)
@@ -1386,7 +1336,7 @@ export function generateEntityFile(
       field,
       ident,
       lines: [
-        ...rustDocLines(stripAnnotations(field.documentation), '    '),
+        ...commentLines(stripAnnotations(field.documentation), '    ///'),
         ...attrs,
         rustField(ident, rustType),
       ],
@@ -1410,7 +1360,8 @@ export function generateEntityFile(
     ...new Set(scalarFields.flatMap((f) => superImportNames(f, enumNames, provider))),
   ]
     .map((name) => ({ module: rustModule(name).ident, name }))
-    .toSorted((a, b) => compareModules(a.module, b.module))
+    // rustfmt orders a path segment by segment: `status` before `status2`.
+    .toSorted((a, b) => compareCodeUnits(a.module, b.module))
     .map(({ module, name }) => `use super::${module}::${name};`)
 
   const generatedIdFields = scalarFields.filter(
@@ -1445,7 +1396,7 @@ export function generateEntityFile(
 
   const serdeAttrs = buildSerdeAttributes(serde)
 
-  const doc = rustDocLines(stripAnnotations(model.documentation), '')
+  const doc = commentLines(stripAnnotations(model.documentation), '///')
   const viewDoc = viewDocLines(model, associations.belongsTo, views, doc.length > 0)
 
   const lines = [
@@ -1479,7 +1430,7 @@ function joinColumn(
   column: 'A' | 'B',
   provider: string | undefined,
 ) {
-  const pkField = models.find((m) => m.name === modelName)?.fields.find((f) => f.isId)
+  const pkField = idFieldOf(models.find((m) => m.name === modelName))
   // The key's own Rust type, as its entity declares it: a date-time key keeps its form
   // (DateTimeWithTimeZone, Date, DateTimeUtc on a MySQL TIMESTAMP, PrismaDateTime on SQLite).
   const native = pkField === undefined ? null : rustTypeForNative(pkField, provider)
@@ -1538,10 +1489,10 @@ export function generateM2MEntity(
   const right = joinColumn(sortedRight, allModels, 'B', provider)
   // The column each side's key is, as its entity names it: `Column::Id` only when the key is `id`.
   const leftKey = makePascalCase(
-    allModels.find((m) => m.name === sortedLeft)?.fields.find((f) => f.isId)?.name ?? 'id',
+    idFieldOf(allModels.find((m) => m.name === sortedLeft))?.name ?? 'id',
   )
   const rightKey = makePascalCase(
-    allModels.find((m) => m.name === sortedRight)?.fields.find((f) => f.isId)?.name ?? 'id',
+    idFieldOf(allModels.find((m) => m.name === sortedRight))?.name ?? 'id',
   )
   // Prisma names the join table's foreign keys `_<relation>_A_fkey` and `_<relation>_B_fkey`.
   const fkName = (column: string) => constraintName(tableName, [column], 'fkey', provider ?? '')
@@ -1574,14 +1525,14 @@ export function generateM2MEntity(
     `        belongs_to = "super::${leftModule}::Entity",`,
     `        from = "Column::${leftCol}",`,
     `        to = "super::${leftModule}::Column::${leftKey}",`,
-    `        fk_name = ${rustString(fkName('A'))}`,
+    `        fk_name = ${doubleQuoted(fkName('A'))}`,
     '    )]',
     `    ${leftVariant},`,
     '    #[sea_orm(',
     `        belongs_to = "super::${rightModule}::Entity",`,
     `        from = "Column::${rightCol}",`,
     `        to = "super::${rightModule}::Column::${rightKey}",`,
-    `        fk_name = ${rustString(fkName('B'))}`,
+    `        fk_name = ${doubleQuoted(fkName('B'))}`,
     '    )]',
     `    ${rightVariant},`,
     '}',
@@ -1684,7 +1635,7 @@ export function generatePreludeRs(models: readonly DMMF.Model[]) {
     .map((m) => ({ module: rustModule(m.name).ident, name: m.name }))
     // rustfmt orders a path segment by segment: `profile_builder_state` before
     // `profile_builder_state2`, where the lines as text would put `2` before `:`.
-    .toSorted((a, b) => compareModules(a.module, b.module))
+    .toSorted((a, b) => compareCodeUnits(a.module, b.module))
     // A model named Entity needs no alias, and rustfmt drops `as Entity`.
 
     .map(({ module, name }) =>

@@ -9,6 +9,7 @@ import {
   supportFile,
   tableFile,
 } from '../helper/exposed.js'
+import { nonNull } from '../utils/index.js'
 
 export function exposedFiles(
   datamodel: {
@@ -31,7 +32,7 @@ export function exposedFiles(
       .map((model) => entityFile(plan, model)),
     ...plan.manyToMany.map((m2m) => joinTableFile(plan, m2m)),
     ...datamodel.enums.map((e) => enumFile(plan, e)),
-    ...(support === null ? [] : [support]),
+    ...nonNull(support),
     schemaFile(plan),
   ]
 }

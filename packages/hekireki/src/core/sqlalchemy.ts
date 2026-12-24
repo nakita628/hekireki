@@ -5,6 +5,7 @@ import { emitRaw } from '../emit/index.js'
 import { generateSingleFile } from '../generator/sqlalchemy.js'
 import { partialIndexWhere } from '../prisma/partial-index.js'
 import { prismaBlocks, relationMaps, viewNames } from '../prisma/schema-text.js'
+import { activeProvider } from '../utils/index.js'
 import { outputFile, requireOutput } from './output.js'
 
 export function sqlalchemy(options: GeneratorOptions) {
@@ -14,13 +15,14 @@ export function sqlalchemy(options: GeneratorOptions) {
     const enums = options.dmmf.datamodel.enums
     const indexes = options.dmmf.datamodel.indexes
     const blocks = prismaBlocks(options.datamodel)
+    const provider = activeProvider(options)
     const code = generateSingleFile(
       options.dmmf.datamodel.models,
       enums,
       indexes,
-      options.datasources[0]?.activeProvider,
+      provider,
       viewNames(blocks),
-      partialIndexWhere(blocks, options.datasources[0]?.activeProvider),
+      partialIndexWhere(blocks, provider),
       relationMaps(blocks),
     )
     return yield* emitRaw(code, resolved.dir, resolved.file)

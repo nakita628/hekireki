@@ -2,9 +2,12 @@ import type { DMMF } from '@prisma/generator-helper'
 
 import { stripAnnotations } from '../annotation/index.js'
 import type { YamlValue } from '../literal/yaml.js'
-import { makeSnakeCase } from '../naming/case.js'
 import { pluralize } from '../naming/humanizer.js'
-import { implicitJoinTables, isFunctionDefault } from '../prisma/model.js'
+import { isFunctionDefault } from '../prisma/default.js'
+import { storedEnumValue } from '../prisma/enum.js'
+import { rowKey } from '../prisma/key.js'
+import { implicitJoinTables, isForeignKeyField } from '../prisma/relations.js'
+import { dbNameOf, idFieldOf, indexByName, makeSnakeCase, scalarFieldsOf } from '../utils/index.js'
 
 /** A JSON Schema object as OpenAPI 3.1 holds it: a map of keywords to JSON values. */
 export type OpenApiSchema = { readonly [keyword: string]: YamlValue }
@@ -23,7 +26,7 @@ const SCALAR: { readonly [type: string]: ColumnSchema } = {
 }
 
 function storedEnumValues(enumName: string, enums: readonly DMMF.DatamodelEnum[]) {
-  return enums.find((e) => e.name === enumName)?.values.map((v) => v.dbName ?? v.name)
+  return enums.find((e) => e.name === enumName)?.values.map((v) => dbNameOf(v))
 }
 
 /** The schema of one value in the column: its scalar type, or the enum's stored values. */
@@ -33,16 +36,6 @@ function itemSchema(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[]): Co
     return values === undefined ? { type: 'string' } : { type: 'string', enum: values }
   }
   return SCALAR[field.type] ?? { type: 'string' }
-}
-
-/** An enum member default, by the value the database stores. */
-function enumDefault(
-  field: DMMF.Field,
-  dflt: string,
-  enums: readonly DMMF.DatamodelEnum[],
-): OpenApiSchema {
-  const value = enums.find((e) => e.name === field.type)?.values.find((v) => v.name === dflt)
-  return { default: value?.dbName ?? dflt }
 }
 
 /**
@@ -57,7 +50,14 @@ function defaultKeyword(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[])
     return {}
   }
   if (typeof dflt === 'object' || field.type === 'Json' || field.type === 'Bytes') return {}
-  if (field.kind === 'enum' && typeof dflt === 'string') return enumDefault(field, dflt, enums)
+  if (field.kind === 'enum' && typeof dflt === 'string') {
+    return {
+      default: storedEnumValue(
+        enums.find((e) => e.name === field.type),
+        dflt,
+      ),
+    }
+  }
   if (field.type === 'BigInt' && typeof dflt === 'string') {
     // DMMF carries a BigInt default as digits. Past 2^53 JSON would round it, so it is left out.
     return Number.isSafeInteger(Number(dflt)) ? { default: Number(dflt) } : {}
@@ -134,27 +134,23 @@ export function makeOpenApiTable(
   models: readonly DMMF.Model[],
   enums: readonly DMMF.DatamodelEnum[],
 ): OpenApiSchema {
-  const table = model.dbName ?? model.name
-  const fieldByName = new Map(model.fields.map((f) => [f.name, f]))
-  const modelByName = new Map(models.map((m) => [m.name, m]))
+  const table = dbNameOf(model)
+  const fieldByName = indexByName(model.fields)
+  const modelByName = indexByName(models)
   const columnName = (fieldName: string) => fieldByName.get(fieldName)?.dbName ?? fieldName
-  const columns = model.fields.filter((f) => f.kind === 'scalar' || f.kind === 'enum')
-  const required = columns.filter((f) => f.isRequired && !f.isList).map((f) => f.dbName ?? f.name)
+  const columns = scalarFieldsOf(model)
+  const required = columns.filter((f) => f.isRequired && !f.isList).map((f) => dbNameOf(f))
   const foreignKeys = model.fields
-    .filter((f) => f.relationFromFields !== undefined && f.relationFromFields.length > 0)
+    .filter((f) => isForeignKeyField(f))
     .flatMap((f) => {
       const target = modelByName.get(f.type)
       if (target === undefined) return []
-      const from = (f.relationFromFields ?? []).map((name) => columnName(name))
-      return [
-        `FK ${table}_${from.join('_')}_fkey: (${from.join(', ')}) -> ${target.dbName ?? target.name}`,
-      ]
+      const from = f.relationFromFields.map((name) => columnName(name))
+      return [`FK ${table}_${from.join('_')}_fkey: (${from.join(', ')}) -> ${dbNameOf(target)}`]
     })
   return {
     type: 'object',
-    properties: Object.fromEntries(
-      columns.map((f) => [f.dbName ?? f.name, makeOpenApiColumn(f, enums)]),
-    ),
+    properties: Object.fromEntries(columns.map((f) => [dbNameOf(f), makeOpenApiColumn(f, enums)])),
     ...(required.length === 0 ? {} : { required }),
     ...tableDescription(stripAnnotations(model.documentation), foreignKeys),
   }
@@ -162,7 +158,7 @@ export function makeOpenApiTable(
 
 /** The schema of a model's primary key column, which a join table's column takes after. */
 function keyType(model: DMMF.Model, enums: readonly DMMF.DatamodelEnum[]) {
-  const key = model.fields.find((f) => f.isId)
+  const key = idFieldOf(model)
   return key === undefined ? { type: 'string' } : itemSchema(key, enums)
 }
 
@@ -191,7 +187,7 @@ export function makeOpenApiJoinTables(
   models: readonly DMMF.Model[],
   enums: readonly DMMF.DatamodelEnum[],
 ) {
-  const modelByName = new Map(models.map((m) => [m.name, m]))
+  const modelByName = indexByName(models)
   return implicitJoinTables(models).flatMap((pair) => {
     const left = modelByName.get(pair.left)
     const right = modelByName.get(pair.right)
@@ -202,23 +198,11 @@ export function makeOpenApiJoinTables(
       properties: { A: keyType(left, enums), B: keyType(right, enums) },
       required: ['A', 'B'],
       ...tableDescription(undefined, [
-        `FK ${table}_A_fkey: (A) -> ${left.dbName ?? left.name}`,
-        `FK ${table}_B_fkey: (B) -> ${right.dbName ?? right.name}`,
+        `FK ${table}_A_fkey: (A) -> ${dbNameOf(left)}`,
+        `FK ${table}_B_fkey: (B) -> ${dbNameOf(right)}`,
       ]),
     }
     return [[table, schema] as const]
-  })
-}
-
-/** The key a row is addressed by: `@id`, or `@@id`, or the first `@@unique`; none for a table without. */
-function keyColumns(model: DMMF.Model): readonly DMMF.Field[] {
-  const id = model.fields.filter((f) => f.isId)
-  if (id.length > 0) return id
-  const names = model.primaryKey?.fields ?? model.uniqueFields[0] ?? []
-  const fieldByName = new Map(model.fields.map((f) => [f.name, f]))
-  return names.flatMap((name) => {
-    const field = fieldByName.get(name)
-    return field === undefined ? [] : [field]
   })
 }
 
@@ -248,18 +232,16 @@ export function makeOpenApiInput(
   enums: readonly DMMF.DatamodelEnum[],
   kind: 'create' | 'update',
 ): OpenApiSchema {
-  const columns = model.fields.filter((f) => f.kind === 'scalar' || f.kind === 'enum')
+  const columns = scalarFieldsOf(model)
   const required =
     kind === 'create'
       ? columns
           .filter((f) => f.isRequired && !f.isList && !f.hasDefaultValue && f.isUpdatedAt !== true)
-          .map((f) => f.dbName ?? f.name)
+          .map((f) => dbNameOf(f))
       : []
   return {
     type: 'object',
-    properties: Object.fromEntries(
-      columns.map((f) => [f.dbName ?? f.name, makeOpenApiColumn(f, enums)]),
-    ),
+    properties: Object.fromEntries(columns.map((f) => [dbNameOf(f), makeOpenApiColumn(f, enums)])),
     ...(required.length === 0 ? {} : { required }),
   }
 }
@@ -302,7 +284,7 @@ export function makeOpenApiPaths(
   enums: readonly DMMF.DatamodelEnum[],
   resource: string,
 ): readonly (readonly [string, OpenApiSchema])[] {
-  const table = model.dbName ?? model.name
+  const table = dbNameOf(model)
   const one = makeSnakeCase(model.name).replaceAll('_', ' ')
   const many = pluralize(makeSnakeCase(model.name)).replaceAll('_', ' ')
   // "an order item", "a user": the article the noun's first sound takes.
@@ -343,7 +325,7 @@ export function makeOpenApiPaths(
       },
     },
   }
-  const keys = keyColumns(model)
+  const keys = rowKey(model)
   if (keys.length === 0) return [[`/${resource}`, collection]]
   const item: OpenApiSchema = {
     parameters: keys.map((key) => ({
