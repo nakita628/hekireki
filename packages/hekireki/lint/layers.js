@@ -17,8 +17,8 @@ import {
   resolveRelative,
 } from './helpers.js'
 
-const DOMAIN_PATH = /(^|[\\/])studio[\\/]server[\\/]domain([\\/]|$)/u
-const EFFECT_EDGE = /(^|[\\/])studio[\\/]server[\\/](handlers[\\/]|index\.ts$)/u
+const DOMAIN_PATH = /(^|[\\/])studio[\\/]api[\\/]domain([\\/]|$)/u
+const EFFECT_EDGE = /(^|[\\/])studio[\\/]api[\\/](handlers[\\/]|index\.ts$)/u
 // What each layer may not import the values of, and why.
 const FORBIDDEN_IMPORTS = {
   handlers: {

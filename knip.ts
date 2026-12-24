@@ -50,10 +50,10 @@ const config: KnipConfig = {
     },
     'packages/hekireki': {
       // index.ts, the bins and the tests come from package.json and vite.config.ts. The rest is
-      // the Studio client, which Vite reaches through index.html, the configs hono-takibi and
+      // the Studio client, which vite.studio.config.ts names by path, the configs hono-takibi and
       // typespeclint read and the schemas the end-to-end tests copy into their workspace.
       entry: [
-        'src/studio/client/main.tsx',
+        'src/studio/main.tsx',
         'hono-takibi.config.ts',
         'typespeclint.config.ts',
         'e2e/fixtures/**/*.prisma',
@@ -66,7 +66,7 @@ const config: KnipConfig = {
       'vite-plus': { config: ['vite.config.ts', 'vite.studio.config.ts'] },
       // The Migrate page is not shipped for now: its route is commented out (see
       // vite.config.ts and playwright.config.ts). Delete these two lines when the page comes back.
-      ignore: ['src/studio/client/features/migrate/**', 'src/studio/client/routes/migrate.tsx'],
+      ignore: ['src/studio/features/migrate/**', 'src/studio/routes/migrate.tsx'],
       ignoreDependencies: [
         // test/lang runs these from this package's node_modules, by the path of their bin.
         'drizzle-kit',
@@ -88,9 +88,9 @@ const config: KnipConfig = {
       ignoreIssues: {
         // Generator output (hono-takibi, the TanStack Router plugin): every schema, hook and
         // route type is exported whether the app uses it or not.
-        'src/studio/server/routes/index.ts': ['exports', 'types'],
-        'src/studio/client/hooks/index.ts': ['exports', 'types'],
-        'src/studio/client/routeTree.gen.ts': ['exports', 'types'],
+        'src/studio/api/routes/index.ts': ['exports', 'types'],
+        'src/studio/hooks/index.ts': ['exports', 'types'],
+        'src/studio/routeTree.gen.ts': ['exports', 'types'],
       },
     },
     test: {

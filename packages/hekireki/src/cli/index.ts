@@ -7,8 +7,8 @@ import { version } from '../../package.json' with { type: 'json' }
 import { DIALECT_SCHEMES, LIBSQL_SCHEMES } from '../constants/index.js'
 import { exists } from '../file/index.js'
 import { DEFAULT_SCHEMA_PATHS, prismaSchemaPath } from '../schema/path.js'
-import { DEFAULT_PORT } from '../studio/server/constants/index.js'
-import { ServerListenError } from '../studio/server/errors/index.js'
+import { DEFAULT_PORT } from '../studio/api/constants/index.js'
+import { ServerListenError } from '../studio/api/errors/index.js'
 
 const COMMAND_NAME = 'hekireki'
 
@@ -127,7 +127,7 @@ const studioFlags = {
 function runStudio(args: Command.Command.Config.Infer<typeof studioFlags>) {
   return Effect.gen(function* () {
     const schemaPath = yield* resolveSchemaPath(args.schema, [COMMAND_NAME, 'studio'])
-    const { startStudioServer } = yield* Effect.promise(() => import('../studio/server/start.js'))
+    const { startStudioServer } = yield* Effect.promise(() => import('../studio/start.js'))
     const started = yield* startStudioServer({
       schemaPath,
       port: args.port,

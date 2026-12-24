@@ -3,7 +3,7 @@ import { renderPng, renderSvg } from 'er-chart'
 import type { DiagramTheme, WireStyle } from 'er-chart'
 
 import { annotatedDbmlRefs, makeEnums, makeRelations, makeTables } from '../helper/dbml.js'
-import { makeSchema } from '../studio/server/domain/schema.js'
+import { makeSchema } from '../studio/api/domain/schema.js'
 
 /** The schema as DBML, named as the database names it: every `@map` / `@@map` applied. */
 export function dbmlContent(datamodel: DMMF.Datamodel) {

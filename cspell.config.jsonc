@@ -47,9 +47,9 @@
     // The date checks kept beside an example while it is compared with Prisma Client (git-ignored).
     "examples/*/.datecheck",
     "packages/hekireki/docs/studio-api.md",
-    "packages/hekireki/src/studio/server/routes/index.ts",
-    "packages/hekireki/src/studio/client/hooks/index.ts",
-    "packages/hekireki/src/studio/client/routeTree.gen.ts",
+    "packages/hekireki/src/studio/api/routes/index.ts",
+    "packages/hekireki/src/studio/hooks/index.ts",
+    "packages/hekireki/src/studio/routeTree.gen.ts",
     "packages/hekireki/e2e/__screenshots__",
     "packages/hekireki/e2e/.workspace",
     "packages/hekireki/e2e/.results",

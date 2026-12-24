@@ -3,7 +3,7 @@ import type { FileSystem } from 'effect'
 import { qualifiedName, quoteIdentifier } from 'er-sql'
 
 import type { Driver } from '../../database/driver.js'
-import type { DatabaseUnavailableError } from '../../studio/server/errors/index.js'
+import type { DatabaseUnavailableError } from '../../studio/api/errors/index.js'
 import type { MigrateEngineError } from '../errors.js'
 import { applyStatements, migrationDiff } from './commands.js'
 import type { Engine } from './engine.js'

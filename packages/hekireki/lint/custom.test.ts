@@ -27,21 +27,21 @@ function rule(name: string) {
   return found as Parameters<RuleTester['run']>[1]
 }
 
-function tsCase(code: string, filename = 'src/studio/server/usecases/x.ts') {
+function tsCase(code: string, filename = 'src/studio/api/usecases/x.ts') {
   return { code, filename }
 }
 
 function testCase(code: string) {
-  return tsCase(code, 'src/studio/server/usecases/x.test.ts')
+  return tsCase(code, 'src/studio/api/usecases/x.test.ts')
 }
 
 describe('path helpers', () => {
   it('recognises the modules of a layer', () => {
-    expect(isLayerModule('src/studio/server/usecases/schema.ts', 'usecases')).toBe(true)
-    expect(isLayerModule('src/studio/server/usecases/index.ts', 'usecases')).toBe(false)
-    expect(isLayerModule('src/studio/server/usecases/schema.test.ts', 'usecases')).toBe(false)
-    expect(isLayerModule('src\\studio\\server\\usecases\\schema.ts', 'usecases')).toBe(true)
-    expect(isLayerModule('src/studio/server/services/query.ts', 'usecases')).toBe(false)
+    expect(isLayerModule('src/studio/api/usecases/schema.ts', 'usecases')).toBe(true)
+    expect(isLayerModule('src/studio/api/usecases/index.ts', 'usecases')).toBe(false)
+    expect(isLayerModule('src/studio/api/usecases/schema.test.ts', 'usecases')).toBe(false)
+    expect(isLayerModule('src\\studio\\api\\usecases\\schema.ts', 'usecases')).toBe(true)
+    expect(isLayerModule('src/studio/api/services/query.ts', 'usecases')).toBe(false)
   })
 })
 
@@ -101,7 +101,7 @@ tester.run('no-effect-flatmap', rule('no-effect-flatmap'), {
 tester.run('usecase-gen-straight-line', rule('usecase-gen-straight-line'), {
   valid: [
     tsCase(`const a = b.pipe(Effect.catchTag('X', () => c))`),
-    tsCase(`const a = b.pipe(Effect.map((x) => x))`, 'src/studio/server/services/x.ts'),
+    tsCase(`const a = b.pipe(Effect.map((x) => x))`, 'src/studio/api/services/x.ts'),
   ],
   invalid: [
     { ...tsCase(`const a = b.pipe(Effect.map((x) => x))`), errors: 1 },
@@ -253,20 +253,20 @@ tester.run('layer-suffix-pascal-case', rule('layer-suffix-pascal-case'), {
 describe('layer import helpers', () => {
   it('resolves layer modules from a layer directory and from the server root', () => {
     expect(
-      layerModuleOf('src/studio/server/handlers/prisma.ts', '../usecases/index.js'),
+      layerModuleOf('src/studio/api/handlers/prisma.ts', '../usecases/index.js'),
     ).toStrictEqual({ layer: 'usecases', module: 'index', sibling: false })
-    expect(layerModuleOf('src/studio/server/services/load.ts', './language.js')).toStrictEqual({
+    expect(layerModuleOf('src/studio/api/services/load.ts', './language.js')).toStrictEqual({
       layer: 'services',
       module: 'language',
       sibling: true,
     })
-    expect(layerModuleOf('src/studio/server/app.ts', './services/index.js')).toStrictEqual({
+    expect(layerModuleOf('src/studio/index.tsx', './api/services/index.js')).toStrictEqual({
       layer: 'services',
       module: 'index',
       sibling: false,
     })
-    expect(layerModuleOf('src/studio/server/handlers/prisma.ts', '../routes/index.js')).toBeNull()
-    expect(layerModuleOf('src/studio/server/handlers/prisma.ts', 'effect')).toBeNull()
+    expect(layerModuleOf('src/studio/api/handlers/prisma.ts', '../routes/index.js')).toBeNull()
+    expect(layerModuleOf('src/studio/api/handlers/prisma.ts', 'effect')).toBeNull()
   })
 
   it('names the namespace after the module and its layer', () => {
@@ -280,65 +280,65 @@ tester.run('layer-namespace-import', rule('layer-namespace-import'), {
   valid: [
     tsCase(
       `import * as PrismaUseCase from '../usecases/index.js'`,
-      'src/studio/server/handlers/prisma.ts',
+      'src/studio/api/handlers/prisma.ts',
     ),
-    tsCase(`import type * as StateService from './services/index.js'`, 'src/studio/server/app.ts'),
-    tsCase(`import * as ValuesDomain from './values.js'`, 'src/studio/server/domain/model.ts'),
+    tsCase(`import type * as StateService from './api/services/index.js'`, 'src/studio/index.tsx'),
+    tsCase(`import * as ValuesDomain from './values.js'`, 'src/studio/api/domain/model.ts'),
     tsCase(`import * as z from 'zod'`),
     tsCase(`import { Effect } from 'effect'`),
     tsCase(`import { ContractViolationError } from '../errors/index.js'`),
-    tsCase(`import { x } from '../services/index.js'`, 'src/studio/server/usecases/x.test.ts'),
+    tsCase(`import { x } from '../services/index.js'`, 'src/studio/api/usecases/x.test.ts'),
     tsCase(`import { x } from '../services/index.js'`, 'src/other/place/x.ts'),
-    tsCase(
-      `import { client } from '../../lib/index.js'`,
-      'src/studio/client/features/sql/sql-view.tsx',
-    ),
+    tsCase(`import { client } from '../../lib/index.js'`, 'src/studio/features/sql/sql-view.tsx'),
+    tsCase(`import * as monaco from 'monaco-editor'`, 'src/studio/main.tsx'),
     tsCase(
       `import { useUiStore } from '@/lib/index.js'`,
-      'src/studio/client/features/sidebar/sidebar.tsx',
+      'src/studio/features/sidebar/sidebar.tsx',
     ),
   ],
   invalid: [
     {
       ...tsCase(
         `import * as PrismaUseCase from '../usecases/prisma.js'`,
-        'src/studio/server/handlers/prisma.ts',
+        'src/studio/api/handlers/prisma.ts',
       ),
       errors: 1,
     },
     {
       ...tsCase(
         `import { createStudioState } from '../services/index.js'`,
-        'src/studio/server/handlers/prisma.ts',
+        'src/studio/api/handlers/prisma.ts',
       ),
       errors: 1,
     },
     {
       ...tsCase(
         `import * as Prisma from '../usecases/index.js'`,
-        'src/studio/server/handlers/prisma.ts',
+        'src/studio/api/handlers/prisma.ts',
       ),
       errors: 1,
     },
     {
-      ...tsCase(`import * as LoadService from './index.js'`, 'src/studio/server/services/state.ts'),
+      ...tsCase(`import * as LoadService from './index.js'`, 'src/studio/api/services/state.ts'),
       errors: 1,
     },
     {
-      ...tsCase(`import * as path from 'node:path'`, 'src/studio/server/services/load.ts'),
+      ...tsCase(`import * as path from 'node:path'`, 'src/studio/api/services/load.ts'),
       errors: 1,
     },
+    { ...tsCase(`import * as path from 'node:path'`, 'src/studio/start.ts'), errors: 1 },
+    { ...tsCase(`import { useUiStore } from './lib/store.js'`, 'src/studio/main.tsx'), errors: 1 },
     {
       ...tsCase(
         `import { makeSchema } from '../domain/index.js'`,
-        'src/studio/server/services/load.ts',
+        'src/studio/api/services/load.ts',
       ),
       errors: 1,
     },
     {
       ...tsCase(
         `import { client } from '../../lib/client.js'`,
-        'src/studio/client/features/sql/sql-view.tsx',
+        'src/studio/features/sql/sql-view.tsx',
       ),
       errors: 1,
     },
@@ -347,15 +347,12 @@ tester.run('layer-namespace-import', rule('layer-namespace-import'), {
 
 tester.run('no-null-coercion-map', rule('no-null-coercion-map'), {
   valid: [
-    tsCase(`const a = b.pipe(Effect.map((v) => v ?? 0))`, 'src/studio/server/services/x.ts'),
+    tsCase(`const a = b.pipe(Effect.map((v) => v ?? 0))`, 'src/studio/api/services/x.ts'),
     tsCase(`const a = b.pipe(Effect.map((v) => v ?? null))`),
   ],
   invalid: [
     {
-      ...tsCase(
-        `const a = b.pipe(Effect.map((v) => v ?? null))`,
-        'src/studio/server/services/x.ts',
-      ),
+      ...tsCase(`const a = b.pipe(Effect.map((v) => v ?? null))`, 'src/studio/api/services/x.ts'),
       errors: 1,
     },
   ],
@@ -431,7 +428,7 @@ tester.run('predicate-is-name', rule('predicate-is-name'), {
   ],
 })
 
-const HANDLER_FILE = 'src/studio/server/handlers/docs.ts'
+const HANDLER_FILE = 'src/studio/api/handlers/docs.ts'
 
 const DOCUMENTED_HANDLER = `/**
  * \`GET /docs\` handler. The documentation of the last schema that parsed.
@@ -484,7 +481,7 @@ tester.run('handler-doc', rule('handler-doc'), {
     tsCase(`export const getDocsRouteHandler = (c) => c.json({}, 200)`),
     tsCase(
       `export const getDocsRouteHandler = (c) => c.json({}, 200)`,
-      'src/studio/server/handlers/docs.test.ts',
+      'src/studio/api/handlers/docs.test.ts',
     ),
     // A helper that is not a handler needs no diagram.
     tsCase(`export const SSE_PING = 1`, HANDLER_FILE),
@@ -522,27 +519,27 @@ tester.run('handler-doc', rule('handler-doc'), {
 
 // layers.js, failures.js and docs.js
 
-const SERVICE_FILE = 'src/studio/server/services/load.ts'
-const DOMAIN_FILE = 'src/studio/server/domain/values.ts'
+const SERVICE_FILE = 'src/studio/api/services/load.ts'
+const DOMAIN_FILE = 'src/studio/api/domain/values.ts'
 
 describe('shared helpers', () => {
   it('resolves a relative specifier against the importing file', () => {
-    expect(resolveRelative('src/studio/server/services/load.ts', '../domain/index.js')).toBe(
-      'src/studio/server/domain/index.js',
+    expect(resolveRelative('src/studio/api/services/load.ts', '../domain/index.js')).toBe(
+      'src/studio/api/domain/index.js',
     )
-    expect(resolveRelative('src/studio/server/app.ts', './services/index.js')).toBe(
-      'src/studio/server/services/index.js',
+    expect(resolveRelative('src/studio/index.tsx', './api/services/index.js')).toBe(
+      'src/studio/api/services/index.js',
     )
-    expect(resolveRelative('src/studio/server/domain/sql.ts', '../../../sql/index.js')).toBe(
+    expect(resolveRelative('src/studio/api/domain/sql.ts', '../../../sql/index.js')).toBe(
       'src/sql/index.js',
     )
-    expect(resolveRelative('src/studio/server/app.ts', 'effect')).toBeNull()
+    expect(resolveRelative('src/studio/index.tsx', 'effect')).toBeNull()
   })
 
   it('names the layer a file belongs to', () => {
-    expect(layerOf('src/studio/server/usecases/schema.ts')).toBe('usecases')
-    expect(layerOf('src\\studio\\server\\domain\\sql.ts')).toBe('domain')
-    expect(layerOf('src/studio/server/app.ts')).toBeNull()
+    expect(layerOf('src/studio/api/usecases/schema.ts')).toBe('usecases')
+    expect(layerOf('src\\studio\\api\\domain\\sql.ts')).toBe('domain')
+    expect(layerOf('src/studio/index.tsx')).toBeNull()
   })
 })
 
@@ -550,8 +547,8 @@ tester.run('layer-imports', rule('layer-imports'), {
   valid: [
     tsCase(`import type * as StateService from './state.js'`, SERVICE_FILE),
     tsCase(`import { SchemaLoadError } from '../errors/index.js'`, SERVICE_FILE),
-    tsCase(`export * from './load.js'`, 'src/studio/server/services/index.ts'),
-    tsCase(`import * as LoadService from './load.js'`, 'src/studio/server/services/load.test.ts'),
+    tsCase(`export * from './load.js'`, 'src/studio/api/services/index.ts'),
+    tsCase(`import * as LoadService from './load.js'`, 'src/studio/api/services/load.test.ts'),
     tsCase(`import * as StudioService from '../services/index.js'`),
     tsCase(`import * as SchemaUseCase from '../usecases/index.js'`, HANDLER_FILE),
   ],
@@ -574,7 +571,7 @@ tester.run('domain-only-from-usecases', rule('domain-only-from-usecases'), {
   invalid: [
     { ...tsCase(`import * as SqlDomain from '../domain/index.js'`, SERVICE_FILE), errors: 1 },
     {
-      ...tsCase(`import * as SqlDomain from './domain/index.js'`, 'src/studio/server/app.ts'),
+      ...tsCase(`import * as SqlDomain from './api/domain/index.js'`, 'src/studio/index.tsx'),
       errors: 1,
     },
   ],
@@ -589,7 +586,7 @@ tester.run('domain-require-test', rule('domain-require-test'), {
   valid: [
     tsCase('export const x = 1', fromPackage('src/migrate/domain/plan.ts')),
     tsCase('export const x = 1', fromPackage('src/migrate/domain/plan.test.ts')),
-    tsCase("export * from './plan.js'", fromPackage('src/studio/server/domain/index.ts')),
+    tsCase("export * from './plan.js'", fromPackage('src/studio/api/domain/index.ts')),
   ],
   invalid: [
     {
@@ -688,13 +685,13 @@ tester.run('handler-response-shape', rule('handler-response-shape'), {
 tester.run('effect-run-at-edge', rule('effect-run-at-edge'), {
   valid: [
     tsCase(`Effect.runPromise(program)`, HANDLER_FILE),
-    tsCase(`Effect.runPromise(program)`, 'src/studio/server/index.ts'),
+    tsCase(`Effect.runPromise(program)`, 'src/studio/api/index.ts'),
     testCase(`Effect.runPromise(program)`),
   ],
   invalid: [
     { ...tsCase(`Effect.runPromise(program)`), errors: 1 },
-    { ...tsCase(`Effect.runPromise(program)`, 'src/studio/server/app.ts'), errors: 1 },
-    { ...tsCase(`Effect.runPromise(program)`, 'src/studio/server/start.ts'), errors: 1 },
+    { ...tsCase(`Effect.runPromise(program)`, 'src/studio/index.tsx'), errors: 1 },
+    { ...tsCase(`Effect.runPromise(program)`, 'src/studio/start.ts'), errors: 1 },
     { ...tsCase(`Effect.runSync(program)`, SERVICE_FILE), errors: 1 },
   ],
 })
@@ -713,13 +710,13 @@ tester.run('no-class', rule('no-class'), {
   valid: [
     tsCase(
       `export class UnknownModelError extends Data.TaggedError('UnknownModelError')<{}> {}`,
-      'src/studio/server/errors/index.ts',
+      'src/studio/api/errors/index.ts',
     ),
   ],
   invalid: [
     { ...tsCase(`class State {}`), errors: 1 },
     {
-      ...tsCase(`class NotFound extends Error {}`, 'src/studio/server/errors/index.ts'),
+      ...tsCase(`class NotFound extends Error {}`, 'src/studio/api/errors/index.ts'),
       errors: 1,
     },
   ],
@@ -837,7 +834,7 @@ const jsxTester = new RuleTester({
 })
 
 function clientCase(code: string) {
-  return tsCase(code, 'src/studio/client/features/x/x.tsx')
+  return tsCase(code, 'src/studio/features/x/x.tsx')
 }
 
 jsxTester.run('client-no-interactive-nesting', rule('client-no-interactive-nesting'), {
@@ -894,7 +891,7 @@ tester.run('catch-must-log', rule('catch-must-log'), {
 
 tester.run('require-tsdoc', rule('require-tsdoc'), {
   valid: [
-    tsCase(`/** Reads. */\nexport function read() { return 1 }`, 'src/studio/server/app.ts'),
+    tsCase(`/** Reads. */\nexport function read() { return 1 }`, 'src/studio/index.tsx'),
     tsCase(
       `/**\n * Reads.\n * @param input.sql - the statement\n * @returns the rows\n */\nexport function read(input: { sql: string }) { return input.sql }`,
       SERVICE_FILE,
@@ -912,7 +909,7 @@ tester.run('require-tsdoc', rule('require-tsdoc'), {
     ),
   ],
   invalid: [
-    { ...tsCase(`export function read() { return 1 }`, 'src/studio/server/app.ts'), errors: 1 },
+    { ...tsCase(`export function read() { return 1 }`, 'src/studio/index.tsx'), errors: 1 },
     {
       ...tsCase(
         `/** Reads. */\nexport function read(input: { sql: string }) { return 1 }`,
@@ -935,7 +932,7 @@ tester.run('require-sequence-diagram', rule('require-sequence-diagram'), {
     tsCase(
       '/**\n * Reads.\n * ```mermaid\n * sequenceDiagram\n * ```\n */\nexport function read() {}',
     ),
-    tsCase('export * from "./read.js"', 'src/studio/server/usecases/index.ts'),
+    tsCase('export * from "./read.js"', 'src/studio/api/usecases/index.ts'),
   ],
   invalid: [{ ...tsCase('/** Reads. */\nexport function read() {}'), errors: 1 }],
 })
@@ -1135,7 +1132,7 @@ tester.run('no-utils-module', rule('no-utils-module'), {
   valid: [
     tsCase('export const x = 1', fromPackage('src/naming/case.ts')),
     tsCase('export const x = 1', fromPackage('src/list/index.test.ts')),
-    tsCase('export const x = 1', fromPackage('src/studio/client/lib/date-utils.ts')),
+    tsCase('export const x = 1', fromPackage('src/studio/lib/date-utils.ts')),
     tsCase('export const x = 1', fromPackage('src/utilities/index.ts')),
   ],
   invalid: [
@@ -1144,10 +1141,10 @@ tester.run('no-utils-module', rule('no-utils-module'), {
       errors: [{ message: /named `utils`/u }],
     },
     {
-      ...tsCase('export const x = 1', fromPackage('src/studio/server/utils/format.test.ts')),
+      ...tsCase('export const x = 1', fromPackage('src/studio/api/utils/format.test.ts')),
       errors: 1,
     },
-    { ...tsCase('export const x = 1', fromPackage('src/studio/client/lib/utils.ts')), errors: 1 },
-    { ...tsCase('export const x = 1', fromPackage('src/studio/client/lib/utils.tsx')), errors: 1 },
+    { ...tsCase('export const x = 1', fromPackage('src/studio/lib/utils.ts')), errors: 1 },
+    { ...tsCase('export const x = 1', fromPackage('src/studio/lib/utils.tsx')), errors: 1 },
   ],
 })

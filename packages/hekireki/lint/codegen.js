@@ -333,7 +333,7 @@ export const codegenRules = {
   //      everything imports and nobody can describe. A module named for what it holds (annotation, naming,
   //      prisma, literal, list) keeps one subject, and its name says what does not belong in it.
   //   NG: src/utils/index.ts
-  //   NG: src/studio/client/lib/utils.ts
+  //   NG: src/studio/lib/utils.ts
   //   OK: src/naming/case.ts
   //   OK: src/list/index.ts
   'no-utils-module': {

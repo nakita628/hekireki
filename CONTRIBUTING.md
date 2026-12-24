@@ -45,6 +45,14 @@ cd packages/hekireki
 pnpm build            # build dist/ (tsdown)
 ```
 
+Hekireki Studio runs from its sources with one command, without a build:
+
+```bash
+pnpm dev              # Studio on example/schema.prisma, at the URL it prints
+```
+
+An edit to the client shows in the open page; an edit to the API (`src/studio/api`) starts Studio again and reloads the page. `HEKIREKI_SCHEMA` opens another schema, a file or a directory given as an absolute path, and `HEKIREKI_DATABASE_URL` connects it to a database. To try the built CLI instead, run `pnpm studio`.
+
 The test suite is split into two Vitest projects:
 
 - **`unit`** — `packages/hekireki/src/**/*.test.ts`. Owns the byte-equality codegen contract (`toBe` / `toStrictEqual` exact matches). Needs no toolchain beyond Node. `src/core/example.test.ts` runs every generator on `example/schema.prisma` and compares against the committed `example/generated/` byte for byte, so a change to what a generator writes fails there until `pnpm example` refreshes the golden files and the diff is committed with the change.
@@ -75,7 +83,7 @@ status` has to find the database up to date and `prisma migrate diff --exit-code
 With `PRISMA_SCHEMA_ENGINE_BINARY` naming a binary that is not there, the page has to say what to
 install instead.
 
-The Prisma Client page is tested at three depths. `src/studio/server/handlers/client.test.ts` drives its API against a stand-in client; `src/studio/server/handlers/client-prisma.test.ts` runs `prisma generate` into a throwaway project and checks what a real Prisma Client does through it — the statements its query events report, the writes that reach the SQLite file, the completions and type errors of the generated types, and a regenerated client being picked up — so a Prisma release that changes any of that fails there; `e2e/client.test.ts` does the same in the browser on the client `e2e/workspace.ts` generates from the fixtures; and `test/db/studio-client.test.ts` runs the built `hekireki studio` on the PostgreSQL and MySQL servers of the seed check (the same `HEKIREKI_SEED_PG` / `HEKIREKI_SEED_MYSQL`, skipped without them), through `@prisma/adapter-pg` and `@prisma/adapter-mariadb`, in a schema or database named for the run that `prisma db push` creates empty and the test drops again. The type completion needs a TypeScript with the 5.x language service API, which `typescript@7` (the native compiler the package builds with) does not have: `typescript-5` in `devDependencies` is `typescript@5` under another name, and the tests link it into their project as `typescript`, next to `@prisma/client` and `@prisma/adapter-better-sqlite3` from the root `devDependencies`.
+The Prisma Client page is tested at three depths. `src/studio/api/handlers/client.test.ts` drives its API against a stand-in client; `src/studio/api/handlers/client-prisma.test.ts` runs `prisma generate` into a throwaway project and checks what a real Prisma Client does through it — the statements its query events report, the writes that reach the SQLite file, the completions and type errors of the generated types, and a regenerated client being picked up — so a Prisma release that changes any of that fails there; `e2e/client.test.ts` does the same in the browser on the client `e2e/workspace.ts` generates from the fixtures; and `test/db/studio-client.test.ts` runs the built `hekireki studio` on the PostgreSQL and MySQL servers of the seed check (the same `HEKIREKI_SEED_PG` / `HEKIREKI_SEED_MYSQL`, skipped without them), through `@prisma/adapter-pg` and `@prisma/adapter-mariadb`, in a schema or database named for the run that `prisma db push` creates empty and the test drops again. The type completion needs a TypeScript with the 5.x language service API, which `typescript@7` (the native compiler the package builds with) does not have: `typescript-5` in `devDependencies` is `typescript@5` under another name, and the tests link it into their project as `typescript`, next to `@prisma/client` and `@prisma/adapter-better-sqlite3` from the root `devDependencies`.
 
 Studio has a third suite on top of those, in Playwright:
 
@@ -118,6 +126,8 @@ packages/hekireki/src/
 │   └── adapter/   # what reaches outside: the Prisma schema engine and the connection it is given, catalogue queries, the decisions file, the migrations directory, backups, a rehearsal
 ├── seed/        # `hekireki seed`: DMMF → insert plan → faker rows → Prisma Client, or a SQL script
 │   └── generate/  # rows from the plan: rules, parents, defaults and uniques, nesting, many-to-many links, cardinality
+├── studio/      # Hekireki Studio: index.tsx is the app (the API, and the page for every other path), start.ts serves it for the CLI, and the rest is the client, from main.tsx on (routes/, features/, hooks/, lib/)
+│   └── api/       # what answers under /api: handlers → usecases → services (I/O) and domain (pure); routes/ is written from main.tsp
 ├── constants/   # the fixed values shared across modules (the diagram's measures, the database adapters and URL schemes), each saying what outside hekireki can change it; imports only types
 └── types/       # the type words shared across modules (Dialect, the diagram's shapes); imports nothing of the project
 test/
@@ -132,7 +142,7 @@ Dependencies flow one way: `annotation`, `naming`, `prisma`, `literal`, `list`, 
 
 The Studio client is [HeroUI v3](https://heroui.com) (React Aria + Tailwind CSS v4) with
 [react-icons](https://react-icons.github.io/react-icons/) for the marks — Lucide, imported as
-`Lu*` from `react-icons/lu`. Nothing in `src/studio/client` draws its own buttons, tabs, chips,
+`Lu*` from `react-icons/lu`. Nothing in `src/studio` draws its own buttons, tabs, chips,
 key caps, toasts, dialogs or SVG paths: reach for the component before writing one.
 
 `styles.css` keeps Studio's own palette (`--c-*`) and points HeroUI's variables at it, so both
@@ -173,7 +183,7 @@ Most of these are enforced by `pnpm exec vp lint` (the oxlint plugin in `package
 - **Descriptive names in generated code.** No new one-letter variables in emitted templates (`result`, not `r`).
 - **A condition is a boolean, and one that can go both ways.** `model === undefined`, not `!model`, for an object as for a string or a number (`typescript/strict-boolean-expressions`); a `?.` or `??` the types rule out is deleted, or the type corrected (`typescript/no-unnecessary-condition`). An array method takes an arrow, `xs.map((x) => f(x))`, so `f` never receives the index by accident (`unicorn/no-array-callback-reference`).
 - **Comments are rare.** Write one only when the _why_ is not obvious from the code; never restate the _what_, and never reference PR numbers, dates, or discussions.
-- **Commands go through pnpm** (`pnpm <script>`, `pnpm exec <tool>`), never `npx` or a bare `vp`: a tool resolved outside the workspace can be another version of it. Lint the directories you touched (`pnpm exec vp lint src/<directory>`); the client has its own type check, `pnpm exec tsgo -p src/studio/client/tsconfig.json --noEmit`.
+- **Commands go through pnpm** (`pnpm <script>`, `pnpm exec <tool>`), never `npx` or a bare `vp`: a tool resolved outside the workspace can be another version of it. Lint the directories you touched (`pnpm exec vp lint src/<directory>`); the client has its own type check, `pnpm exec tsgo -p src/studio/tsconfig.json --noEmit`.
 - **What `safeParse` returns is `result`** (`result.success`, `result.data`), and the value handed in is named for where it came from (`json`). The package validates with zod only: valibot is a generator target, not a dependency.
 - **A helper earns its place by holding logic** used in several places. Don't lift a value into a function to save repeating it (a handler's problem response, an options object), and don't name a few lines used once; write them where they are used.
 - **A function that builds SQL shows the SQL**: its TSDoc carries an `@example` with a fenced `sql` block for a small named case, per dialect where they differ, taken from running the function or from a test's expectation.

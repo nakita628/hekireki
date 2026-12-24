@@ -1,7 +1,7 @@
 import path from 'node:path'
 
 import { NodeFileSystem } from '@effect/platform-node'
-import { getRequestListener } from '@hono/node-server'
+import devServer, { defaultOptions } from '@hono/vite-dev-server'
 import tailwindcss from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import react from '@vitejs/plugin-react'
@@ -9,47 +9,43 @@ import { Effect, Exit, Scope } from 'effect'
 import { defineConfig } from 'vite-plus'
 import type { Plugin } from 'vite-plus'
 
-import { openStudioApp } from './src/studio/server/app.js'
+import { openStudioApp } from './src/studio/index.js'
 
-const CLIENT_ROOT = path.resolve(import.meta.dirname, 'src/studio/client')
+const STUDIO = path.resolve(import.meta.dirname, 'src/studio')
 const OUT_DIR = path.resolve(import.meta.dirname, 'dist/studio')
 
-// HEKIREKI_SCHEMA overrides the schema served by `vp dev` (default: the example schema);
-// HEKIREKI_DATABASE_URL connects it to a database.
-function studioApi(): Plugin {
-  return {
-    name: 'hekireki-studio-api',
-    apply: 'serve',
-    async configureServer(server) {
-      const schemaPath = path.resolve(
-        process.env.HEKIREKI_SCHEMA ??
-          path.resolve(import.meta.dirname, '../../example/schema.prisma'),
-      )
-      // A scope that lives as long as the dev server: the schema is reloaded on change, and the
-      // database, client and type checker stay open.
-      const scope = await Effect.runPromise(Scope.make())
-      const opened = await Effect.runPromise(
-        // Only /api/ reaches the app: Vite serves the client itself.
-        openStudioApp({
-          schemaPath,
-          staticDir: CLIENT_ROOT,
-          databaseUrl: process.env.HEKIREKI_DATABASE_URL ?? null,
-        }).pipe(Scope.provide(scope), Effect.provide(NodeFileSystem.layer)),
-      )
-      server.httpServer?.once('close', () => {
-        void Effect.runPromise(Scope.close(scope, Exit.void))
-      })
-      const listener = getRequestListener((request) => opened.app.fetch(request))
-      // Mounting on '/api' would strip the prefix the Hono app routes on, so the path is checked here.
-      server.middlewares.use((req, res, next) => {
-        if (req.url?.startsWith('/api/') === true) {
-          void listener(req, res)
-          return
-        }
-        next()
-      })
-    },
-  }
+/**
+ * The app of `hekireki studio` for `vp dev`: Vite serves the client's sources and hands it the
+ * rest, the page and /api. HEKIREKI_SCHEMA overrides the schema it opens (default: the example
+ * schema); HEKIREKI_DATABASE_URL connects it to a database.
+ */
+function studio() {
+  const scope = Scope.makeUnsafe()
+  // Opened by the first request, so a build opens nothing.
+  const opened = Effect.runSync(
+    Effect.cached(
+      openStudioApp({
+        schemaPath: path.resolve(
+          process.env.HEKIREKI_SCHEMA ??
+            path.join(import.meta.dirname, '../../example/schema.prisma'),
+        ),
+        databaseUrl: process.env.HEKIREKI_DATABASE_URL ?? null,
+      }).pipe(
+        Effect.map(({ app }) => ({ fetch: async (request: Request) => app.fetch(request) })),
+        Scope.provide(scope),
+        Effect.provide(NodeFileSystem.layer),
+      ),
+    ),
+  )
+  return devServer({
+    // Not `entry`, which Vite would run itself: it cannot run the CommonJS packages Studio takes
+    // from a project (`pg`, `typescript`). As part of this config the app runs in Node, and an
+    // edit to it starts Vite again.
+    loadModule: async () => Effect.runPromise(opened),
+    // Vite's own, too: a file named in the error overlay opens in the editor.
+    exclude: [...defaultOptions.exclude, /^\/__open-in-editor/u],
+    adapter: { onServerClose: async () => Effect.runPromise(Scope.close(scope, Exit.void)) },
+  })
 }
 
 const MONACO_CHUNK = 'monaco'
@@ -85,34 +81,45 @@ function chunkSizeWarning(): Plugin {
 }
 
 export default defineConfig({
-  root: CLIENT_ROOT,
+  root: STUDIO,
   plugins: [
-    // File-based routes under src/studio/client/routes → routeTree.gen.ts (imported relatively).
+    // File-based routes under src/studio/routes → routeTree.gen.ts (imported relatively).
     tanstackRouter({
       target: 'react',
       autoCodeSplitting: true,
-      routesDirectory: path.join(CLIENT_ROOT, 'routes'),
-      generatedRouteTree: path.join(CLIENT_ROOT, 'routeTree.gen.ts'),
+      routesDirectory: path.join(STUDIO, 'routes'),
+      generatedRouteTree: path.join(STUDIO, 'routeTree.gen.ts'),
       quoteStyle: 'single',
       semicolons: false,
     }),
     tailwindcss(),
     react(),
-    studioApi(),
+    studio(),
     chunkSizeWarning(),
   ],
   build: {
     outDir: OUT_DIR,
     emptyOutDir: true,
+    assetsDir: 'static',
     // Monaco's own warning is replaced by the plugin below, which keeps it for every other chunk.
     chunkSizeWarningLimit: Number.POSITIVE_INFINITY,
     rolldownOptions: {
+      // There is no index.html: the page (src/studio/index.tsx) links these two by name.
+      input: {
+        main: path.join(STUDIO, 'main.tsx'),
+        style: path.join(STUDIO, 'styles.css'),
+      },
       output: {
+        entryFileNames: 'static/[name].js',
+        assetFileNames: 'static/[name][extname]',
         codeSplitting: {
           // The Monaco core in one chunk of a known name: the two editor pages load it, nothing
           // else does, and it cannot be cut further — its services register themselves in module
           // order, and split across chunks the editor fails to start (`serviceIds` of undefined).
           groups: [
+            // Every page imports this helper of Vite's, which would otherwise land in the Monaco
+            // chunk and have every page load it.
+            { name: 'preload-helper', test: /vite[\\/]preload-helper/u },
             { name: MONACO_CHUNK, test: /node_modules[\\/]monaco-editor[\\/]/u },
             { name: ER_CHART_CHUNK, test: /node_modules[\\/]er-chart[\\/]/u },
           ],
