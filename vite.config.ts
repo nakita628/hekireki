@@ -20,7 +20,7 @@ export default defineConfig({
     // Tailwind classes are sorted the way prettier-plugin-tailwindcss would, against the Studio
     // stylesheet (Tailwind v4 reads the theme from CSS). Only the root `fmt` block reaches oxfmt
     // in a workspace, so the option lives here rather than in packages/hekireki.
-    sortTailwindcss: { stylesheet: './packages/hekireki/src/studio/client/styles.css' },
+    sortTailwindcss: { stylesheet: './packages/hekireki/src/studio/styles.css' },
     // hono-takibi output in packages/hekireki (formatted by the generator itself; see its
     // hono-takibi.config.ts).
     ignorePatterns: [
@@ -37,11 +37,11 @@ export default defineConfig({
       'examples/drizzle-mysql/src/db/schema.ts',
       'examples/drizzle-postgresql/src/db/schema.ts',
       'packages/hekireki/docs/studio-api.md',
-      'packages/hekireki/src/studio/client/api/index.ts',
-      'packages/hekireki/src/studio/client/hooks/index.ts',
-      'packages/hekireki/src/studio/client/routeTree.gen.ts',
-      'packages/hekireki/src/studio/server/handlers/index.ts',
-      'packages/hekireki/src/studio/server/routes/index.ts',
+      'packages/hekireki/src/studio/api/handlers/index.ts',
+      'packages/hekireki/src/studio/api/routes/index.ts',
+      'packages/hekireki/src/studio/hooks/index.ts',
+      'packages/hekireki/src/studio/lib/client.ts',
+      'packages/hekireki/src/studio/routeTree.gen.ts',
     ],
   },
 })

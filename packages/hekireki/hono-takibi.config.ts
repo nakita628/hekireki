@@ -2,7 +2,7 @@ import { defineConfig } from 'hono-takibi'
 
 export default defineConfig({
   input: 'main.tsp',
-  output: 'src/studio/server/routes/index.ts',
+  output: 'src/studio/api/routes/index.ts',
   basePath: '/api',
   readonly: true,
   format: {
@@ -11,12 +11,12 @@ export default defineConfig({
     semi: false,
   },
   // The typed `hc` client of the app (`hc<typeof api>('/').api`): the hooks and the pages import
-  // it from here. An index.ts output is its own barrel, so the generator appends to no other.
+  // it from lib. The generator keeps the line that exports it in lib/index.ts.
   client: {
-    output: 'src/studio/client/api/index.ts',
+    output: 'src/studio/lib/client.ts',
   },
   'tanstack-query': {
-    output: 'src/studio/client/hooks/index.ts',
+    output: 'src/studio/hooks/index.ts',
   },
   template: {
     routeHandler: true,

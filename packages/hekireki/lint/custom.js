@@ -91,16 +91,18 @@ const CAMEL_CASE = /^[a-z][A-Za-z0-9]*$/u
 const UPPER_SNAKE = /^[A-Z][A-Z0-9_]*$/u
 const LAYER_SUFFIX = /(UseCase|Service|Domain)$/u
 
-const STUDIO_SERVER = /(^|[\\/])studio[\\/]server[\\/]/u
+// Studio's Node side: the API, the page that loads the client (index.tsx) and the listener
+// (start.ts). The rest of studio/ is the client.
+const STUDIO_SERVER = /(^|[\\/])studio[\\/](api[\\/]|(index|start)\.tsx?$)/u
+const STUDIO = /(^|[\\/])studio[\\/]/u
 const HANDLER_MODULE = /(^|[\\/])handlers[\\/](?!index\.)[^\\/]+\.tsx?$/u
 const ROUTE_IN_DOC = /`(GET|POST|PUT|PATCH|DELETE) \/[^`]*`/u
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
-const STUDIO_CLIENT = /(^|[\\/])studio[\\/]client[\\/]/u
 const CLIENT_LIB_IMPORT = /(^|\/)lib\/([\w-]+)\.js$/u
 const LAYER_DIRECTORY = /(^|[\\/])(usecases|services|domain)[\\/][^\\/]+\.tsx?$/u
 const LAYER_IMPORT = /^\.\.\/(usecases|services|domain)\/([\w-]+)\.js$/u
 const SIBLING_IMPORT = /^\.\/([\w-]+)\.js$/u
-const ROOT_LAYER_IMPORT = /^\.\/(usecases|services|domain)\/([\w-]+)\.js$/u
+const ROOT_LAYER_IMPORT = /^\.\/(?:api\/)?(usecases|services|domain)\/([\w-]+)\.js$/u
 const LAYER_SUFFIXES = { usecases: 'UseCase', services: 'Service', domain: 'Domain' }
 const NAMESPACE_ALLOWED = new Set(['zod', 'valibot'])
 
@@ -1080,8 +1082,8 @@ const plugin = {
       create(context) {
         const filename = filenameOf(context)
         if (TEST_FILE.test(filename)) return {}
-        const client = STUDIO_CLIENT.test(filename)
-        if (!client && !STUDIO_SERVER.test(filename)) return {}
+        if (!STUDIO.test(filename)) return {}
+        const client = !STUDIO_SERVER.test(filename)
         return {
           ImportDeclaration(node) {
             const source = node.source?.value

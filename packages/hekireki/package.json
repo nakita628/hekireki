@@ -106,15 +106,15 @@
     "./package.json": "./package.json"
   },
   "scripts": {
+    "dev": "vp dev -c vite.studio.config.ts",
     "build": "vp pack && vp build -c vite.studio.config.ts",
-    "check": "vp check && tsgo -p src/studio/client/tsconfig.json --noEmit",
+    "check": "vp check && tsgo -p src/studio/tsconfig.json --noEmit",
     "fix": "vp check --fix",
     "lint:tsp": "tsp compile . --no-emit --warn-as-error",
     "test": "vp test",
     "coverage": "vp test --coverage",
     "test:e2e": "pnpm build && playwright test",
     "readme:shots": "pnpm build && README_SHOTS=1 playwright test",
-    "studio:dev": "vp dev -c vite.studio.config.ts",
     "deps": "rm -rf node_modules && pnpm install",
     "studio:api": "hono-takibi",
     "studio:api:watch": "hono-takibi --watch"
@@ -159,6 +159,8 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.15",
     "@heroui/react": "^3.2.7",
+    "@hono/react-renderer": "^1.0.1",
+    "@hono/vite-dev-server": "^0.26.1",
     "@lezer/highlight": "^1.2.5",
     "@monaco-editor/react": "^4.7.0",
     "@playwright/test": "^1.64.1",

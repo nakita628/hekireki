@@ -19,6 +19,8 @@
     "allowUnusedLabels": false,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
+    // Studio's page is React, rendered by the server (src/studio/index.tsx).
+    "jsx": "react-jsx",
     "types": ["node"],
     "declaration": true,
     "moduleResolution": "bundler",
@@ -33,6 +35,16 @@
     }
   },
   "include": ["**/src/**/*"],
-  // The client is checked by its own build; everything else, tests included, is checked here.
-  "exclude": ["src/studio/client/**/*"]
+  // The client of Studio is checked by src/studio/tsconfig.json; everything else, tests included,
+  // is checked here.
+  "exclude": [
+    "src/studio/components/**/*",
+    "src/studio/features/**/*",
+    "src/studio/hooks/**/*",
+    "src/studio/lib/**/*",
+    "src/studio/routes/**/*",
+    "src/studio/main.tsx",
+    "src/studio/routeTree.gen.ts",
+    "src/studio/vite-env.d.ts"
+  ]
 }

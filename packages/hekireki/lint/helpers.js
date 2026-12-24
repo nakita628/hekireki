@@ -4,8 +4,7 @@ export const TEST_FILE = /\.test\.tsx?$/u
 /** A barrel module that only re-exports. */
 export const INDEX_FILE = /(^|[\\/])index\.tsx?$/u
 
-const SERVER_LAYER =
-  /(^|[\\/])studio[\\/]server[\\/](handlers|usecases|services|domain|errors)[\\/]/u
+const SERVER_LAYER = /(^|[\\/])studio[\\/]api[\\/](handlers|usecases|services|domain|errors)[\\/]/u
 
 /**
  * The linted file's path, on the current and the older rule-context API alike.
@@ -97,7 +96,7 @@ export function layerOf(filename) {
  *
  * @param filename - path of the file under lint (either `/` or `\` separators)
  * @param layer - handlers, usecases, services, domain or errors
- * @returns true for `studio/server/<layer>/<module>.ts`
+ * @returns true for `studio/api/<layer>/<module>.ts`
  */
 export function isLayerModule(filename, layer) {
   return layerOf(filename) === layer && !INDEX_FILE.test(filename) && !TEST_FILE.test(filename)

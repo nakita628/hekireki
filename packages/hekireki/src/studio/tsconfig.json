@@ -1,0 +1,32 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noPropertyAccessFromIndexSignature": true,
+    // A case falls through, a method overrides without `override`, a parameter goes unused (name
+    // it `_x` to say so), a side-effect import names a file that is not there, a line can never
+    // run, a label is never used: each is an error.
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "noUnusedParameters": true,
+    "noUncheckedSideEffectImports": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "paths": {
+      "@prisma/language-server/dist/*": ["../../node_modules/@prisma/language-server/dist/*"]
+    }
+  },
+  "include": ["./**/*"],
+  // What runs in Node is checked by the tsconfig of the package.
+  "exclude": ["api", "index.tsx", "index.test.ts", "start.ts", "start.test.ts", "dev.test.ts"]
+}

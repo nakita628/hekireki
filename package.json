@@ -21,6 +21,7 @@
     "coverage": "vp run --filter ./packages/hekireki coverage",
     "lang": "vp run hekireki#build && vp run --filter ./test test",
     "example": "vp run hekireki#build && vp run --filter ./example generate",
+    "dev": "vp run hekireki#dev",
     "studio": "vp run hekireki#build && hekireki studio --schema example/schema.prisma",
     "seed": "vp run hekireki#build && vp run --filter ./examples/sqlite seed"
   },
