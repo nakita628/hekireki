@@ -1,8 +1,7 @@
 import { Effect } from 'effect'
 
-import { isReadonlyArray } from '../../utils/guard/index.js'
-import { indexByName } from '../../utils/list/index.js'
-import { isForeignKeyField } from '../../utils/prisma/relation.js'
+import { isForeignKeyField } from '../../prisma/relations.js'
+import { indexByName, isReadonlyArray } from '../../utils/index.js'
 import type { LooseModelRule, RelationRule, SeedRow } from '../config.js'
 import { SeedGenerationError } from '../errors.js'
 import type { ResolvedSeedConfig } from '../options.js'

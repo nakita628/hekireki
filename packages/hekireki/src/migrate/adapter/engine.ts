@@ -8,7 +8,7 @@ import { Effect, Semaphore } from 'effect'
 import * as z from 'zod'
 
 import { readBytes } from '../../file/index.js'
-import { errorMessage } from '../../utils/error/index.js'
+import { errorMessage } from '../../utils/index.js'
 import { MigrateEngineError } from '../errors.js'
 
 /** The bindings of the engine, as `@prisma/schema-engine-wasm` declares them. */

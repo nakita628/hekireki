@@ -1,7 +1,7 @@
 import * as z from 'zod'
 
 import { READ_STATEMENT } from '../../constants/index.js'
-import { isObject } from '../../utils/guard/index.js'
+import { isObject } from '../../utils/index.js'
 
 // What a driver package hands back, turned into the shapes `Driver` answers with. Pure: the
 // result of a statement in, rows out. driver.ts runs the statement; this only reads its result,

@@ -1,24 +1,11 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import type { Dialect } from '../types/index.js'
-import { docBlockLines, stripAnnotations } from '../utils/annotation/index.js'
-import { tsString } from '../utils/literal/typescript.js'
-import { lowerFirst, makeSnakeCase } from '../utils/naming/case.js'
-import { constraintName } from '../utils/prisma/constraint.js'
-import { isAutoincrement, isFunctionDefault, takesWriteTime } from '../utils/prisma/default.js'
-import { enumsInUse, storedEnumValue } from '../utils/prisma/enum.js'
-import { INDEX_METHODS, indexPrefix, operatorClassName } from '../utils/prisma/indexes.js'
-import {
-  dbNameOf,
-  fieldColumns,
-  fieldNamesOf,
-  idFieldOf,
-  isScalarField,
-  relationFieldsOf,
-} from '../utils/prisma/model.js'
-import { hasNativeType } from '../utils/prisma/native-type.js'
-import type { SqlProvider } from '../utils/prisma/provider.js'
-import { dialectOf } from '../utils/prisma/provider.js'
+import { stripAnnotations } from '../annotation/index.js'
+import { constraintName } from '../prisma/constraint.js'
+import { isAutoincrement, isFunctionDefault, takesWriteTime } from '../prisma/default.js'
+import { enumsInUse, storedEnumValue } from '../prisma/enum.js'
+import { INDEX_METHODS, indexPrefix, operatorClassName } from '../prisma/indexes.js'
+import { hasNativeType } from '../prisma/native-type.js'
 import {
   backRelation,
   implicitJoinTables,
@@ -27,7 +14,21 @@ import {
   isImplicitManyToMany,
   isJoinSideA,
   referentialActions,
-} from '../utils/prisma/relation.js'
+} from '../prisma/relations.js'
+import type { Dialect, SqlProvider } from '../types/index.js'
+import {
+  dbNameOf,
+  dialectOf,
+  docBlockLines,
+  fieldColumns,
+  fieldNamesOf,
+  idFieldOf,
+  isScalarField,
+  lowerFirst,
+  makeSnakeCase,
+  relationFieldsOf,
+  tsString,
+} from '../utils/index.js'
 
 // A column with no native type is the one Prisma Migrate makes for the scalar: a Decimal is
 // `decimal(65,30)`, and a String on MySQL `varchar(191)`.

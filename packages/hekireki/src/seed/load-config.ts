@@ -5,8 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { Effect, FileSystem, Schema, SchemaIssue } from 'effect'
 
 import { exists, readFile, writeFile } from '../file/index.js'
-import { errorMessage, issueLine } from '../utils/error/index.js'
-import { isObject } from '../utils/guard/index.js'
+import { errorMessage, isObject, issueLines } from '../utils/index.js'
 import type { LooseFieldRule, SeedValue as ConfigSeedValue } from './config.js'
 import { SeedConfigError } from './errors.js'
 
@@ -231,7 +230,7 @@ export function loadSeedConfig(file: string) {
     }
     return yield* decodeConfig(exported).pipe(
       Effect.mapError((error) => {
-        const issues = formatIssues(error.issue).issues.map((issue) => issueLine(issue))
+        const issues = issueLines(formatIssues(error.issue).issues)
         return new SeedConfigError({
           message: `Invalid config in ${file}:\n   ${issues.join('\n   ')}`,
         })

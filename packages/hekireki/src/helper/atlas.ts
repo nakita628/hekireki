@@ -1,27 +1,25 @@
 import type { DMMF } from '@prisma/generator-helper'
 
+import { stripAnnotations } from '../annotation/index.js'
+import { isAutoincrement, isFunctionDefault } from '../prisma/default.js'
+import { storedEnumValue } from '../prisma/enum.js'
+import { indexPrefix } from '../prisma/indexes.js'
+import { hasNativeType } from '../prisma/native-type.js'
+import { implicitJoinTables, isForeignKeyField, referentialActions } from '../prisma/relations.js'
 import type { Dialect } from '../types/index.js'
-import { commentLines, stripAnnotations } from '../utils/annotation/index.js'
-import { indexByName, nonNull } from '../utils/list/index.js'
-import { doubleQuoted } from '../utils/literal/quoted.js'
-import { isAutoincrement, isFunctionDefault } from '../utils/prisma/default.js'
-import { storedEnumValue } from '../utils/prisma/enum.js'
-import { indexPrefix } from '../utils/prisma/indexes.js'
 import {
+  commentLines,
   dbNameOf,
+  doubleQuoted,
   fieldColumn,
   fieldColumns,
   fieldNamesOf,
   idFieldOf,
+  indexByName,
+  nonNull,
   scalarFieldsOf,
-} from '../utils/prisma/model.js'
-import { hasNativeType } from '../utils/prisma/native-type.js'
-import {
-  implicitJoinTables,
-  isForeignKeyField,
-  referentialActions,
-} from '../utils/prisma/relation.js'
-import { sqlString } from '../utils/sql/quote.js'
+  sqlString,
+} from '../utils/index.js'
 
 const REFERENTIAL_ACTION: { [k: string]: string } = {
   Cascade: 'CASCADE',

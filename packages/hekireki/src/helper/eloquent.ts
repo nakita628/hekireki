@@ -1,9 +1,6 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { docBlockLines, stripAnnotations } from '../utils/annotation/index.js'
-import { indexByName, nonNull } from '../utils/list/index.js'
-import { floatLiteral } from '../utils/literal/number.js'
-import { makePascalCase } from '../utils/naming/case.js'
+import { stripAnnotations } from '../annotation/index.js'
 import {
   dbGeneratedExpression,
   defaultFunction,
@@ -11,21 +8,26 @@ import {
   isNowDefault,
   isUlidDefault,
   uuidDefaultVersion,
-} from '../utils/prisma/default.js'
-import { primaryKeyFields } from '../utils/prisma/key.js'
+} from '../prisma/default.js'
+import { primaryKeyFields } from '../prisma/key.js'
+import type { RelationEnd } from '../prisma/relations.js'
+import { implicitRelationName, relationEnds } from '../prisma/relations.js'
 import {
   dbNameOf,
+  docBlockLines,
   fieldColumn,
   fieldColumns,
+  floatLiteral,
+  indexByName,
+  isIntegerType,
+  isPostgresFamily,
   isScalarField,
+  makePascalCase,
+  nonNull,
   relationFieldsOf,
   scalarFieldsOf,
   someField,
-} from '../utils/prisma/model.js'
-import { isPostgresFamily } from '../utils/prisma/provider.js'
-import type { RelationEnd } from '../utils/prisma/relation.js'
-import { implicitRelationName, relationEnds } from '../utils/prisma/relation.js'
-import { isIntegerType } from '../utils/prisma/scalar.js'
+} from '../utils/index.js'
 import { ELOQUENT_MODEL_METHODS } from './eloquent-model-methods.js'
 
 export function prismaTypeToEloquentCast(type: string) {

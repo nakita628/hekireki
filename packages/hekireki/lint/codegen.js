@@ -168,7 +168,7 @@ export const codegenRules = {
         context.report({
           node,
           message:
-            'Write a generated `/** */` comment with `docBlockLines(prose, indent)` from src/utils/annotation: it escapes a `*/` in the prose and keeps one line on one line.',
+            'Write a generated `/** */` comment with `docBlockLines(prose, indent)` from src/utils: it escapes a `*/` in the prose and keeps one line on one line.',
         })
       }
       return { Literal: check, TemplateLiteral: check }
@@ -319,7 +319,7 @@ export const codegenRules = {
           context.report({
             node,
             message:
-              'A helper imports nothing of src/generator: the generators are built from the helpers (utils -> helper -> generator -> core). Move what both need into the helper, or into the subject of src/utils it belongs to.',
+              'A helper imports nothing of src/generator: the generators are built from the helpers (utils and the leaves -> helper -> generator -> core). Move what both need into the helper, or into the leaf module it belongs to.',
           })
         },
       }

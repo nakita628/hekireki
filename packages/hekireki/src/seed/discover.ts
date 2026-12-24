@@ -9,8 +9,7 @@ import { adapterOf, makeAdapterArgs } from '../database/domain/adapter.js'
 import type { Dialect } from '../database/url.js'
 import { importFromProject } from '../file/index.js'
 import type { GeneratorBlock } from '../schema/index.js'
-import { errorMessage } from '../utils/error/index.js'
-import { isRecord } from '../utils/guard/index.js'
+import { errorMessage, isRecord } from '../utils/index.js'
 import { SeedDatabaseError } from './errors.js'
 
 /** The `prisma-client` (or legacy `prisma-client-js`) generator block of the schema, if any. */

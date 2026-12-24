@@ -1,29 +1,38 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { commentLines, isAnnotationLine, stripAnnotations } from '../utils/annotation/index.js'
-import { indexByName, nonNull } from '../utils/list/index.js'
-import { floatLiteral } from '../utils/literal/number.js'
-import { doubleQuoted } from '../utils/literal/quoted.js'
-import { makePascalCase, makeSnakeCase } from '../utils/naming/case.js'
-import { prismaConstraintName } from '../utils/prisma/constraint.js'
+import { isAnnotationLine, stripAnnotations } from '../annotation/index.js'
+import { prismaConstraintName } from '../prisma/constraint.js'
 import {
   isAutoincrement,
   isFunctionDefault,
   isNowDefault,
   isUlidDefault,
   uuidDefaultVersion,
-} from '../utils/prisma/default.js'
-import { primaryKeyFields } from '../utils/prisma/key.js'
-import { dbNameOf, fieldColumns, idFieldOf, relationFieldsOf } from '../utils/prisma/model.js'
-import type { RelationEnd } from '../utils/prisma/relation.js'
+} from '../prisma/default.js'
+import { primaryKeyFields } from '../prisma/key.js'
+import type { RelationEnd } from '../prisma/relations.js'
 import {
   backRelation,
   implicitRelationName,
   isForeignKeyField,
   referentialActions,
   relationEnds,
-} from '../utils/prisma/relation.js'
-import { isDateTime, isIntegerType } from '../utils/prisma/scalar.js'
+} from '../prisma/relations.js'
+import {
+  commentLines,
+  dbNameOf,
+  doubleQuoted,
+  fieldColumns,
+  floatLiteral,
+  idFieldOf,
+  indexByName,
+  isDateTime,
+  isIntegerType,
+  makePascalCase,
+  makeSnakeCase,
+  nonNull,
+  relationFieldsOf,
+} from '../utils/index.js'
 
 /**
  * The Ecto type of a scalar Prisma type. A DateTime and a Json are not of Ecto's own: a DateTime is

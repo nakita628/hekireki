@@ -3,8 +3,7 @@ import { Effect } from 'effect'
 
 import { emitRaw } from '../emit/index.js'
 import { atlasSchema } from '../generator/atlas.js'
-import { getString } from '../utils/prisma/config.js'
-import { activeProvider, isSqlProvider } from '../utils/prisma/provider.js'
+import { activeProvider, getString, isSqlProvider } from '../utils/index.js'
 import { GeneratorConfigError } from './errors.js'
 import { outputFile, requireOutput } from './output.js'
 

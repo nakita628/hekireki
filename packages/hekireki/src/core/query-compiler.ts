@@ -8,7 +8,7 @@ import * as z from 'zod'
 import type { Dialect } from '../database/url.js'
 import { planStatements } from '../generator/query-examples.js'
 import type { PlannedStatement, QueryExample } from '../generator/query-examples.js'
-import { isObject } from '../utils/guard/index.js'
+import { isObject } from '../utils/index.js'
 import { QueryCompilerError } from './errors.js'
 
 /** A query with the statements it sends, or, where the compiler refused it, why. */

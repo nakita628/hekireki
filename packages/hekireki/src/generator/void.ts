@@ -12,11 +12,11 @@ import {
   resolveExportNames,
 } from '../helper/drizzle.js'
 import type { ExternalTables } from '../helper/drizzle.js'
-import { partialIndexWhere } from '../utils/prisma/partial-index.js'
-import type { SqlProvider } from '../utils/prisma/provider.js'
-import { dialectOf } from '../utils/prisma/provider.js'
-import { relationMaps } from '../utils/prisma/schema-text.js'
-import type { PrismaBlock } from '../utils/prisma/schema-text.js'
+import { partialIndexWhere } from '../prisma/partial-index.js'
+import { relationMaps } from '../prisma/schema-text.js'
+import type { PrismaBlock } from '../prisma/schema-text.js'
+import type { SqlProvider } from '../types/index.js'
+import { dialectOf } from '../utils/index.js'
 
 /**
  * The `db/schema.ts` of a Void project: the datamodel's enums and tables, written with the

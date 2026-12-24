@@ -3,7 +3,7 @@ import * as z from 'zod'
 
 import type { ClientQuery } from '../generator/client-queries.js'
 import type { PlannedStatement } from '../generator/query-examples.js'
-import { errorMessage } from '../utils/error/index.js'
+import { errorMessage } from '../utils/index.js'
 import { QueryCompilerError } from './errors.js'
 
 /** A query with the statement the library builds for it, or, where it refused the query, why. */

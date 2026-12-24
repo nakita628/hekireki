@@ -4,7 +4,7 @@ import { Effect } from 'effect'
 import { emitMany } from '../emit/index.js'
 import { eloquentModelFiles } from '../generator/eloquent.js'
 import { eloquentProblems } from '../helper/eloquent.js'
-import { activeProvider } from '../utils/prisma/provider.js'
+import { activeProvider } from '../utils/index.js'
 import { refuseProblems } from './errors.js'
 import { requireOutput } from './output.js'
 

@@ -1,5 +1,5 @@
-import { docBlockLines, makeValidationExtractor } from '../utils/annotation/index.js'
-import { quotedList } from '../utils/literal/quoted.js'
+import { makeValidationExtractor } from '../annotation/index.js'
+import { docBlockLines, quotedList } from '../utils/index.js'
 import { schemaFromFields, validationSchemas } from './validation-schema.js'
 
 export function makeEffectInfer(modelName: string) {

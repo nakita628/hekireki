@@ -2,7 +2,7 @@ import { Effect, Option } from 'effect'
 import { analyze, explainStatement, planOf, splitStatements } from 'er-sql'
 import * as z from 'zod'
 
-import { indexByName } from '../../../utils/list/index.js'
+import { indexByName } from '../../../utils/index.js'
 import { SQL_ROW_LIMIT } from '../constants/index.js'
 import * as DatabaseErrorDomain from '../domain/index.js'
 import * as DefaultsDomain from '../domain/index.js'

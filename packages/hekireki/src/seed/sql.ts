@@ -1,9 +1,7 @@
 import { qualifiedName, quoteIdentifier, stringLiteral } from 'er-sql'
 
 import type { Dialect } from '../database/url.js'
-import { isReadonlyArray } from '../utils/guard/index.js'
-import { chunks } from '../utils/list/index.js'
-import { backslashQuoted } from '../utils/literal/quoted.js'
+import { backslashQuoted, chunks, isReadonlyArray } from '../utils/index.js'
 import type { SeedValue } from './config.js'
 import type { EnumMember, SeedTable, SeedTableRows } from './plan.js'
 

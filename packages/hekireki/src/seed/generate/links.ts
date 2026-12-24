@@ -1,7 +1,6 @@
 import { Effect } from 'effect'
 
-import { describeValue } from '../../utils/error/index.js'
-import { isReadonlyArray } from '../../utils/guard/index.js'
+import { describeValue, isReadonlyArray } from '../../utils/index.js'
 import type { SeedRow, SeedValue } from '../config.js'
 import { SeedGenerationError } from '../errors.js'
 import type { JoinSide, JoinTable } from '../plan.js'

@@ -1,7 +1,7 @@
 import { Effect } from 'effect'
 
-import { describeValue } from '../../utils/error/index.js'
-import { isForeignKeyField } from '../../utils/prisma/relation.js'
+import { isForeignKeyField } from '../../prisma/relations.js'
+import { describeValue } from '../../utils/index.js'
 import type { SeedRow, SeedValue } from '../config.js'
 import { SeedGenerationError } from '../errors.js'
 import type { ForeignKey, ModelTable } from '../plan.js'

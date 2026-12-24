@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 
-import { makeValidationExtractor } from '../utils/annotation/index.js'
+import { makeValidationExtractor } from '../annotation/index.js'
 import { validationSchemas } from './validation-schema.js'
 import {
   makeZodEnumExpression,

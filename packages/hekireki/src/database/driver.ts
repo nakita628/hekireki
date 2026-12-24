@@ -9,7 +9,7 @@ import * as z from 'zod'
 import { DISCONNECTED, NO_SQLITE, READ_STATEMENT } from '../constants/index.js'
 import { importFromProject, removePath } from '../file/index.js'
 import type { Dialect, UrlSource } from '../types/index.js'
-import { errorMessage } from '../utils/error/index.js'
+import { errorMessage } from '../utils/index.js'
 import {
   LibsqlResultSet,
   makeLibsqlQueryResult,

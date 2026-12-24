@@ -1,18 +1,13 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { commentLines, stripAnnotations } from '../utils/annotation/index.js'
-import { isReadonlyArray } from '../utils/guard/index.js'
-import { indexByName, nonNull } from '../utils/list/index.js'
-import { floatLiteral } from '../utils/literal/number.js'
-import { exprRef, typeRef } from '../utils/literal/placeholder.js'
-import { escapedText } from '../utils/literal/quoted.js'
-import { pascalCase } from '../utils/naming/case.js'
-import { pluralize } from '../utils/naming/humanizer.js'
-import { allocate } from '../utils/naming/unique.js'
-import { prismaConstraintName } from '../utils/prisma/constraint.js'
-import { parseDateTimeDefault, shift, sqlTimestamp } from '../utils/prisma/date-time.js'
-import { isFunctionDefault } from '../utils/prisma/default.js'
-import type { IndexInfo, PartialIndex } from '../utils/prisma/indexes.js'
+import { stripAnnotations } from '../annotation/index.js'
+import { exprRef, typeRef } from '../literal/placeholder.js'
+import { pluralize } from '../naming/humanizer.js'
+import { allocate } from '../naming/index.js'
+import { prismaConstraintName } from '../prisma/constraint.js'
+import { parseDateTimeDefault, shift, sqlTimestamp } from '../prisma/date-time.js'
+import { isFunctionDefault } from '../prisma/default.js'
+import type { IndexInfo, PartialIndex } from '../prisma/indexes.js'
 import {
   INDEX_METHODS,
   entityKey,
@@ -22,14 +17,26 @@ import {
   modelIndexes,
   operatorClassName,
   partialIndex,
-} from '../utils/prisma/indexes.js'
-import { dbNameOf, fieldNamesOf, scalarFieldsOf } from '../utils/prisma/model.js'
-import { hasNativeType, lengthArg } from '../utils/prisma/native-type.js'
-import { partialIndexWhere } from '../utils/prisma/partial-index.js'
-import type { ManyToMany } from '../utils/prisma/relation.js'
-import { backRelation, isForeignKeyField, manyToManyRelations } from '../utils/prisma/relation.js'
-import { prismaBlocks, relationMaps, viewNames } from '../utils/prisma/schema-text.js'
-import { sqlArray, sqlString } from '../utils/sql/quote.js'
+} from '../prisma/indexes.js'
+import { hasNativeType, lengthArg } from '../prisma/native-type.js'
+import { partialIndexWhere } from '../prisma/partial-index.js'
+import type { ManyToMany } from '../prisma/relations.js'
+import { backRelation, isForeignKeyField, manyToManyRelations } from '../prisma/relations.js'
+import { prismaBlocks, relationMaps, viewNames } from '../prisma/schema-text.js'
+import {
+  commentLines,
+  dbNameOf,
+  escapedText,
+  fieldNamesOf,
+  floatLiteral,
+  indexByName,
+  isReadonlyArray,
+  makeTypeName,
+  nonNull,
+  scalarFieldsOf,
+  sqlArray,
+  sqlString,
+} from '../utils/index.js'
 
 // Generated C# names a framework type through a placeholder, `\0T|System.DateTime\0` in a type
 // position or `\0E|...\0` in an expression. Only once a whole file is assembled is it known which
@@ -356,8 +363,8 @@ function planNames(
   // case: two files that differ only in case are one file on macOS and Windows.
   const types = allocate(
     [
-      ...models.map((m) => ({ key: `model:${m.name}`, candidate: pascalCase(m.name) })),
-      ...enums.map((e) => ({ key: `enum:${e.name}`, candidate: pascalCase(e.name) })),
+      ...models.map((m) => ({ key: `model:${m.name}`, candidate: makeTypeName(m.name) })),
+      ...enums.map((e) => ({ key: `enum:${e.name}`, candidate: makeTypeName(e.name) })),
       ...fileClasses.map(({ key, candidate }) => ({ key: `file:${key}`, candidate })),
     ],
     [options.context],
@@ -376,7 +383,7 @@ function planNames(
       models.map((model) => [
         model.name,
         allocate(
-          model.fields.map((f) => ({ key: f.name, candidate: pascalCase(f.name) })),
+          model.fields.map((f) => ({ key: f.name, candidate: makeTypeName(f.name) })),
           [classes.get(model.name) ?? model.name, ...OBJECT_MEMBERS],
           (name) => name,
         ),
@@ -386,7 +393,7 @@ function planNames(
       enums.map((e) => [
         e.name,
         allocate(
-          e.values.map((v) => ({ key: v.name, candidate: pascalCase(v.name) })),
+          e.values.map((v) => ({ key: v.name, candidate: makeTypeName(v.name) })),
           [],
           (name) => name,
         ),
@@ -1542,7 +1549,7 @@ export function planEfCore(
   ].map((key) => ({ key, candidate: key }))
   const enumClasses = enumConverters(preliminary).map((e) => ({
     key: `enum:${e.name}`,
-    candidate: `${pascalCase(e.name)}Converter`,
+    candidate: `${makeTypeName(e.name)}Converter`,
   }))
   return {
     ...schema,

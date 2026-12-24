@@ -19,7 +19,7 @@ import type { InferResponseType } from 'hono/client'
 import { useCallback, useMemo, useState } from 'react'
 import { LuPlay } from 'react-icons/lu'
 
-import { dbNameOf, scalarFieldsOf } from '../../../utils/prisma/model.js'
+import { dbNameOf, scalarFieldsOf } from '../../../utils/index.js'
 import { useDb, usePostDbExplain, usePostDbSql, useSchema } from '../../hooks/index.js'
 import type { dbClient } from '../../lib/index.js'
 import { useUiStore } from '../../lib/index.js'

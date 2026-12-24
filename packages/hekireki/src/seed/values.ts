@@ -6,8 +6,8 @@ import { customRandom, urlAlphabet } from 'nanoid'
 import { ulid } from 'ulidx'
 import { v4 as uuidV4, v7 as uuidV7 } from 'uuid'
 
-import { positiveInteger } from '../utils/literal/number.js'
-import { defaultFunction, isAutoincrement } from '../utils/prisma/default.js'
+import { defaultFunction, isAutoincrement } from '../prisma/default.js'
+import { positiveInteger } from '../utils/index.js'
 import type { LooseFieldRule, SeedRow, SeedValue } from './config.js'
 import type { EnumMember } from './plan.js'
 

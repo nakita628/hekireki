@@ -1,9 +1,8 @@
 import type { DMMF } from '@prisma/generator-helper'
 import { Effect } from 'effect'
 
-import { describeValue } from '../../utils/error/index.js'
-import { isReadonlyArray } from '../../utils/guard/index.js'
-import { isForeignKeyField } from '../../utils/prisma/relation.js'
+import { isForeignKeyField } from '../../prisma/relations.js'
+import { describeValue, isReadonlyArray } from '../../utils/index.js'
 import type { SeedRow } from '../config.js'
 import { SeedGenerationError } from '../errors.js'
 import type { ModelTable } from '../plan.js'

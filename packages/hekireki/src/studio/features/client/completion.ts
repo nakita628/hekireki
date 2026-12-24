@@ -1,5 +1,4 @@
-import { lowerFirst } from '../../../utils/naming/case.js'
-import { relationFieldsOf, scalarFieldsOf } from '../../../utils/prisma/model.js'
+import { lowerFirst, relationFieldsOf, scalarFieldsOf } from '../../../utils/index.js'
 // What completion offers when there are no types to ask: the keys each Prisma input type takes,
 // followed from the schema's models through the path of keys the cursor sits under.
 import type { CursorContext } from './cursor.js'

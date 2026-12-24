@@ -1,17 +1,24 @@
-// Rules that keep a reusable function in one place: src/utils, one subject to a directory.
+// Rules that keep a reusable function in one place, and written once.
 //
-// They read the sources, so there is no list to keep. A function exported from src/utils is known
-// the moment it is written there, and code elsewhere that says the same is reported with the name
-// to import; a function two other modules both hold is reported as one that belongs there.
-// lint/code-tree.js says when two pieces of code are the same.
+// The place is src/utils/index.ts for a function that needs nothing but its arguments, which is what
+// `one-utils-module`, `standalone-function` and `single-responsibility` hold it to. One that needs
+// more (a table, a package, Prisma's types, another function) is in the directory of its subject.
+//
+// `no-restated-util` and `no-duplicate-function` read the sources, so there is no list to keep. A
+// function exported from one of those places is known the moment it is written there, and code
+// elsewhere that says the same is reported with the name to import; a function two other modules
+// both hold is reported as one that belongs there. lint/code-tree.js says when two pieces of code
+// are the same.
 
 import path from 'node:path'
+import { runInNewContext } from 'node:vm'
 
 import {
   chainOf,
   childrenOf,
   digestOf,
   isFunction,
+  outsideNames,
   readModule,
   readProject,
   restates,
@@ -23,7 +30,11 @@ import { TEST_FILE, filenameOf } from './helpers.js'
 
 const PACKAGE = path.join(import.meta.dirname, '..')
 const SOURCES = path.join(PACKAGE, 'src')
-const UTILS = path.join(SOURCES, 'utils') + path.sep
+// The functions that need nothing.
+const UTILS = path.join(SOURCES, 'utils', 'index.ts')
+// The directories of those that need something, each named for its subject.
+const SUBJECTS = ['annotation', 'literal', 'naming', 'prisma', 'sql']
+const SUBJECT_NAMES = SUBJECTS.map((subject) => `src/${subject}`).join(', ')
 
 // The fewest words (names from outside, property names, literals, operators) that make code worth
 // a function: `x.dbName ?? x.name` has three. Shorter code is a call of a built-in or a projection
@@ -32,24 +43,10 @@ const MIN_WORDS = 3
 
 // `utils` as a directory or a module, anywhere on a path.
 const UTILS_NAME = /(^|\/)utils?(\/|\.tsx?$)/u
-// A module of one subject: src/utils/<subject>/<module>.ts.
-const UTILS_MODULE = /^src\/utils\/([a-z][a-z0-9-]*)\/([a-z][a-z0-9-]*)(\.test)?\.tsx?$/u
-// Names that say nothing about what is inside, which is `utils` again one level down.
-const NO_SUBJECT = new Set([
-  'common',
-  'function',
-  'functions',
-  'general',
-  'helper',
-  'helpers',
-  'lib',
-  'misc',
-  'other',
-  'shared',
-  'tools',
-  'util',
-  'utils',
-])
+const UTILS_MODULE = /^src\/utils\/index(\.test)?\.ts$/u
+
+// The names JavaScript itself has: a new context holds them, and nothing of Node's or a browser's.
+const LANGUAGE = new Set(runInNewContext('Object.getOwnPropertyNames(globalThis)'))
 
 /**
  * The path of a module as a person names it.
@@ -78,7 +75,7 @@ export function indexFunctions(functions) {
 }
 
 /**
- * The code in a module that says what one of `utils` does.
+ * The code in a module that says what a shared function does.
  *
  * @param program - the module's AST
  * @param module - the module, from `readModule`
@@ -133,14 +130,14 @@ export function twins(functions, others) {
 }
 
 // The package's sources, read by the first file under lint and kept for the rest of the run: the
-// functions src/utils exports, and those that are no-duplicate-function's to report.
+// functions that are there to be shared, and those that are no-duplicate-function's to report.
 const PROJECTS = new Map()
 
 function projectOf(directory) {
   if (!PROJECTS.has(directory)) {
     const { functions, moduleAt } = readProject(directory)
     const { utils = [], rest = [] } = Object.groupBy(functions, (one) =>
-      isUtil(one) ? 'utils' : 'rest',
+      isShared(one) ? 'utils' : 'rest',
     )
     PROJECTS.set(directory, { moduleAt, utils: indexFunctions(utils), rest: indexFunctions(rest) })
   }
@@ -155,51 +152,143 @@ function moduleOf(program, file, moduleAt) {
   return MODULES.get(program)
 }
 
-function isUtil(one) {
-  return one.isExported && one.file.startsWith(UTILS)
+function isShared(one) {
+  return (
+    one.isExported &&
+    (one.file === UTILS ||
+      SUBJECTS.some((subject) => one.file.startsWith(path.join(SOURCES, subject) + path.sep)))
+  )
+}
+
+// `flag: boolean` or `flag = false`.
+function isFlag(param) {
+  const { left: bound = param, right: preset } = param
+  return (
+    bound.typeAnnotation?.typeAnnotation.type === 'TSBooleanKeyword' ||
+    typeof preset?.value === 'boolean'
+  )
 }
 
 export const reuseRules = {
-  // Why: `utils` says where a reusable function goes and nothing about what it holds, so left to
-  //      itself it grows into the module everything imports and nobody can describe. There is one
-  //      `utils`, and in it a directory for each subject, whose name says what does not belong
-  //      there. A reader looks in one place, and finds the function by what it is about.
-  //   NG: src/utils/index.ts, src/utils/case.ts      // no subject
-  //   NG: src/utils/common/index.ts                  // a name that is `utils` again
-  //   NG: src/studio/lib/utils.ts                    // a second place to look
-  //   OK: src/utils/naming/case.ts
-  'utils-by-subject': {
-    meta: { docs: { description: 'reusable functions live in src/utils/<subject>/<module>.ts' } },
+  // Why: `utils` is one module, so there is one place to look for a function before writing it, and
+  //      one to add it to. A directory of them, or a second `utils`, is another place to look.
+  //   NG: src/utils/case.ts, src/utils/naming/case.ts, src/studio/lib/utils.ts
+  //   OK: src/utils/index.ts
+  'one-utils-module': {
+    meta: { docs: { description: '`utils` is the one module src/utils/index.ts' } },
     create(context) {
       // From the package, so a `utils` folder above the checkout is not counted.
       const file = shown(filenameOf(context))
-      if (!UTILS_NAME.test(file)) return {}
-      const names = UTILS_MODULE.exec(file)?.slice(1, 3) ?? ['utils']
-      if (!names.some((name) => NO_SUBJECT.has(name))) return {}
+      if (!UTILS_NAME.test(file) || UTILS_MODULE.test(file)) return {}
       return {
         Program(node) {
           context.report({
             node,
-            message:
-              'A reusable function goes in `src/utils/<subject>/<module>.ts`, the subject named for what it holds (naming, prisma, literal, list, ...). `src/utils` has no module of its own, no subject called `common` or `helpers`, and there is no other `utils`.',
+            message: `\`utils\` is one module, \`src/utils/index.ts\`: a function that needs nothing but its arguments goes there. One that needs more goes in the directory of its subject (${SUBJECT_NAMES}), or beside what calls it.`,
           })
         },
       }
     },
   },
 
-  // Why: a function in src/utils is worth having only while it is the one that is called. Written
-  //      out again elsewhere, a fix to one leaves the other as it was, and the next reader cannot
-  //      tell whether the two differ on purpose. src/utils is the list: whatever it exports is
-  //      looked for, whatever its parameters are called and however the text is put together.
+  // Why: a function of `utils` can be read, tested and moved by itself, and runs in Node and in the
+  //      browser alike, because it needs nothing but its arguments and the language. One that needs
+  //      more is easier to understand beside it.
+  //   NG: import type { DMMF } from '@prisma/generator-helper'
+  //   NG: const LIMITS = new Map([['mysql', 64]])
+  //   NG: export function issueText(issues) { return issueLines(issues).join('; ') }
+  //   NG: export function decoded(text) { return Buffer.from(text, 'base64') }
+  //   OK: export function lowerFirst(text) { return text.charAt(0).toLowerCase() + text.slice(1) }
+  'standalone-function': {
+    meta: { docs: { description: 'a function of utils needs nothing but its arguments' } },
+    create(context) {
+      if (TEST_FILE.test(filenameOf(context))) return {}
+      const instead = `A function that needs more than its arguments goes in the directory of its subject (${SUBJECT_NAMES}).`
+      return {
+        ExportNamedDeclaration({ declaration }) {
+          if (declaration?.type !== 'FunctionDeclaration') return
+          const { id } = declaration
+          for (const name of outsideNames(declaration)) {
+            // A function that calls itself is still one function.
+            if (name === id.name || LANGUAGE.has(name)) continue
+            context.report({
+              node: id,
+              message: `\`${id.name}\` needs \`${name}\`, which is neither an argument nor part of the language: write out here what it takes from it, or take that as an argument. ${instead}`,
+            })
+          }
+        },
+        // `Parameters<typeof other>`: the type of another function is one more thing to need.
+        TSTypeQuery(node) {
+          context.report({
+            node,
+            message: `\`utils\` takes no type from another declaration: write the type out. ${instead}`,
+          })
+        },
+        Program({ body }) {
+          for (const statement of body) {
+            if (
+              statement.type === 'ExportNamedDeclaration' &&
+              statement.declaration?.type === 'FunctionDeclaration'
+            ) {
+              continue
+            }
+            context.report({
+              node: statement,
+              message:
+                statement.type === 'ImportDeclaration'
+                  ? `\`utils\` imports nothing, not a type either. ${instead}`
+                  : `\`utils\` holds exported functions and nothing else. ${instead}`,
+            })
+          }
+        },
+      }
+    },
+  },
+
+  // Why: a function that does one thing can be named for it, and is what the next caller needs too.
+  //      A flag makes it do one thing or another, and says at the call neither which nor why; an
+  //      `And` in its name owns up to two. How long and how branched it may be is in vite.config.ts.
+  //   NG: export function getBool(value: unknown, fallback = false)
+  //   NG: export function trimAndLower(text: string)
+  //   OK: a function for each; a lone boolean, which is what the function is about
+  'single-responsibility': {
+    meta: { docs: { description: 'a function of utils does one thing' } },
+    create(context) {
+      return {
+        ExportNamedDeclaration({ declaration }) {
+          if (declaration?.type !== 'FunctionDeclaration') return
+          const { id, params } = declaration
+          const flag = params.length > 1 ? params.find((param) => isFlag(param)) : undefined
+          if (flag !== undefined) {
+            context.report({
+              node: flag,
+              message: `A flag makes \`${id.name}\` do one thing or another: write a function for each.`,
+            })
+          }
+          if (/[a-z\d]And[A-Z]/u.test(id.name)) {
+            context.report({
+              node: id,
+              message: `\`${id.name}\` does two things by its own name: write a function for each.`,
+            })
+          }
+        },
+      }
+    },
+  },
+
+  // Why: a shared function is worth having only while it is the one that is called. Written out
+  //      again elsewhere, a fix to one leaves the other as it was, and the next reader cannot tell
+  //      whether the two differ on purpose. Whatever `utils` and the subjects' directories export is
+  //      looked for, whatever its parameters are called and however the text is put together. Only
+  //      `utils` itself is left out: its functions stand alone, so one may say what another does.
   //   NG: const column = field.dbName ?? field.name
   //   NG: function lower(text) { return text.charAt(0).toLowerCase() + text.slice(1) }
   //   OK: const column = dbNameOf(field)
   'no-restated-util': {
-    meta: { docs: { description: 'a function of src/utils is called, not written again' } },
+    meta: { docs: { description: 'a shared function is called, not written again' } },
     create(context) {
       const file = filenameOf(context)
-      if (TEST_FILE.test(file)) return {}
+      if (TEST_FILE.test(file) || file === UTILS) return {}
       return {
         Program(program) {
           const { utils, moduleAt } = projectOf(SOURCES)
@@ -215,12 +304,12 @@ export const reuseRules = {
     },
   },
 
-  // Why: the second copy is where a function becomes a reusable one. Reported there, it moves to
-  //      src/utils while there are two of it; unreported, there are five, each a little different.
-  //      Two functions are one when they do the same with the same helpers: names, types and
-  //      layout aside.
+  // Why: the second copy is where a function becomes a reusable one. Reported there, it is shared
+  //      while there are two of it; unreported, there are five, each a little different. Two
+  //      functions are one when they do the same with the same helpers: names, types and layout
+  //      aside.
   //   NG: function isMoney(field) { … }     // in src/helper/django.ts and in src/helper/gorm.ts
-  //   OK: import { isMoney } from '../utils/prisma/native-type.js'   // in both
+  //   OK: import { isMoney } from '../prisma/native-type.js'   // in both
   'no-duplicate-function': {
     meta: { docs: { description: 'a function is written in one module' } },
     create(context) {
@@ -230,12 +319,22 @@ export const reuseRules = {
         Program(program) {
           const { rest, moduleAt } = projectOf(SOURCES)
           const { functions } = moduleOf(program, file, moduleAt)
-          // A function src/utils exports is no-restated-util's to report, at the other one.
-          const own = functions.filter((one) => !isUtil(one))
-          for (const { node, twin } of twins(own, rest)) {
+          // A shared function is no-restated-util's to report, at the other one. That rule leaves
+          // `utils` alone, so two of its functions that are the same are reported here.
+          const found =
+            file === UTILS
+              ? twins(functions, indexFunctions(functions))
+              : twins(
+                  functions.filter((one) => !isShared(one)),
+                  rest,
+                )
+          for (const { node, twin } of found) {
             context.report({
               node: node.id ?? node,
-              message: `${shown(twin.file)} holds this function too, as \`${twin.name}\`. Write it once and import it in both: in \`src/utils/<subject>\` when it only takes values and returns one, else in the directory both are in.`,
+              message:
+                twin.file === file
+                  ? `\`${twin.name}\` of this module is the same function: keep one.`
+                  : `${shown(twin.file)} holds this function too, as \`${twin.name}\`. Write it once and import it in both: from \`src/utils/index.ts\` when it needs nothing but its arguments, else from the directory of its subject, or the one both are in.`,
             })
           }
         },

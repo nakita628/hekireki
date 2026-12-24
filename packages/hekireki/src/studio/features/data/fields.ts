@@ -1,6 +1,6 @@
 import type { DataField, FieldInput } from 'er-data-react'
 
-import { scalarFieldsOf } from '../../../utils/prisma/model.js'
+import { scalarFieldsOf } from '../../../utils/index.js'
 
 type Field = {
   readonly name: string

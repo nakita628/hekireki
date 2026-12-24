@@ -1,7 +1,7 @@
 import type { Dialect } from '../../../database/url.js'
 import type { SeedValue } from '../../../seed/config.js'
 import { renderLiteral } from '../../../seed/sql.js'
-import { isObject } from '../../../utils/guard/index.js'
+import { isObject } from '../../../utils/index.js'
 import type { makeExpectedTables } from '../tables.js'
 
 /**

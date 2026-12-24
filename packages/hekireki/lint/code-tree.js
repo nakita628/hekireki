@@ -223,6 +223,21 @@ export function treeOf(node, resolve, around = []) {
 }
 
 /**
+ * The names a function reads from outside: not its parameters and locals, nor what its types name.
+ *
+ * @param fn - a function node
+ * @returns each name once
+ */
+export function outsideNames(fn) {
+  const names = new Set()
+  treeOf(fn, (name) => {
+    names.add(name)
+    return ['global', name]
+  })
+  return names
+}
+
+/**
  * How many words a piece of code is written with: names from outside, property names, literals and
  * operators. Its parameters and locals are not counted, they could be called anything.
  *

@@ -6,11 +6,10 @@ import {
   makeOpenApiPaths,
   makeOpenApiTable,
 } from '../helper/openapi.js'
-import { toYaml } from '../utils/literal/yaml.js'
-import { makeSnakeCase } from '../utils/naming/case.js'
-import { pluralize } from '../utils/naming/humanizer.js'
-import { allocate } from '../utils/naming/unique.js'
-import { dbNameOf } from '../utils/prisma/model.js'
+import { toYaml } from '../literal/yaml.js'
+import { pluralize } from '../naming/humanizer.js'
+import { allocate } from '../naming/index.js'
+import { dbNameOf, makeSnakeCase } from '../utils/index.js'
 
 /**
  * The OpenAPI 3.1 document Atlas's template writes for the database Prisma Migrate makes: `info`

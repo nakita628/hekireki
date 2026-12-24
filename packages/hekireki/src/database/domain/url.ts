@@ -5,7 +5,7 @@ import path from 'node:path'
 
 import { DIALECT_SCHEMES, LIBSQL_SCHEMES, SECRET_QUERY_PARAMETER } from '../../constants/index.js'
 import type { Dialect, UrlSource } from '../../types/index.js'
-import { dialectOrNull } from '../../utils/prisma/provider.js'
+import { dialectOrNull } from '../../utils/index.js'
 
 export type { Dialect, UrlSource } from '../../types/index.js'
 

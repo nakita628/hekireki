@@ -9,7 +9,7 @@ import {
   supportFile,
   tableFile,
 } from '../helper/exposed.js'
-import { nonNull } from '../utils/list/index.js'
+import { nonNull } from '../utils/index.js'
 
 export function exposedFiles(
   datamodel: {

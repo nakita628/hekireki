@@ -3,9 +3,9 @@ import { Effect } from 'effect'
 
 import { emitRaw } from '../emit/index.js'
 import { generateSingleFile } from '../generator/sqlalchemy.js'
-import { partialIndexWhere } from '../utils/prisma/partial-index.js'
-import { activeProvider } from '../utils/prisma/provider.js'
-import { prismaBlocks, relationMaps, viewNames } from '../utils/prisma/schema-text.js'
+import { partialIndexWhere } from '../prisma/partial-index.js'
+import { prismaBlocks, relationMaps, viewNames } from '../prisma/schema-text.js'
+import { activeProvider } from '../utils/index.js'
 import { outputFile, requireOutput } from './output.js'
 
 export function sqlalchemy(options: GeneratorOptions) {

@@ -2,7 +2,7 @@ import { Clock, Effect } from 'effect'
 import * as z from 'zod'
 
 import { fmt } from '../../../format/index.js'
-import { formatSql } from '../../../utils/sql/format.js'
+import { formatSql } from '../../../sql/index.js'
 import { CLIENT_ROW_LIMIT } from '../constants/index.js'
 import * as ClientDomain from '../domain/index.js'
 import { InvalidInputError } from '../errors/index.js'

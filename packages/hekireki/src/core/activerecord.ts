@@ -10,8 +10,7 @@ import {
   prismaDateTimeFiles,
 } from '../generator/activerecord.js'
 import { activeRecordLocaleFiles, activeRecordProblems } from '../helper/activerecord.js'
-import { getString } from '../utils/prisma/config.js'
-import { activeProvider } from '../utils/prisma/provider.js'
+import { activeProvider, getString } from '../utils/index.js'
 import { GeneratorConfigError, refuseProblems } from './errors.js'
 import { requireOutput } from './output.js'
 

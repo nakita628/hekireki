@@ -1,8 +1,7 @@
 import type { DMMF } from '@prisma/generator-helper'
 
 import { makeSchema } from '../studio/api/domain/schema.js'
-import { nonNull } from '../utils/list/index.js'
-import { dbNameOf, scalarFieldsOf } from '../utils/prisma/model.js'
+import { dbNameOf, nonNull, scalarFieldsOf } from '../utils/index.js'
 import type { PlannedStatement, QueryExample } from './query-examples.js'
 
 type Schema = ReturnType<typeof makeSchema>

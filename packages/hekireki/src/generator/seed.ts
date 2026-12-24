@@ -1,8 +1,8 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { tsString } from '../utils/literal/typescript.js'
-import { uniqueSets } from '../utils/prisma/key.js'
-import { isForeignKeyField } from '../utils/prisma/relation.js'
+import { uniqueSets } from '../prisma/key.js'
+import { isForeignKeyField } from '../prisma/relations.js'
+import { tsString } from '../utils/index.js'
 
 /** One field as a value (`kind: 'scalar'`) or as a type (`readonly kind: 'scalar'`). */
 function fieldEntry(field: DMMF.Field, declaration: boolean) {

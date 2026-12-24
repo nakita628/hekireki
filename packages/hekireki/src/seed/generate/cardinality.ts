@@ -1,8 +1,7 @@
 import type { DMMF } from '@prisma/generator-helper'
 import { Effect } from 'effect'
 
-import { describeValue } from '../../utils/error/index.js'
-import { indexByName } from '../../utils/list/index.js'
+import { describeValue, indexByName } from '../../utils/index.js'
 import type { RelationRule, SeedRow } from '../config.js'
 import { SeedGenerationError } from '../errors.js'
 import type { JoinTable, ModelTable } from '../plan.js'

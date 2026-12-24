@@ -9,12 +9,11 @@ import {
   makePaths,
   makeRowSchema,
 } from '../helper/zod-openapi-hono.js'
+import { toYaml } from '../literal/yaml.js'
+import { pluralize } from '../naming/humanizer.js'
+import { allocate } from '../naming/index.js'
 import type { AuthKind } from '../types/index.js'
-import { isRecord } from '../utils/guard/index.js'
-import { toYaml } from '../utils/literal/yaml.js'
-import { makeSnakeCase } from '../utils/naming/case.js'
-import { pluralize } from '../utils/naming/humanizer.js'
-import { allocate } from '../utils/naming/unique.js'
+import { isRecord, makeSnakeCase } from '../utils/index.js'
 
 /** The names a model's schemas take: `User`, `UserCreate`, `UserUpdate`, a number added on a clash. */
 function schemaNames(models: readonly DMMF.Model[]) {

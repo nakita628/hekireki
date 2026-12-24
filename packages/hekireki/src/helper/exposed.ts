@@ -1,18 +1,13 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { docBlockLines, stripAnnotations } from '../utils/annotation/index.js'
-import { isReadonlyArray } from '../utils/guard/index.js'
-import { indexByName, itemsNamed, nonNull } from '../utils/list/index.js'
-import { floatLiteral, zeroPadded } from '../utils/literal/number.js'
-import { exprRef, REF, typeRef } from '../utils/literal/placeholder.js'
-import { escapedText } from '../utils/literal/quoted.js'
-import { pascalCase, upperFirst } from '../utils/naming/case.js'
-import { allocate } from '../utils/naming/unique.js'
-import { prismaConstraintName } from '../utils/prisma/constraint.js'
-import { parseDateTimeDefault, shift, sqlTimestamp } from '../utils/prisma/date-time.js'
-import { isAutoincrement, isFunctionDefault } from '../utils/prisma/default.js'
-import { storedEnumValue } from '../utils/prisma/enum.js'
-import type { IndexInfo, PartialIndex } from '../utils/prisma/indexes.js'
+import { stripAnnotations } from '../annotation/index.js'
+import { REF, exprRef, typeRef } from '../literal/placeholder.js'
+import { allocate } from '../naming/index.js'
+import { prismaConstraintName } from '../prisma/constraint.js'
+import { parseDateTimeDefault, shift, sqlTimestamp } from '../prisma/date-time.js'
+import { isAutoincrement, isFunctionDefault } from '../prisma/default.js'
+import { storedEnumValue } from '../prisma/enum.js'
+import type { IndexInfo, PartialIndex } from '../prisma/indexes.js'
 import {
   INDEX_METHODS,
   entityKey,
@@ -21,12 +16,11 @@ import {
   modelIndexes,
   operatorClassName,
   partialIndex,
-} from '../utils/prisma/indexes.js'
-import { dbNameOf, fieldNamesOf, isScalarField, scalarFieldsOf } from '../utils/prisma/model.js'
-import { hasNativeType, lengthArg, nativeArgs } from '../utils/prisma/native-type.js'
-import { ATTRIBUTE_TOKEN, partialIndexWhere } from '../utils/prisma/partial-index.js'
-import type { ManyToMany } from '../utils/prisma/relation.js'
-import { backRelation, isForeignKeyField, manyToManyRelations } from '../utils/prisma/relation.js'
+} from '../prisma/indexes.js'
+import { hasNativeType, lengthArg, nativeArgs } from '../prisma/native-type.js'
+import { ATTRIBUTE_TOKEN, partialIndexWhere } from '../prisma/partial-index.js'
+import type { ManyToMany } from '../prisma/relations.js'
+import { backRelation, isForeignKeyField, manyToManyRelations } from '../prisma/relations.js'
 import {
   PRISMA_STRING,
   prismaBlocks,
@@ -34,9 +28,27 @@ import {
   relationMaps,
   relationMode,
   viewNames,
-} from '../utils/prisma/schema-text.js'
-import type { PrismaBlock } from '../utils/prisma/schema-text.js'
-import { quotedName, sqlArray, sqlString } from '../utils/sql/quote.js'
+} from '../prisma/schema-text.js'
+import type { PrismaBlock } from '../prisma/schema-text.js'
+import {
+  dbNameOf,
+  docBlockLines,
+  escapedText,
+  fieldNamesOf,
+  floatLiteral,
+  indexByName,
+  isReadonlyArray,
+  isScalarField,
+  itemsNamed,
+  makeTypeName,
+  nonNull,
+  quotedName,
+  scalarFieldsOf,
+  sqlArray,
+  sqlString,
+  upperFirst,
+  zeroPadded,
+} from '../utils/index.js'
 
 // Generated Kotlin names a class through a placeholder: `\0T|java.time.Instant\0` where a type is
 // expected, `\0E|...\0` where a class is the receiver of a call (`Instant.now()`), `\0F|...\0` for a
@@ -222,14 +234,14 @@ export function enumEntryName(name: string) {
 }
 
 /**
- * A type name made of any text: each run of letters and digits is a word, as `pascalCase` joins
+ * A type name made of any text: each run of letters and digits is a word, as `makeTypeName` joins
  * words split at underscores (`friends-of` → `FriendsOf`).
  *
  * @param name - A Prisma model, enum or relation name.
  * @returns A PascalCase identifier.
  */
 export function typeName(name: string) {
-  return pascalCase(name.replaceAll(/[^\p{L}\p{N}]+/gu, '_'))
+  return makeTypeName(name.replaceAll(/[^\p{L}\p{N}]+/gu, '_'))
 }
 
 /**

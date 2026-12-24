@@ -1,9 +1,14 @@
 import type { DMMF } from '@prisma/generator-helper'
 import * as z from 'zod'
 
-import { indexByName, itemsNamed } from '../utils/list/index.js'
-import { lowerFirst } from '../utils/naming/case.js'
-import { idFieldOf, isScalarField, relationFieldsOf } from '../utils/prisma/model.js'
+import {
+  idFieldOf,
+  indexByName,
+  isScalarField,
+  itemsNamed,
+  lowerFirst,
+  relationFieldsOf,
+} from '../utils/index.js'
 
 /**
  * One query of a model as the docs show it: the Prisma Client call, and the request the client

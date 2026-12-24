@@ -1,11 +1,8 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { commentLines, stripAnnotations } from '../utils/annotation/index.js'
-import { indexByName, isSameList } from '../utils/list/index.js'
-import { backslashQuoted } from '../utils/literal/quoted.js'
-import { upperFirst } from '../utils/naming/case.js'
-import { allocate } from '../utils/naming/unique.js'
-import { constraintName } from '../utils/prisma/constraint.js'
+import { stripAnnotations } from '../annotation/index.js'
+import { allocate } from '../naming/index.js'
+import { constraintName } from '../prisma/constraint.js'
 import {
   dbGeneratedExpression,
   defaultFunction,
@@ -14,33 +11,39 @@ import {
   isNowDefault,
   isSequenceDefault,
   takesWriteTime,
-} from '../utils/prisma/default.js'
-import { storedDefault } from '../utils/prisma/enum.js'
-import { INDEX_METHODS, indexPrefix, operatorClassName } from '../utils/prisma/indexes.js'
-import { primaryKeyFields } from '../utils/prisma/key.js'
-import {
-  dbNameOf,
-  fieldNamesOf,
-  idFieldOf,
-  relationFieldsOf,
-  scalarFieldsOf,
-  someField,
-} from '../utils/prisma/model.js'
+} from '../prisma/default.js'
+import { storedDefault } from '../prisma/enum.js'
+import { INDEX_METHODS, indexPrefix, operatorClassName } from '../prisma/indexes.js'
+import { primaryKeyFields } from '../prisma/key.js'
 import {
   hasNativeType,
   isBitBoolean,
   isMoney,
   isPlainJson,
   nativeArgs,
-} from '../utils/prisma/native-type.js'
-import { isPostgresFamily } from '../utils/prisma/provider.js'
+} from '../prisma/native-type.js'
 import {
   implicitJoinTables,
   implicitRelationName,
   referentialActions,
   relationEnds,
-} from '../utils/prisma/relation.js'
-import { isDateTime, isIntegerType } from '../utils/prisma/scalar.js'
+} from '../prisma/relations.js'
+import {
+  backslashQuoted,
+  commentLines,
+  dbNameOf,
+  fieldNamesOf,
+  idFieldOf,
+  indexByName,
+  isDateTime,
+  isIntegerType,
+  isPostgresFamily,
+  isSameList,
+  relationFieldsOf,
+  scalarFieldsOf,
+  someField,
+  upperFirst,
+} from '../utils/index.js'
 
 const PRISMA_TO_GO: { [k: string]: string } = {
   String: 'string',

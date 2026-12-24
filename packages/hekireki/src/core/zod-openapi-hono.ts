@@ -17,9 +17,7 @@ import {
   zodOpenapiHonoYaml,
 } from '../generator/zod-openapi-hono.js'
 import type { AuthKind } from '../types/index.js'
-import { errorMessage } from '../utils/error/index.js'
-import { quotedList } from '../utils/literal/quoted.js'
-import { getString } from '../utils/prisma/config.js'
+import { errorMessage, getString, quotedList } from '../utils/index.js'
 import { GeneratorConfigError, HonoTakibiError } from './errors.js'
 import { requireOutput } from './output.js'
 

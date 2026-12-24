@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vite-plus/test'
 import { readModule } from './code-tree.js'
 import { indexFunctions, restatements, twins } from './reuse.js'
 
-// What a small project keeps in src/utils.
+// What a small project keeps to be shared.
 const UTILS = `
 export function dbNameOf(item: { readonly name: string; readonly dbName?: string | null }) {
   return item.dbName ?? item.name
@@ -29,7 +29,7 @@ function read(file: string, code: string, moduleAt?: Parameters<typeof readModul
   return { program, module: readModule(program, file, moduleAt) }
 }
 
-const utils = indexFunctions(read('/src/utils/text/index.ts', UTILS).module.functions)
+const utils = indexFunctions(read('/src/utils/index.ts', UTILS).module.functions)
 
 describe('restatements', () => {
   it.each([
@@ -92,10 +92,10 @@ const columns = fields.map((f) => f.dbName ?? f.name)
     expect(restatements(program, module, utils)).toStrictEqual([])
   })
 
-  it('says nothing of the util itself, and finds it in another util', () => {
-    const own = read('/src/utils/text/index.ts', UTILS)
+  it('says nothing of the function itself, and finds it in another shared one', () => {
+    const own = read('/src/utils/index.ts', UTILS)
     const code = 'export function columnOf(field) { return `"${field.dbName ?? field.name}"` }'
-    const other = read('/src/utils/sql/quote.ts', code)
+    const other = read('/src/sql/quote.ts', code)
     expect(restatements(own.program, own.module, utils)).toStrictEqual([])
     expect(
       restatements(other.program, other.module, utils).map(({ util }) => util.name),

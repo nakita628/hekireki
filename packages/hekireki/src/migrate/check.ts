@@ -10,9 +10,7 @@ import { parseSchema, readSchemaFiles, schemaText } from '../schema/index.js'
 import type { SchemaFile } from '../schema/index.js'
 import { readConfigUrl } from '../seed/load-config.js'
 import { withTypeScriptImports } from '../seed/resolve.js'
-import { issueList } from '../utils/error/index.js'
-import { nonNull } from '../utils/list/index.js'
-import { dialectOrNull } from '../utils/prisma/provider.js'
+import { dialectOrNull, issueLines, nonNull } from '../utils/index.js'
 import { DECISIONS_FILE, readDecisions } from './adapter/decisions-file.js'
 import { introspectDatabase } from './adapter/introspect.js'
 import { adviseChecks, storedValues } from './domain/advice.js'
@@ -145,7 +143,7 @@ export function checkOpened(input: {
     const result = Decisions.safeParse(input.decisions)
     if (!result.success) {
       return yield* new MigrateConfigError({
-        message: `The decisions in ${input.decisionsPath} do not read: ${issueList(result.error.issues)}`,
+        message: `The decisions in ${input.decisionsPath} do not read: ${issueLines(result.error.issues).join('; ')}`,
       })
     }
     const decisions = result.data

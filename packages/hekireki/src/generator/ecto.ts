@@ -10,7 +10,7 @@ import {
   hasInetField,
   hasJsonField,
 } from '../helper/ecto.js'
-import { makeSnakeCase } from '../utils/naming/case.js'
+import { makeSnakeCase } from '../utils/index.js'
 
 export function ectoSchemaFiles(
   models: readonly DMMF.Model[],

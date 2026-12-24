@@ -1,5 +1,5 @@
-import { docBlockLines, extractObjectType, stripAnnotations } from '../utils/annotation/index.js'
-import { scalarFieldsOf } from '../utils/prisma/model.js'
+import { extractObjectType, stripAnnotations } from '../annotation/index.js'
+import { docBlockLines, scalarFieldsOf } from '../utils/index.js'
 
 export function makePropertiesGenerator(
   libraryPrefix: string,

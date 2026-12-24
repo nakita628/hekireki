@@ -3,7 +3,7 @@ import { Effect } from 'effect'
 
 import { emit } from '../emit/index.js'
 import { kyselySchema } from '../generator/kysely.js'
-import { activeProvider } from '../utils/prisma/provider.js'
+import { activeProvider } from '../utils/index.js'
 import { outputFile, requireOutput } from './output.js'
 
 export function kysely(options: GeneratorOptions) {

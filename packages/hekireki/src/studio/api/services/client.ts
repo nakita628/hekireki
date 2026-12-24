@@ -8,8 +8,7 @@ import { parseSchema } from '../../../schema/index.js'
 import type { SchemaFile } from '../../../schema/index.js'
 import { discoverClient } from '../../../seed/discover.js'
 import { withTypeScriptImports } from '../../../seed/resolve.js'
-import { errorMessage } from '../../../utils/error/index.js'
-import { hasMethods, isObject } from '../../../utils/guard/index.js'
+import { errorMessage, hasMethods, isObject } from '../../../utils/index.js'
 import { ClientQueryError, ClientUnavailableError } from '../errors/index.js'
 
 /** What Prisma Client reports for each statement it sends, once `log` asks for query events. */

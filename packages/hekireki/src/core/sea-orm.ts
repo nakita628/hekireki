@@ -3,9 +3,8 @@ import { Effect } from 'effect'
 
 import { emitMany } from '../emit/index.js'
 import { seaOrmFiles } from '../generator/sea-orm.js'
-import { getString } from '../utils/prisma/config.js'
-import { activeProvider } from '../utils/prisma/provider.js'
-import { prismaBlocks, relationMaps, viewNames } from '../utils/prisma/schema-text.js'
+import { prismaBlocks, relationMaps, viewNames } from '../prisma/schema-text.js'
+import { activeProvider, getString } from '../utils/index.js'
 import { GeneratorConfigError } from './errors.js'
 import { requireOutput } from './output.js'
 

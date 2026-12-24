@@ -59,10 +59,10 @@ const RAW_REQUEST_READERS = new Set([
 const DOMAIN_ALLOWED = [
   /^zod(\/.*)?$/u,
   /^acorn$/u,
-  // The SQL words (`quoteIdentifier`, `splitStatements`): pure.
+  // The SQL words (`quoteIdentifier`, `splitStatements`) that were `src/sql`: pure, and a package now.
   /^er-sql$/u,
   /^\.\/[^/]+$/u,
-  /^(\.\.\/)+(types|utils)(\/[\w-]+)*(\.js)?$/u,
+  /^(\.\.\/)+(types|utils|annotation|literal|naming|prisma|sql)(\/[\w-]+)?(\.js)?$/u,
 ]
 
 // `import type` / `export type` carry no behaviour, so no layer rule counts them.
@@ -202,7 +202,7 @@ export const layerRules = {
     meta: {
       docs: {
         description:
-          'domain may import only zod, acorn, er-sql, other domain modules, src/utils and types',
+          "domain may import only zod, acorn, er-sql, other domain modules, the package's pure modules and types",
       },
     },
     create(context) {
@@ -214,7 +214,7 @@ export const layerRules = {
           if (DOMAIN_ALLOWED.some((pattern) => pattern.test(source))) return
           context.report({
             node: node.source,
-            message: `Domain may import only zod, acorn, er-sql, other domain modules, the shared types and src/utils, not \`${source}\`. Anything that talks to the outside world belongs in a service; the usecase passes the result in as a value. \`import type\` is fine.`,
+            message: `Domain may import only zod, acorn, er-sql, other domain modules and the package's pure modules (types, utils, annotation, literal, naming, prisma, sql), not \`${source}\`. Anything that talks to the outside world belongs in a service; the usecase passes the result in as a value. \`import type\` is fine.`,
           })
         }),
         ImportExpression(node) {
@@ -325,9 +325,9 @@ export const layerRules = {
     },
   },
 
-  // Why: a pure module, in a domain layer or in src/utils, is the part a test can hold without a
-  //      database or a file. Each has its own test beside it, so a decision added there is tested
-  //      where it is.
+  // Why: a pure module, in a domain layer, in src/utils or in a leaf, is the part a test can hold
+  //      without a database or a file. Each has its own test beside it, so a decision added there
+  //      is tested where it is.
   //   NG: domain/plan.ts with no domain/plan.test.ts
   //   OK: domain/plan.ts and domain/plan.test.ts; a barrel (`export … from` and nothing else)
   //       needs none

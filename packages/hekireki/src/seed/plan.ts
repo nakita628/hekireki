@@ -1,12 +1,11 @@
 import type { DMMF } from '@prisma/generator-helper'
 import { Effect } from 'effect'
 
-import { indexByName } from '../utils/list/index.js'
-import { defaultFunction, isAutoincrement } from '../utils/prisma/default.js'
-import { enumMembers } from '../utils/prisma/enum.js'
-import { uniqueSets } from '../utils/prisma/key.js'
-import { dbNameOf, idFieldOf, isScalarField } from '../utils/prisma/model.js'
-import { isForeignKeyField, manyToManyRelations } from '../utils/prisma/relation.js'
+import { defaultFunction, isAutoincrement } from '../prisma/default.js'
+import { enumMembers } from '../prisma/enum.js'
+import { uniqueSets } from '../prisma/key.js'
+import { isForeignKeyField, manyToManyRelations } from '../prisma/relations.js'
+import { dbNameOf, idFieldOf, indexByName, isScalarField } from '../utils/index.js'
 import type { SeedRow } from './config.js'
 import { SeedGenerationError } from './errors.js'
 

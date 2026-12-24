@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import { indexByName } from '../../../utils/list/index.js'
+import { indexByName } from '../../../utils/index.js'
 
 const MakeClientTouchedInput = z
   .object({

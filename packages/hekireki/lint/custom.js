@@ -64,8 +64,8 @@
 //                                   other namespace import stays banned (zod/valibot aside)
 // layers.js (the Studio server's layers), failures.js, docs.js and performance.js hold the rest;
 // codegen.js holds the generators' rules: `///` comments, purity, the helper -> generator
-// direction, and options against the README; reuse.js holds src/utils: where a reusable function
-// goes, and that it is written once.
+// direction, and options against the README; reuse.js holds src/utils/index.ts: what a function
+// has to be to go there, and that a reusable one is written once.
 //
 // Tests are exempt from the structural rules (effect-gen-return, function-declaration, no-let,
 // no-mutation, no-pass-through): a test arranges and asserts imperatively when that is the clearest way to spell

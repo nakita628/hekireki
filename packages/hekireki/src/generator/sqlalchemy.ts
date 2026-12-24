@@ -8,8 +8,8 @@ import {
   generateModelBody,
 } from '../helper/sqlalchemy.js'
 import type { SqlIndex } from '../helper/sqlalchemy.js'
-import { indexByName } from '../utils/list/index.js'
-import { withPlainUniques } from '../utils/prisma/partial-index.js'
+import { withPlainUniques } from '../prisma/partial-index.js'
+import { indexByName } from '../utils/index.js'
 
 // An index with its condition, if it is partial.
 function withWhere(index: DMMF.Index, where: string | undefined): SqlIndex {

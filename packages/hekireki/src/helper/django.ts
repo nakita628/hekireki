@@ -2,17 +2,9 @@ import { createHash } from 'node:crypto'
 
 import type { DMMF } from '@prisma/generator-helper'
 
-import { stripAnnotations } from '../utils/annotation/index.js'
-import { isObject, isRecord } from '../utils/guard/index.js'
-import { indexByName, nonNull } from '../utils/list/index.js'
-import {
-  PYTHON_KEYWORDS,
-  jsonToPythonLiteral,
-  pythonDocstringLines,
-} from '../utils/literal/python.js'
-import { doubleQuoted } from '../utils/literal/quoted.js'
-import { makePascalCase, makeSnakeCase } from '../utils/naming/case.js'
-import { constraintName } from '../utils/prisma/constraint.js'
+import { stripAnnotations } from '../annotation/index.js'
+import { PYTHON_KEYWORDS, jsonToPythonLiteral, pythonDocstringLines } from '../literal/python.js'
+import { constraintName } from '../prisma/constraint.js'
 import {
   cuidDefaultVersion,
   dbGeneratedExpression,
@@ -24,21 +16,33 @@ import {
   nanoidDefault,
   takesWriteTime,
   uuidDefaultVersion,
-} from '../utils/prisma/default.js'
-import { operatorClassName } from '../utils/prisma/indexes.js'
-import { primaryKeyFields } from '../utils/prisma/key.js'
-import { dbNameOf, fieldNamesOf, scalarFieldsOf, someField } from '../utils/prisma/model.js'
+} from '../prisma/default.js'
+import { operatorClassName } from '../prisma/indexes.js'
+import { primaryKeyFields } from '../prisma/key.js'
 import {
   hasNativeType,
   isBitBoolean,
   isMoney,
   isPlainJson,
   nativeArgs,
-} from '../utils/prisma/native-type.js'
-import { isPostgresFamily } from '../utils/prisma/provider.js'
-import { backRelation, implicitJoinTables } from '../utils/prisma/relation.js'
-import { isIntegerType } from '../utils/prisma/scalar.js'
-import { quotedName } from '../utils/sql/quote.js'
+} from '../prisma/native-type.js'
+import { backRelation, implicitJoinTables } from '../prisma/relations.js'
+import {
+  dbNameOf,
+  doubleQuoted,
+  fieldNamesOf,
+  indexByName,
+  isIntegerType,
+  isObject,
+  isPostgresFamily,
+  isRecord,
+  makePascalCase,
+  makeSnakeCase,
+  nonNull,
+  quotedName,
+  scalarFieldsOf,
+  someField,
+} from '../utils/index.js'
 
 const PRISMA_TO_DJANGO: { [k: string]: string } = {
   String: 'TextField',

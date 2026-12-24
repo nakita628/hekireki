@@ -12,10 +12,10 @@ import {
   resolveNames,
 } from '../helper/django.js'
 import { enumSchemas } from '../helper/exposed.js'
-import { indexByName } from '../utils/list/index.js'
-import { primaryKeyFields } from '../utils/prisma/key.js'
-import { partialIndexWhere, withPlainUniques } from '../utils/prisma/partial-index.js'
-import { prismaBlocks, viewNames } from '../utils/prisma/schema-text.js'
+import { primaryKeyFields } from '../prisma/key.js'
+import { partialIndexWhere, withPlainUniques } from '../prisma/partial-index.js'
+import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
+import { indexByName } from '../utils/index.js'
 
 export function djangoCode(
   schemaModels: readonly DMMF.Model[],

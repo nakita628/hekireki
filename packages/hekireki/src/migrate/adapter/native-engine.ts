@@ -9,7 +9,7 @@ import * as z from 'zod'
 
 import { environmentVariable } from '../../database/url.js'
 import { entryNames, isThere } from '../../file/index.js'
-import { isObject } from '../../utils/guard/index.js'
+import { isObject } from '../../utils/index.js'
 import type { Engine } from './engine.js'
 
 // Prisma's schema engine as `prisma migrate` runs it: the native binary `@prisma/engines` installs,

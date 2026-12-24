@@ -1,9 +1,8 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { makeValidationExtractor, stripAnnotations } from '../utils/annotation/index.js'
-import { nonNull } from '../utils/list/index.js'
-import { PYTHON_KEYWORDS, pythonDocstringLines } from '../utils/literal/python.js'
-import { makePascalCase } from '../utils/naming/case.js'
+import { makeValidationExtractor, stripAnnotations } from '../annotation/index.js'
+import { PYTHON_KEYWORDS, pythonDocstringLines } from '../literal/python.js'
+import { makePascalCase, nonNull } from '../utils/index.js'
 
 const PRISMA_TO_PYDANTIC: { [k: string]: string } = {
   String: 'str',

@@ -6,8 +6,8 @@ import {
   makeAtlasSchemas,
   makeAtlasTable,
 } from '../helper/atlas.js'
-import type { SqlProvider } from '../utils/prisma/provider.js'
-import { dialectOf } from '../utils/prisma/provider.js'
+import type { SqlProvider } from '../types/index.js'
+import { dialectOf } from '../utils/index.js'
 
 export function atlasSchema(
   datamodel: DMMF.Datamodel,

@@ -9,8 +9,7 @@ import * as z from 'zod'
 import { parseSchema, readConfig } from '../../../schema/index.js'
 import type { SchemaFile } from '../../../schema/index.js'
 import { clientSource } from '../../../seed/discover.js'
-import { errorMessage } from '../../../utils/error/index.js'
-import { hasMethods } from '../../../utils/guard/index.js'
+import { errorMessage, hasMethods } from '../../../utils/index.js'
 import { ClientUnavailableError } from '../errors/index.js'
 
 const NO_SERVICE =

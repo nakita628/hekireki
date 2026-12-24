@@ -1,19 +1,27 @@
 import type { DMMF } from '@prisma/generator-helper'
 
+import { stripAnnotations } from '../annotation/index.js'
+import { allocate } from '../naming/index.js'
+import { constraintName } from '../prisma/constraint.js'
+import { isAutoincrement, isFunctionDefault, takesWriteTime } from '../prisma/default.js'
+import { storedDefault } from '../prisma/enum.js'
+import { primaryKeyFields } from '../prisma/key.js'
+import { hasNativeType, nativeArgs } from '../prisma/native-type.js'
+import { implicitRelationName, referentialActions, relationEnds } from '../prisma/relations.js'
 import type { Dialect } from '../types/index.js'
-import { commentLines, stripAnnotations } from '../utils/annotation/index.js'
-import { compareCodeUnits } from '../utils/list/index.js'
-import { doubleQuoted } from '../utils/literal/quoted.js'
-import { makePascalCase, makeSnakeCase, upperFirst } from '../utils/naming/case.js'
-import { allocate } from '../utils/naming/unique.js'
-import { constraintName } from '../utils/prisma/constraint.js'
-import { isAutoincrement, isFunctionDefault, takesWriteTime } from '../utils/prisma/default.js'
-import { storedDefault } from '../utils/prisma/enum.js'
-import { primaryKeyFields } from '../utils/prisma/key.js'
-import { dbNameOf, idFieldOf, scalarFieldsOf } from '../utils/prisma/model.js'
-import { hasNativeType, nativeArgs } from '../utils/prisma/native-type.js'
-import { dialectOrNull, isPostgresFamily } from '../utils/prisma/provider.js'
-import { implicitRelationName, referentialActions, relationEnds } from '../utils/prisma/relation.js'
+import {
+  commentLines,
+  compareCodeUnits,
+  dbNameOf,
+  dialectOrNull,
+  doubleQuoted,
+  idFieldOf,
+  isPostgresFamily,
+  makePascalCase,
+  makeSnakeCase,
+  scalarFieldsOf,
+  upperFirst,
+} from '../utils/index.js'
 
 const PRISMA_TO_RUST: { [k: string]: string } = {
   String: 'String',

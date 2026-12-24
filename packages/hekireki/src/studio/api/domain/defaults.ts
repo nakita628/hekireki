@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import { positiveInteger } from '../../../utils/literal/number.js'
+import { positiveInteger } from '../../../utils/index.js'
 
 const MakeGeneratedFieldsInput = z
   .object({

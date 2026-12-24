@@ -1,7 +1,7 @@
 import { getDMMF } from '@prisma/get-dmmf'
 import { describe, expect, it } from 'vite-plus/test'
 
-import { prismaBlocks, viewNames } from '../utils/prisma/schema-text.js'
+import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
 import {
   drizzleQueries,
   drizzleSqlModule,

@@ -1,11 +1,16 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { indexByName } from '../../utils/list/index.js'
-import { defaultFunction } from '../../utils/prisma/default.js'
-import { enumMembers } from '../../utils/prisma/enum.js'
-import { uniqueSets } from '../../utils/prisma/key.js'
-import { dbNameOf, fieldColumns, idFieldOf, scalarFieldsOf } from '../../utils/prisma/model.js'
-import { isForeignKeyField, manyToManyRelations } from '../../utils/prisma/relation.js'
+import { defaultFunction } from '../../prisma/default.js'
+import { enumMembers } from '../../prisma/enum.js'
+import { uniqueSets } from '../../prisma/key.js'
+import { isForeignKeyField, manyToManyRelations } from '../../prisma/relations.js'
+import {
+  dbNameOf,
+  fieldColumns,
+  idFieldOf,
+  indexByName,
+  scalarFieldsOf,
+} from '../../utils/index.js'
 
 /** The `@default(...)` functions Prisma Client fills in: the column itself has no default. */
 const CLIENT_DEFAULTS = new Set(['uuid', 'cuid', 'nanoid', 'ulid'])

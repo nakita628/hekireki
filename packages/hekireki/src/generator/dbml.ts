@@ -3,8 +3,8 @@ import { renderPng, renderSvg } from 'er-chart'
 import type { DiagramTheme, WireStyle } from 'er-chart'
 
 import { annotatedDbmlRefs, makeEnums, makeRelations, makeTables } from '../helper/dbml.js'
+import { enumsInUse } from '../prisma/enum.js'
 import { makeSchema } from '../studio/api/domain/schema.js'
-import { enumsInUse } from '../utils/prisma/enum.js'
 
 /** The schema as DBML, named as the database names it: every `@map` / `@@map` applied. */
 export function dbmlContent(datamodel: DMMF.Datamodel) {

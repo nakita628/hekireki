@@ -1,5 +1,5 @@
-import { makeValidationExtractor } from '../utils/annotation/index.js'
-import { quotedList } from '../utils/literal/quoted.js'
+import { makeValidationExtractor } from '../annotation/index.js'
+import { quotedList } from '../utils/index.js'
 import {
   makePropertiesGenerator,
   schemaFromFields,

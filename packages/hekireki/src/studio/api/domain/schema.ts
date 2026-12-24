@@ -1,11 +1,16 @@
 import type { DMMF } from '@prisma/generator-helper'
 import * as z from 'zod'
 
-import { isAnnotationLine } from '../../../utils/annotation/index.js'
-import { indexByName, nonNull } from '../../../utils/list/index.js'
-import { erKey, erRelations } from '../../../utils/prisma/er-relation.js'
-import { dbNameOf, fieldNamesOf, scalarFieldsOf } from '../../../utils/prisma/model.js'
-import { hasNativeType } from '../../../utils/prisma/native-type.js'
+import { isAnnotationLine } from '../../../annotation/index.js'
+import { erKey, erRelations } from '../../../prisma/er-relations.js'
+import { hasNativeType } from '../../../prisma/native-type.js'
+import {
+  dbNameOf,
+  fieldNamesOf,
+  indexByName,
+  nonNull,
+  scalarFieldsOf,
+} from '../../../utils/index.js'
 
 const DefaultValue = z
   .union([
@@ -90,7 +95,7 @@ const Field = z
   .readonly()
   .meta({ description: 'A DMMF field as Prisma parsed it' })
 
-// Stays a DMMF model: makeRelations hands it to prisma/relation.ts, which is typed on Prisma's own.
+// Stays a DMMF model: makeRelations hands it to prisma/er-relations.ts, typed on Prisma's own.
 const Model = z.custom<DMMF.Model>().meta({ description: 'A DMMF model as Prisma parsed it' })
 
 // The part of a DMMF index the renderers read.

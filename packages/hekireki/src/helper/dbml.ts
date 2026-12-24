@@ -1,13 +1,12 @@
 import type { DMMF } from '@prisma/generator-helper'
 
+import { stripAnnotations } from '../annotation/index.js'
+import { defaultFunction } from '../prisma/default.js'
+import { storedEnumValue } from '../prisma/enum.js'
+import { annotatedERRelations, erKey, inferredERRelations } from '../prisma/er-relations.js'
+import { backRelation, implicitJoinTables, isForeignKeyField } from '../prisma/relations.js'
 import type { Cardinality } from '../types/index.js'
-import { stripAnnotations } from '../utils/annotation/index.js'
-import { indexByName } from '../utils/list/index.js'
-import { defaultFunction } from '../utils/prisma/default.js'
-import { storedEnumValue } from '../utils/prisma/enum.js'
-import { annotatedERRelations, erKey, inferredERRelations } from '../utils/prisma/er-relation.js'
-import { dbNameOf, fieldColumn, fieldColumns, idFieldOf } from '../utils/prisma/model.js'
-import { backRelation, implicitJoinTables, isForeignKeyField } from '../utils/prisma/relation.js'
+import { dbNameOf, fieldColumn, fieldColumns, idFieldOf, indexByName } from '../utils/index.js'
 
 export function escapeNote(str: string) {
   return str.replaceAll("'", "\\'")

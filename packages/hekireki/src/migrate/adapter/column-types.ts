@@ -1,5 +1,5 @@
 import type { Dialect } from '../../database/url.js'
-import { sqliteAffinity } from '../../utils/sql/affinity.js'
+import { sqliteAffinity } from '../../sql/index.js'
 
 /**
  * The `ColumnType` codes the Prisma schema engine reads a result set by; it converts every value

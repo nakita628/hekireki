@@ -1,13 +1,19 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { docBlockLines, stripAnnotations } from '../utils/annotation/index.js'
-import { tsString } from '../utils/literal/typescript.js'
-import { makePascalCase, makeSnakeCase } from '../utils/naming/case.js'
-import { isFunctionDefault } from '../utils/prisma/default.js'
-import { enumsInUse } from '../utils/prisma/enum.js'
-import { dbNameOf, idFieldOf, isScalarField } from '../utils/prisma/model.js'
-import { isPostgresFamily } from '../utils/prisma/provider.js'
-import { implicitJoinTables } from '../utils/prisma/relation.js'
+import { stripAnnotations } from '../annotation/index.js'
+import { isFunctionDefault } from '../prisma/default.js'
+import { enumsInUse } from '../prisma/enum.js'
+import { implicitJoinTables } from '../prisma/relations.js'
+import {
+  dbNameOf,
+  docBlockLines,
+  idFieldOf,
+  isPostgresFamily,
+  isScalarField,
+  makePascalCase,
+  makeSnakeCase,
+  tsString,
+} from '../utils/index.js'
 
 const SCALAR_TYPE_MAP: { readonly [k: string]: string } = {
   String: 'string',

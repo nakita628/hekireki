@@ -1,8 +1,7 @@
 import type { DMMF } from '@prisma/generator-helper'
 import * as z from 'zod'
 
-import { nonNull } from '../../../utils/list/index.js'
-import { lowerFirst, upperFirst } from '../../../utils/naming/case.js'
+import { lowerFirst, nonNull, upperFirst } from '../../../utils/index.js'
 
 const MakeDocsInput = z
   .object({

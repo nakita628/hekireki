@@ -1,4 +1,4 @@
-import { isRecord } from '../../../utils/guard/index.js'
+import { isRecord } from '../../../utils/index.js'
 
 /** What a run or a preview sent, as er-studio-react's result pane names it: `statements`. */
 export function sentOf<Statement>(data: {

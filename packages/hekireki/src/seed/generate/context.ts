@@ -1,8 +1,8 @@
 import type { Faker } from '@faker-js/faker'
 import type { DMMF } from '@prisma/generator-helper'
 
-import { isRecord } from '../../utils/guard/index.js'
-import { isForeignKeyField } from '../../utils/prisma/relation.js'
+import { isForeignKeyField } from '../../prisma/relations.js'
+import { isRecord } from '../../utils/index.js'
 import type { SeedRow, SeedValue } from '../config.js'
 import type { ResolvedSeedConfig } from '../options.js'
 import type { ForeignKey, ModelTable, SeedTable } from '../plan.js'

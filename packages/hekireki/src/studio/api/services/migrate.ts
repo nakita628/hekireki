@@ -14,7 +14,7 @@ import {
   openNativeSchemaEngine,
 } from '../../../migrate/adapter/native-engine.js'
 import { MigrateConfigError, MigrateEngineError } from '../../../migrate/errors.js'
-import { isObject } from '../../../utils/guard/index.js'
+import { isObject } from '../../../utils/index.js'
 
 const CreateMigratePathsInput = z
   .object({

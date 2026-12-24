@@ -1,10 +1,7 @@
 import { Effect } from 'effect'
 
 import type { Dialect } from '../database/url.js'
-import { errorMessage } from '../utils/error/index.js'
-import { hasMethods } from '../utils/guard/index.js'
-import { chunks } from '../utils/list/index.js'
-import { lowerFirst } from '../utils/naming/case.js'
+import { chunks, errorMessage, hasMethods, lowerFirst } from '../utils/index.js'
 import type { SeedRow, SeedValue } from './config.js'
 import { SeedDatabaseError } from './errors.js'
 import type { JoinTable, ModelTable, SeedTableRows } from './plan.js'

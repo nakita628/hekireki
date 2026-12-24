@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url'
 
 import { Data, Effect } from 'effect'
 
-import { errorMessage } from '../utils/error/index.js'
+import { errorMessage } from '../utils/index.js'
 
 /** A package the project could not resolve or load; each caller words it for its own command. */
 export class ProjectImportError extends Data.TaggedError('ProjectImportError')<{

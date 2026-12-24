@@ -532,8 +532,8 @@ describe('shared helpers', () => {
     expect(resolveRelative('src/studio/index.tsx', './api/services/index.js')).toBe(
       'src/studio/api/services/index.js',
     )
-    expect(resolveRelative('src/studio/api/domain/sql.ts', '../../../utils/sql/affinity.js')).toBe(
-      'src/utils/sql/affinity.js',
+    expect(resolveRelative('src/studio/api/domain/sql.ts', '../../../sql/index.js')).toBe(
+      'src/sql/index.js',
     )
     expect(resolveRelative('src/studio/index.tsx', 'effect')).toBeNull()
   })
@@ -588,7 +588,7 @@ tester.run('require-test', rule('require-test'), {
   valid: [
     tsCase('export const x = 1', fromPackage('src/migrate/domain/plan.ts')),
     tsCase('export const x = 1', fromPackage('src/migrate/domain/plan.test.ts')),
-    tsCase('export const x = 1', fromPackage('src/utils/list/index.ts')),
+    tsCase('export const x = 1', fromPackage('src/utils/index.ts')),
     tsCase("export * from './plan.js'", fromPackage('src/studio/api/domain/index.ts')),
   ],
   invalid: [
@@ -603,10 +603,7 @@ tester.run('require-test', rule('require-test'), {
     },
     // An index that holds more than re-exports is a module like any other.
     {
-      ...tsCase(
-        "export * from './a.js'\nexport const x = 1",
-        fromPackage('src/utils/untested/index.ts'),
-      ),
+      ...tsCase("export * from './a.js'\nexport const x = 1", fromPackage('src/untested/index.ts')),
       errors: [{ message: /index\.test\.ts/u }],
     },
   ],
@@ -618,8 +615,9 @@ tester.run('domain-import-allowlist', rule('domain-import-allowlist'), {
     tsCase(`import { parse } from 'acorn'`, DOMAIN_FILE),
     tsCase(`import { makeCell } from './values.js'`, DOMAIN_FILE),
     tsCase(`import { quoteIdentifier } from 'er-sql'`, DOMAIN_FILE),
-    tsCase(`import { erKey } from '../../../utils/prisma/relation.js'`, DOMAIN_FILE),
-    tsCase(`import { Dialects } from '../../../types/database.js'`, DOMAIN_FILE),
+    tsCase(`import { sqliteAffinity } from '../../../sql/index.js'`, DOMAIN_FILE),
+    tsCase(`import { erKey } from '../../../prisma/er-relations.js'`, DOMAIN_FILE),
+    tsCase(`import { indexByName } from '../../../utils/index.js'`, DOMAIN_FILE),
     tsCase(`import type { DMMF } from '@prisma/generator-helper'`, DOMAIN_FILE),
   ],
   invalid: [
@@ -1125,7 +1123,7 @@ tester.run('generator-pure', rule('generator-pure'), {
 
 tester.run('helper-no-generator-import', rule('helper-no-generator-import'), {
   valid: [
-    generatorCase(`import { stripAnnotations } from '../utils/annotation/index.js'`),
+    generatorCase(`import { stripAnnotations } from '../annotation/index.js'`),
     generatorCase(`import { makeZodSchema } from './zod.js'`),
     {
       code: `import { djangoCode } from '../generator/django.js'`,
@@ -1135,34 +1133,134 @@ tester.run('helper-no-generator-import', rule('helper-no-generator-import'), {
   invalid: [
     {
       ...generatorCase(`import { djangoCode } from '../generator/django.js'`),
-      errors: [{ message: /utils -> helper -> generator/u }],
+      errors: [{ message: /leaves -> helper -> generator/u }],
     },
   ],
 })
 
 // reuse.js: what counts as the same code is held by reuse.test.ts.
 
-tester.run('utils-by-subject', rule('utils-by-subject'), {
+const UTILS_FILE = fromPackage('src/utils/index.ts')
+
+tester.run('one-utils-module', rule('one-utils-module'), {
   valid: [
-    tsCase('export const x = 1', fromPackage('src/utils/naming/case.ts')),
-    tsCase('export const x = 1', fromPackage('src/utils/list/index.test.ts')),
+    tsCase('export const x = 1', UTILS_FILE),
+    tsCase('export const x = 1', fromPackage('src/utils/index.test.ts')),
+    tsCase('export const x = 1', fromPackage('src/naming/index.ts')),
     tsCase('export const x = 1', fromPackage('src/studio/lib/date-utils.ts')),
     tsCase('export const x = 1', fromPackage('src/utilities/index.ts')),
   ],
   invalid: [
     {
-      ...tsCase('export const x = 1', fromPackage('src/utils/index.ts')),
-      errors: [{ message: /src\/utils\/<subject>\/<module>\.ts/u }],
+      ...tsCase('export const x = 1', fromPackage('src/utils/case.ts')),
+      errors: [{ message: /one module, `src\/utils\/index\.ts`/u }],
     },
-    { ...tsCase('export const x = 1', fromPackage('src/utils/case.ts')), errors: 1 },
-    { ...tsCase('export const x = 1', fromPackage('src/utils/common/index.ts')), errors: 1 },
-    { ...tsCase('export const x = 1', fromPackage('src/utils/naming/helpers.ts')), errors: 1 },
-    { ...tsCase('export const x = 1', fromPackage('src/utils/sql/mysql/quote.ts')), errors: 1 },
+    { ...tsCase('export const x = 1', fromPackage('src/utils/naming/case.ts')), errors: 1 },
+    { ...tsCase('export const x = 1', fromPackage('src/utils/list/index.ts')), errors: 1 },
     { ...tsCase('export const x = 1', fromPackage('src/studio/lib/utils.ts')), errors: 1 },
     { ...tsCase('export const x = 1', fromPackage('src/studio/lib/util.tsx')), errors: 1 },
+    { ...tsCase('export const x = 1', fromPackage('src/studio/utils/index.ts')), errors: 1 },
+  ],
+})
+
+tester.run('standalone-function', rule('standalone-function'), {
+  valid: [
+    tsCase(
+      `export function lowerFirst(text: string) {
+  return text.charAt(0).toLowerCase() + text.slice(1)
+}
+export function chunks<T>(items: readonly T[], size: number) {
+  return Array.from({ length: Math.ceil(items.length / size) }, (_, index) =>
+    items.slice(index * size, (index + 1) * size),
+  )
+}`,
+      UTILS_FILE,
+    ),
+    // A property, a parameter and a local that are called what another function is.
+    tsCase(
+      `export function first(items: readonly string[]) { return items[0] }
+export function namesOf(row: { first: string }, last: string) {
+  const { first } = row
+  return { first, last, only: row.first }
+}`,
+      UTILS_FILE,
+    ),
+    // A function that calls itself is still one function.
+    tsCase(
+      `export function depth(value: unknown): number {
+  return Array.isArray(value) ? 1 + Math.max(0, ...value.map((one) => depth(one))) : 0
+}`,
+      UTILS_FILE,
+    ),
+    tsCase(
+      `import { chunks } from './index.js'\nchunks([], 1)`,
+      fromPackage('src/utils/index.test.ts'),
+    ),
+  ],
+  invalid: [
     {
-      ...tsCase('export const x = 1', fromPackage('src/studio/api/utils/text/format.test.ts')),
+      ...tsCase(`import type { DMMF } from '@prisma/generator-helper'`, UTILS_FILE),
+      errors: [{ message: /imports nothing, not a type either/u }],
+    },
+    {
+      ...tsCase('const LIMITS = new Map([["mysql", 64]])', UTILS_FILE),
+      errors: [{ message: /holds exported functions and nothing else/u }],
+    },
+    { ...tsCase('export const LIMIT = 63', UTILS_FILE), errors: 1 },
+    { ...tsCase('export type Dialect = "mysql" | "sqlite"', UTILS_FILE), errors: 1 },
+    { ...tsCase('function hidden(text: string) { return text.trim() }', UTILS_FILE), errors: 1 },
+    { ...tsCase(`export * from './case.js'`, UTILS_FILE), errors: 1 },
+    {
+      ...tsCase(
+        `export function isObject(value: unknown) { return typeof value === 'object' && value !== null }
+export function isRecord(value: unknown) { return isObject(value) && !Array.isArray(value) }`,
+        UTILS_FILE,
+      ),
+      errors: [{ message: /^`isRecord` needs `isObject`, which is neither/u }],
+    },
+    {
+      ...tsCase(
+        `export function decoded(text: string) { return Buffer.from(text, 'base64') }`,
+        UTILS_FILE,
+      ),
+      errors: [{ message: /^`decoded` needs `Buffer`/u }],
+    },
+    {
+      ...tsCase(
+        `export function lineOf(issue: { message: string }) { return issue.message }
+export function linesOf(issues: Parameters<typeof lineOf>) { return issues.map(({ message }) => message) }`,
+        UTILS_FILE,
+      ),
+      errors: [{ message: /takes no type from another declaration/u }],
+    },
+  ],
+})
+
+tester.run('single-responsibility', rule('single-responsibility'), {
+  valid: [
+    tsCase('export function zeroPadded(value: number, width = 2) { return width }', UTILS_FILE),
+    // What the function is about, and not a choice of what it does.
+    tsCase(`export function yesOrNo(value: boolean) { return value ? 'yes' : 'no' }`, UTILS_FILE),
+    tsCase('export function brandName(text: string) { return text }', UTILS_FILE),
+  ],
+  invalid: [
+    {
+      ...tsCase(
+        'export function on(value: unknown, fallback = false) { return fallback }',
+        UTILS_FILE,
+      ),
+      errors: [{ message: /^A flag makes `on` do one thing or another/u }],
+    },
+    {
+      ...tsCase(
+        'export function names(items: string[], sorted: boolean) { return sorted }',
+        UTILS_FILE,
+      ),
       errors: 1,
+    },
+    {
+      ...tsCase('export function trimAndLower(text: string) { return text }', UTILS_FILE),
+      errors: [{ message: /^`trimAndLower` does two things by its own name/u }],
     },
   ],
 })
@@ -1174,11 +1272,16 @@ const RESTATED = 'export const columns = fields.map((field) => field.dbName ?? f
 tester.run('no-restated-util', rule('no-restated-util'), {
   valid: [
     tsCase(
-      `import { dbNameOf } from '../utils/prisma/model.js'\nexport const columns = fields.map((field) => dbNameOf(field))`,
+      `import { dbNameOf } from '../utils/index.js'\nexport const columns = fields.map((field) => dbNameOf(field))`,
       fromPackage('src/helper/x.ts'),
     ),
     // A test says what it expects in its own words.
     tsCase(RESTATED, fromPackage('src/helper/x.test.ts')),
+    // A function of utils stands alone, so it writes out what another of them does.
+    tsCase(
+      'export function columnsOf(fields) { return fields.map((field) => field.dbName ?? field.name) }',
+      UTILS_FILE,
+    ),
   ],
   invalid: [
     {
@@ -1186,9 +1289,17 @@ tester.run('no-restated-util', rule('no-restated-util'), {
       errors: [
         {
           message:
-            '`dbNameOf` of src/utils/prisma/model.ts says this: import it instead of writing it again.',
+            '`dbNameOf` of src/utils/index.ts says this: import it instead of writing it again.',
         },
       ],
+    },
+    // The directory of a subject is looked through too.
+    {
+      ...tsCase(
+        `export const wide = field.nativeType !== undefined && field.nativeType !== null`,
+        fromPackage('src/helper/x.ts'),
+      ),
+      errors: [{ message: /^`hasNativeType` of src\/prisma\/native-type\.ts says this/u }],
     },
   ],
 })
@@ -1205,6 +1316,18 @@ tester.run('no-duplicate-function', rule('no-duplicate-function'), {
     {
       ...tsCase(RUN_WITH_FILES, fromPackage('src/file/again.ts')),
       errors: [{ message: /^src\/file\/run\.ts holds this function too, as `runWithFiles`/u }],
+    },
+    // In utils, where nothing else would say so.
+    {
+      ...tsCase(
+        `export function lowerFirst(text) { return text.charAt(0).toLowerCase() + text.slice(1) }
+export function uncapitalize(name) { return \`\${name.charAt(0).toLowerCase()}\${name.slice(1)}\` }`,
+        UTILS_FILE,
+      ),
+      errors: [
+        { message: '`uncapitalize` of this module is the same function: keep one.' },
+        { message: '`lowerFirst` of this module is the same function: keep one.' },
+      ],
     },
   ],
 })

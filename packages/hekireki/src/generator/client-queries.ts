@@ -2,11 +2,16 @@ import type { DMMF } from '@prisma/generator-helper'
 
 import { tableExportNames } from '../helper/drizzle.js'
 import { isDbGenerated } from '../helper/kysely.js'
-import type { Dialect } from '../types/index.js'
-import { indexByName, itemsNamed } from '../utils/list/index.js'
-import { tsString } from '../utils/literal/typescript.js'
-import { dbNameOf, idFieldOf, isScalarField, relationFieldsOf } from '../utils/prisma/model.js'
-import type { SqlProvider } from '../utils/prisma/provider.js'
+import type { Dialect, SqlProvider } from '../types/index.js'
+import {
+  dbNameOf,
+  idFieldOf,
+  indexByName,
+  isScalarField,
+  itemsNamed,
+  relationFieldsOf,
+  tsString,
+} from '../utils/index.js'
 
 /** The library the docs write each model's queries in. */
 export type QueryClient = 'prisma' | 'drizzle' | 'kysely'

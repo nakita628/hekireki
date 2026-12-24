@@ -1,8 +1,7 @@
 import type { DMMF } from '@prisma/generator-helper'
 
 import { activeRecordClassNames, activeRecordModels } from '../helper/activerecord.js'
-import { makeSnakeCase } from '../utils/naming/case.js'
-import { isDateTime } from '../utils/prisma/scalar.js'
+import { isDateTime, makeSnakeCase } from '../utils/index.js'
 
 /**
  * Rails' own app/models/application_record.rb, so app/models can be generated whole.

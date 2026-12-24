@@ -1,17 +1,9 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { stripAnnotations } from '../utils/annotation/index.js'
-import { isObject } from '../utils/guard/index.js'
-import { indexByName, isSameList, nonNull } from '../utils/list/index.js'
-import {
-  PYTHON_KEYWORDS,
-  jsonToPythonLiteral,
-  pythonDocstringLines,
-} from '../utils/literal/python.js'
-import { doubleQuoted, quotedList } from '../utils/literal/quoted.js'
-import { makePascalCase, makeSnakeCase } from '../utils/naming/case.js'
-import { allocate } from '../utils/naming/unique.js'
-import { constraintName, serialSequenceName } from '../utils/prisma/constraint.js'
+import { stripAnnotations } from '../annotation/index.js'
+import { PYTHON_KEYWORDS, jsonToPythonLiteral, pythonDocstringLines } from '../literal/python.js'
+import { allocate } from '../naming/index.js'
+import { constraintName, serialSequenceName } from '../prisma/constraint.js'
 import {
   cuidDefaultVersion,
   dbGeneratedExpression,
@@ -23,29 +15,38 @@ import {
   nanoidDefault,
   takesWriteTime,
   uuidDefaultVersion,
-} from '../utils/prisma/default.js'
-import { storedEnumValue } from '../utils/prisma/enum.js'
-import { INDEX_METHODS, indexPrefix, operatorClassName } from '../utils/prisma/indexes.js'
-import { primaryKeyFields } from '../utils/prisma/key.js'
-import {
-  dbNameOf,
-  fieldColumn,
-  fieldColumns,
-  fieldNamesOf,
-  idFieldOf,
-  scalarFieldsOf,
-  someField,
-} from '../utils/prisma/model.js'
-import { hasNativeType, nativeArgs } from '../utils/prisma/native-type.js'
-import { isPostgresFamily } from '../utils/prisma/provider.js'
+} from '../prisma/default.js'
+import { storedEnumValue } from '../prisma/enum.js'
+import { INDEX_METHODS, indexPrefix, operatorClassName } from '../prisma/indexes.js'
+import { primaryKeyFields } from '../prisma/key.js'
+import { hasNativeType, nativeArgs } from '../prisma/native-type.js'
 import {
   implicitJoinTables,
   isForeignKeyField,
   referentialActions,
   relationEnds,
-} from '../utils/prisma/relation.js'
-import { isIntegerType } from '../utils/prisma/scalar.js'
-import { quotedName, sqlString } from '../utils/sql/quote.js'
+} from '../prisma/relations.js'
+import {
+  dbNameOf,
+  doubleQuoted,
+  fieldColumn,
+  fieldColumns,
+  fieldNamesOf,
+  idFieldOf,
+  indexByName,
+  isIntegerType,
+  isObject,
+  isPostgresFamily,
+  isSameList,
+  makePascalCase,
+  makeSnakeCase,
+  nonNull,
+  quotedList,
+  quotedName,
+  scalarFieldsOf,
+  someField,
+  sqlString,
+} from '../utils/index.js'
 
 const PRISMA_TO_PYTHON: { [k: string]: string } = {
   String: 'str',

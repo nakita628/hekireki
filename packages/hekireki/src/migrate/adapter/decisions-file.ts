@@ -4,7 +4,7 @@ import { Effect } from 'effect'
 import * as z from 'zod'
 
 import { isThere, makeDirectory, readFile, writeFile } from '../../file/index.js'
-import { errorMessage, issueList } from '../../utils/error/index.js'
+import { errorMessage, issueLines } from '../../utils/index.js'
 import { Decisions } from '../domain/decisions.js'
 import { MigrateConfigError } from '../errors.js'
 
@@ -36,7 +36,7 @@ export function readDecisions(file: string) {
     })
     const result = SavedDecisions.safeParse(json)
     if (!result.success) {
-      return yield* Effect.fail(issueList(result.error.issues))
+      return yield* Effect.fail(issueLines(result.error.issues).join('; '))
     }
     return result.data.decisions
   }).pipe(
@@ -74,7 +74,7 @@ export function writeDecisions(input: z.input<typeof WriteDecisionsInput>) {
     const result = WriteDecisionsInput.safeParse(input)
     if (!result.success) {
       return yield* new MigrateConfigError({
-        message: `The decisions do not read: ${issueList(result.error.issues)}`,
+        message: `The decisions do not read: ${issueLines(result.error.issues).join('; ')}`,
       })
     }
     yield* makeDirectory(path.dirname(result.data.file))

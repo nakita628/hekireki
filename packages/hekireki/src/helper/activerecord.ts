@@ -1,31 +1,36 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { commentLines, isAnnotationLine, stripAnnotations } from '../utils/annotation/index.js'
-import { indexByName, isSameList, nonNull } from '../utils/list/index.js'
-import { positiveInteger } from '../utils/literal/number.js'
-import { backslashQuoted, doubleQuoted } from '../utils/literal/quoted.js'
-import { camelize, pluralize, singularize, underscore } from '../utils/naming/active-support.js'
-import { makePascalCase, makeSnakeCase } from '../utils/naming/case.js'
-import { allocate } from '../utils/naming/unique.js'
+import { isAnnotationLine, stripAnnotations } from '../annotation/index.js'
+import { camelize, pluralize, singularize, underscore } from '../naming/active-support.js'
+import { allocate } from '../naming/index.js'
 import {
   cuidDefaultVersion,
   isFunctionDefault,
   nanoidDefault,
   uuidDefaultVersion,
-} from '../utils/prisma/default.js'
-import { primaryKeyFields } from '../utils/prisma/key.js'
+} from '../prisma/default.js'
+import { primaryKeyFields } from '../prisma/key.js'
+import { hasNativeType } from '../prisma/native-type.js'
+import type { RelationEnd } from '../prisma/relations.js'
+import { implicitRelationName, referentialActions, relationEnds } from '../prisma/relations.js'
 import {
+  backslashQuoted,
+  commentLines,
   dbNameOf,
+  doubleQuoted,
   fieldColumn,
   fieldColumns,
   idFieldOf,
+  indexByName,
+  isDateTime,
+  isSameList,
   isScalarField,
+  makePascalCase,
+  makeSnakeCase,
+  nonNull,
+  positiveInteger,
   scalarFieldsOf,
-} from '../utils/prisma/model.js'
-import { hasNativeType } from '../utils/prisma/native-type.js'
-import type { RelationEnd } from '../utils/prisma/relation.js'
-import { implicitRelationName, referentialActions, relationEnds } from '../utils/prisma/relation.js'
-import { isDateTime } from '../utils/prisma/scalar.js'
+} from '../utils/index.js'
 import {
   ACTIVE_RECORD_DANGEROUS_COLUMNS,
   ACTIVE_RECORD_INSTANCE_METHODS,

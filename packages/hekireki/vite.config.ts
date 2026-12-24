@@ -6,6 +6,17 @@ import { BASE_RULES, JEST_RULES, LINT_CATEGORIES, LINT_OPTIONS } from '../../lin
 // is the client, which Vite bundles for the browser.
 const STUDIO_SERVER = ['src/studio/api/**', 'src/studio/{index,start,dev}.*']
 
+// Where a reusable function is: `utils` for one that needs nothing but its arguments, and the
+// directory of its subject for one that needs more.
+const SHARED = [
+  'src/utils/**',
+  'src/annotation/**',
+  'src/literal/**',
+  'src/naming/**',
+  'src/prisma/**',
+  'src/sql/**',
+]
+
 export default defineConfig({
   pack: {
     entry: {
@@ -529,11 +540,11 @@ export default defineConfig({
         },
       },
       {
-        // A function several modules need is in src/utils, in the directory of its subject, and is
-        // written once (lint/reuse.js).
+        // A function several modules need is in src/utils/index.ts, or in the directory of its
+        // subject, and is written once (lint/reuse.js).
         files: ['src/**'],
         rules: {
-          'custom/utils-by-subject': 'error',
+          'custom/one-utils-module': 'error',
           'custom/no-restated-util': 'error',
           'custom/no-duplicate-function': 'error',
         },
@@ -549,29 +560,43 @@ export default defineConfig({
       // is why the leaf directories are split into blocks below instead of
       // sharing one.
       {
-        // The functions every layer shares, each doing one thing, in a directory named for its
-        // subject: annotation (`///` comments), naming (cases and names), prisma (DMMF and the
-        // schema text), literal (other languages' literals), sql, list, error, guard and network.
-        // They take values and return values, in Node and in the browser alike: they read each
-        // other and, of the rest of the project, only the shared types. Each has a TSDoc that says
-        // what it is for, and a test beside it.
+        // The functions any layer may call, in Node and in the browser alike. Each does one thing
+        // and stands alone: the module imports nothing, not a type either, holds exported functions
+        // only, and none of them calls another (lint/reuse.js).
         files: ['src/utils/**'],
         rules: {
-          'custom/generator-pure': 'error',
-          'custom/require-tsdoc': 'error',
-          'custom/require-test': 'error',
+          'custom/standalone-function': 'error',
+          'custom/single-responsibility': 'error',
+        },
+      },
+      {
+        // The modules the generators are built from, each named for what it holds: annotation
+        // (`///` comments), literal (other languages' literals), naming (plurals and unique names)
+        // and prisma (DMMF and the schema text). A function is here for what it needs to do its
+        // one thing: a table, Prisma's types, another function. They read `utils`, each other and
+        // the shared types, and nothing else of the project.
+        files: ['src/annotation/**', 'src/literal/**', 'src/naming/**', 'src/prisma/**'],
+        rules: {
           'no-restricted-imports': [
             'error',
             {
+              paths: [
+                { name: 'node:fs', message: 'file I/O belongs in src/file' },
+                { name: 'node:fs/promises', message: 'file I/O belongs in src/file' },
+              ],
               patterns: [
                 {
-                  group: ['node:*'],
-                  message: 'a util runs in the browser too: file I/O belongs in src/file',
-                },
-                {
-                  group: ['../../**', '!../../types/**'],
+                  group: [
+                    '../**',
+                    '!../types/**',
+                    '!../utils/**',
+                    '!../annotation/**',
+                    '!../literal/**',
+                    '!../naming/**',
+                    '!../prisma/**',
+                  ],
                   message:
-                    'a util imports nothing of the project but the other utils and the shared types',
+                    'leaf module: it imports nothing of the project but the shared types, utils and the other leaves',
                 },
               ],
             },
@@ -579,9 +604,42 @@ export default defineConfig({
         },
       },
       {
-        // A util does one thing. What outgrows these is two functions, and the smaller one is the
+        // `src/sql` is what er-sql (the analyzer, and the words every dialect is written in) leaves
+        // to this package: laying a statement out for reading, and SQLite's type affinity. Pure;
+        // it knows nothing about files, the server or the browser.
+        files: ['src/sql/**'],
+        rules: {
+          'no-restricted-imports': [
+            'error',
+            {
+              paths: [
+                { name: 'node:fs', message: 'file I/O belongs in src/file' },
+                { name: 'node:fs/promises', message: 'file I/O belongs in src/file' },
+              ],
+              patterns: [
+                {
+                  regex: '^\\.\\./',
+                  message: 'sql is pure: no project-internal imports allowed',
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        // What every layer builds on returns the same value for the same arguments, says what it is
+        // for in a TSDoc and has a test beside it.
+        files: SHARED,
+        rules: {
+          'custom/generator-pure': 'error',
+          'custom/require-tsdoc': 'error',
+          'custom/require-test': 'error',
+        },
+      },
+      {
+        // One function, one thing: what outgrows these is two functions, and the smaller one is the
         // one the next caller needs.
-        files: ['src/utils/**'],
+        files: SHARED,
         excludeFiles: ['**/*.test.ts'],
         rules: {
           complexity: ['error', { max: 10 }],
@@ -589,6 +647,18 @@ export default defineConfig({
           'max-lines-per-function': [
             'error',
             { max: 30, skipBlankLines: true, skipComments: true },
+          ],
+        },
+      },
+      {
+        // One that needs nothing but its arguments is smaller still.
+        files: ['src/utils/index.ts'],
+        rules: {
+          complexity: ['error', { max: 8 }],
+          'max-params': ['error', { max: 3 }],
+          'max-lines-per-function': [
+            'error',
+            { max: 20, skipBlankLines: true, skipComments: true },
           ],
         },
       },
@@ -639,7 +709,8 @@ export default defineConfig({
             {
               patterns: [
                 {
-                  regex: '^(\\.\\./)+(bin|core|emit|format|generator|helper)(/.*)?$',
+                  regex:
+                    '^(\\.\\./)+(bin|core|emit|format|generator|helper|annotation|literal|naming|prisma)(/.*)?$',
                   message: 'cli may only import file, studio and utils',
                 },
               ],
@@ -663,7 +734,7 @@ export default defineConfig({
                 {
                   regex: '^(\\.\\./)+(bin|cli|core|emit)(/.*)?$',
                   message:
-                    'the studio server may only import format, file, generator, helper and utils',
+                    'the studio server may only import format, file, generator, helper, utils and the leaves (annotation, literal, naming, prisma, sql)',
                 },
               ],
             },
@@ -786,7 +857,8 @@ export default defineConfig({
               patterns: [
                 {
                   regex: '^(\\.\\./)+(bin|cli|core|emit|file|format|generator|studio)(/.*)?$',
-                  message: 'migrate/domain may only import utils, and types of database and seed',
+                  message:
+                    'migrate/domain may only import utils, the leaves (prisma, sql, ...), and types of database and seed',
                 },
                 {
                   regex: '^(\\.\\./)+(adapter/.*|check\\.js|report\\.js|errors\\.js|index\\.js)$',
@@ -901,7 +973,7 @@ export default defineConfig({
               patterns: [
                 {
                   regex:
-                    '^((\\.\\./)+(bin|cli|core|emit|format|file|generator|helper|api|studio/api)|\\./api)(/.*)?$',
+                    '^((\\.\\./)+(bin|cli|core|emit|format|file|generator|helper|annotation|literal|naming|prisma|api|studio/api)|\\./api)(/.*)?$',
                   message:
                     'browser code may only take types from the server (type-only imports of routes are allowed)',
                   allowTypeImports: true,
@@ -946,7 +1018,8 @@ export default defineConfig({
               ],
               patterns: [
                 {
-                  regex: '^(\\.\\./)+(bin|cli|core|generator|helper)(/.*)?$',
+                  regex:
+                    '^(\\.\\./)+(bin|cli|core|generator|helper|annotation|literal|naming|prisma)(/.*)?$',
                   message: 'emit may only import format, file and utils',
                 },
               ],
@@ -967,7 +1040,8 @@ export default defineConfig({
               patterns: [
                 {
                   regex: '^(\\.\\./)+(bin|cli|core|emit|format|file)(/.*)?$',
-                  message: 'generator and helper may only import utils and each other',
+                  message:
+                    'generator and helper may only import utils, the leaves (annotation, literal, naming, prisma, sql) and each other',
                 },
               ],
             },
@@ -987,7 +1061,8 @@ export default defineConfig({
               patterns: [
                 {
                   regex: '^(\\.\\./)+(bin|cli)(/.*)?$',
-                  message: 'core may only import utils, generator, helper, emit, format, file',
+                  message:
+                    'core may only import utils, the leaves (annotation, literal, naming, prisma, sql), generator, helper, emit, format, file',
                 },
               ],
             },
@@ -1006,7 +1081,8 @@ export default defineConfig({
               ],
               patterns: [
                 {
-                  regex: '^(\\.\\./)+(diagram|emit|format|generator|helper)(/.*)?$',
+                  regex:
+                    '^(\\.\\./)+(diagram|emit|format|generator|helper|annotation|literal|naming|prisma)(/.*)?$',
                   message:
                     'bin may only import core, cli, file (the layer the entry provides) and utils',
                 },

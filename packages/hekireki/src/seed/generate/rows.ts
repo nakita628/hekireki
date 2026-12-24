@@ -1,10 +1,8 @@
 import type { DMMF } from '@prisma/generator-helper'
 import { Effect } from 'effect'
 
-import { describeValue } from '../../utils/error/index.js'
-import { isReadonlyArray } from '../../utils/guard/index.js'
-import { indexByName } from '../../utils/list/index.js'
-import { defaultFunction, isNowDefault } from '../../utils/prisma/default.js'
+import { defaultFunction, isNowDefault } from '../../prisma/default.js'
+import { describeValue, indexByName, isReadonlyArray } from '../../utils/index.js'
 import type { SeedRow } from '../config.js'
 import { SeedGenerationError } from '../errors.js'
 import type { ModelTable, SeedColumn } from '../plan.js'

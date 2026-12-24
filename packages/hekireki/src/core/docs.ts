@@ -20,15 +20,19 @@ import { drizzleSchema } from '../generator/drizzle.js'
 import type { PlannedStatement } from '../generator/query-examples.js'
 import { queryExamples } from '../generator/query-examples.js'
 import { schemaSql } from '../migrate/adapter/schema-sql.js'
+import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
 import { parseSchema, readSchemaFiles, schemaText } from '../schema/index.js'
 import type { SchemaFile } from '../schema/index.js'
+import { formatSql } from '../sql/index.js'
 import { makeSchema } from '../studio/api/domain/schema.js'
 import type { Dialect } from '../types/index.js'
-import { quotedList } from '../utils/literal/quoted.js'
-import { getString } from '../utils/prisma/config.js'
-import { activeProvider, dialectOrNull, isSqlProvider } from '../utils/prisma/provider.js'
-import { prismaBlocks, viewNames } from '../utils/prisma/schema-text.js'
-import { formatSql } from '../utils/sql/format.js'
+import {
+  activeProvider,
+  dialectOrNull,
+  getString,
+  isSqlProvider,
+  quotedList,
+} from '../utils/index.js'
 import type { BuiltQuery } from './client-sql.js'
 import { clientSql } from './client-sql.js'
 import { diagramStyle } from './diagram-style.js'

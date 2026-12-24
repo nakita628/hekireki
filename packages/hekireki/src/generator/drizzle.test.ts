@@ -4,7 +4,7 @@ import type { DMMF } from '@prisma/generator-helper'
 import { getDMMF } from '@prisma/get-dmmf'
 import { describe, expect, it } from 'vite-plus/test'
 
-import { prismaBlocks } from '../utils/prisma/schema-text.js'
+import { prismaBlocks } from '../prisma/schema-text.js'
 import { drizzleSchema } from './drizzle.js'
 
 function makeModel(overrides: Partial<DMMF.Model> & { name: string }): DMMF.Model {

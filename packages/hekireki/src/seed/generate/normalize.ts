@@ -1,7 +1,6 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { isReadonlyArray } from '../../utils/guard/index.js'
-import { indexByName } from '../../utils/list/index.js'
+import { indexByName, isReadonlyArray } from '../../utils/index.js'
 import type { SeedRow, SeedValue } from '../config.js'
 import type { RowInput } from './context.js'
 

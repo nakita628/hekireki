@@ -4,7 +4,7 @@ import { Effect } from 'effect'
 import { emitRaw } from '../emit/index.js'
 import { djangoCode } from '../generator/django.js'
 import { djangoProblems, findNameConflicts } from '../helper/django.js'
-import { activeProvider } from '../utils/prisma/provider.js'
+import { activeProvider } from '../utils/index.js'
 import { refuseProblems } from './errors.js'
 import { outputFile, requireOutput } from './output.js'
 

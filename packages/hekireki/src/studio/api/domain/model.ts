@@ -1,7 +1,6 @@
 import * as z from 'zod'
 
-import { indexByName } from '../../../utils/list/index.js'
-import { dbNameOf, idFieldOf, scalarFieldsOf } from '../../../utils/prisma/model.js'
+import { dbNameOf, idFieldOf, indexByName, scalarFieldsOf } from '../../../utils/index.js'
 import * as ValuesDomain from './values.js'
 
 const Model = z

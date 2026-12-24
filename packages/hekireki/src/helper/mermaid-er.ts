@@ -1,9 +1,9 @@
 import type { DMMF } from '@prisma/generator-helper'
 
+import { stripAnnotations } from '../annotation/index.js'
+import { isForeignKeyField } from '../prisma/relations.js'
 import type { Cardinality } from '../types/index.js'
-import { stripAnnotations } from '../utils/annotation/index.js'
-import { dbNameOf } from '../utils/prisma/model.js'
-import { isForeignKeyField } from '../utils/prisma/relation.js'
+import { dbNameOf } from '../utils/index.js'
 
 // Mermaid spells a cardinality differently on each side of the line, so that both crow's feet
 // open away from the entity they touch. https://mermaid.js.org/syntax/entityRelationshipDiagram.html

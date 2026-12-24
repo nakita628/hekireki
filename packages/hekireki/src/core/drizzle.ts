@@ -3,8 +3,8 @@ import { Effect } from 'effect'
 
 import { emit } from '../emit/index.js'
 import { drizzleSchema } from '../generator/drizzle.js'
-import { activeProvider, isSqlProvider } from '../utils/prisma/provider.js'
-import { prismaBlocks, viewNames } from '../utils/prisma/schema-text.js'
+import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
+import { activeProvider, isSqlProvider } from '../utils/index.js'
 import { GeneratorConfigError } from './errors.js'
 import { outputFile, requireOutput } from './output.js'
 

@@ -2,7 +2,7 @@ import { getDMMF } from '@prisma/get-dmmf'
 import { describe, expect, it } from 'vite-plus/test'
 
 import type { ExternalTables } from '../helper/drizzle.js'
-import { prismaBlocks, viewNames } from '../utils/prisma/schema-text.js'
+import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
 import { externalProblem, voidSchema } from './void.js'
 
 /** The Void schema of the models on a provider, read from schema text as `prisma generate` reads it. */

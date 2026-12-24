@@ -10,7 +10,7 @@ import {
   makeTableInterface,
   scalarTypeMap,
 } from '../helper/kysely.js'
-import { isScalarField, scalarFieldsOf, someField } from '../utils/prisma/model.js'
+import { isScalarField, scalarFieldsOf, someField } from '../utils/index.js'
 
 // kysely's own Generated<S> is a plain ColumnType<S, S | undefined, S> and
 // does not unwrap a nested ColumnType, so Generated<Timestamp> would select

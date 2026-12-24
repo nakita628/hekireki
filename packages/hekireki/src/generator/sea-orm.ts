@@ -10,8 +10,7 @@ import {
   PRISMA_DATE_TIME_RS,
   rustModule,
 } from '../helper/sea-orm.js'
-import { compareCodeUnits } from '../utils/list/index.js'
-import { someField } from '../utils/prisma/model.js'
+import { compareCodeUnits, someField } from '../utils/index.js'
 
 export function seaOrmFiles(
   models: readonly DMMF.Model[],
