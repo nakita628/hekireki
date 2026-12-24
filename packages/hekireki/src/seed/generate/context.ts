@@ -1,6 +1,8 @@
 import type { Faker } from '@faker-js/faker'
 import type { DMMF } from '@prisma/generator-helper'
 
+import { isRecord } from '../../utils/guard/index.js'
+import { isForeignKeyField } from '../../utils/prisma/relation.js'
 import type { SeedRow, SeedValue } from '../config.js'
 import type { ResolvedSeedConfig } from '../options.js'
 import type { ForeignKey, ModelTable, SeedTable } from '../plan.js'
@@ -28,17 +30,9 @@ export function uniqueKey(row: SeedRow, fields: readonly string[]) {
   return fields.map((field) => keyOf(row[field] ?? null)).join(' ')
 }
 
-/** What is wrong with the rules for one model, as sentences; nothing when they fit the schema. */
-
-/** What is wrong with the rules for one model, as sentences; nothing when they fit the schema. */
+/** Whether a value is an object of fields: a JSON object, or the key of another model's row. */
 export function isKeyObject(value: SeedValue | undefined): value is SeedRow {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    !Array.isArray(value) &&
-    !(value instanceof Date) &&
-    !(value instanceof Uint8Array)
-  )
+  return isRecord(value) && !(value instanceof Date) && !(value instanceof Uint8Array)
 }
 
 export function modelTable(tables: readonly SeedTable[], name: string) {
@@ -46,26 +40,18 @@ export function modelTable(tables: readonly SeedTable[], name: string) {
 }
 
 /** The field of the child model that owns the key back to this relation field's model. */
-
-/** The field of the child model that owns the key back to this relation field's model. */
 export function inverseOwner(tables: readonly SeedTable[], table: ModelTable, field: DMMF.Field) {
   return modelTable(tables, field.type)?.model.fields.find(
-    (f) =>
-      f.kind === 'object' &&
-      f.relationName === field.relationName &&
-      f.type === table.name &&
-      (f.relationFromFields ?? []).length > 0,
+    (f) => isForeignKeyField(f) && f.relationName === field.relationName && f.type === table.name,
   )
 }
-
-/** Whether the field is the other side of a key another model owns: a one-to-many or one-to-one parent side. */
 
 /** Whether the field is the other side of a key another model owns: a one-to-many or one-to-one parent side. */
 export function isParentSide(tables: readonly SeedTable[], table: ModelTable, name: string) {
   const field = table.model.fields.find((f) => f.name === name)
   return (
     field?.kind === 'object' &&
-    (field.relationFromFields ?? []).length === 0 &&
+    !isForeignKeyField(field) &&
     inverseOwner(tables, table, field) !== undefined
   )
 }
@@ -74,25 +60,6 @@ export function isLinkField(tables: readonly SeedTable[], model: string, field: 
   return tables.some(
     (t) => t.kind === 'join' && t.sides.some((s) => s.model === model && s.field === field),
   )
-}
-
-/** What is wrong in one real row and the rows nested in it, as sentences. */
-
-export function describeValue(value: SeedValue) {
-  if (typeof value === 'bigint') return `${value.toString()}n`
-  if (value instanceof Date) return value.toISOString()
-  if (value instanceof Uint8Array) return `<${value.length} bytes>`
-  return JSON.stringify(value)
-}
-
-/**
- * A given scalar as the column stores it, when the value can be read that way: an ISO string
- * becomes a Date, an integer a bigint, a number a decimal string, base64 text bytes. Anything else
- * is left as it is for validation to report.
- */
-
-export function isSeedList(value: SeedValue): value is readonly SeedValue[] {
-  return Array.isArray(value)
 }
 
 export type Context = {

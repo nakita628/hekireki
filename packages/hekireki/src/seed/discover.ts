@@ -9,11 +9,9 @@ import { adapterOf, makeAdapterArgs } from '../database/domain/adapter.js'
 import type { Dialect } from '../database/url.js'
 import { importFromProject } from '../file/index.js'
 import type { GeneratorBlock } from '../schema/index.js'
+import { errorMessage } from '../utils/error/index.js'
+import { isRecord } from '../utils/guard/index.js'
 import { SeedDatabaseError } from './errors.js'
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === 'object' && value !== null
-}
 
 /** The `prisma-client` (or legacy `prisma-client-js`) generator block of the schema, if any. */
 function clientGenerator(generators: readonly z.infer<typeof GeneratorBlock>[]) {
@@ -73,8 +71,7 @@ function makeAdapter(dialect: Dialect, url: string, cwd: string, schemaDir: stri
     const args = makeAdapterArgs({ dialect, url, schemaDir })
     return yield* Effect.try({
       try: (): unknown => Reflect.construct(factory, [...args]),
-      catch: (error) =>
-        new SeedDatabaseError({ message: error instanceof Error ? error.message : String(error) }),
+      catch: (error) => new SeedDatabaseError({ message: errorMessage(error) }),
     }).pipe(
       Effect.match({
         onFailure: (error) => ({
@@ -125,7 +122,7 @@ export function discoverClient(input: {
             },
             catch: (error) =>
               new SeedDatabaseError({
-                message: error instanceof Error ? error.message : String(error),
+                message: errorMessage(error),
               }),
           })
     ).pipe(
@@ -150,8 +147,7 @@ export function discoverClient(input: {
     return yield* Effect.try({
       try: (): unknown =>
         Reflect.construct(clientClass, [{ ...input.options, adapter: adapter.adapter }]),
-      catch: (error) =>
-        new SeedDatabaseError({ message: error instanceof Error ? error.message : String(error) }),
+      catch: (error) => new SeedDatabaseError({ message: errorMessage(error) }),
     }).pipe(
       Effect.match({
         onFailure: (error) => ({

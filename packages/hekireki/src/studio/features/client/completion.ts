@@ -1,7 +1,9 @@
+import { lowerFirst } from '../../../utils/naming/case.js'
+import { relationFieldsOf, scalarFieldsOf } from '../../../utils/prisma/model.js'
 // What completion offers when there are no types to ask: the keys each Prisma input type takes,
 // followed from the schema's models through the path of keys the cursor sits under.
 import type { CursorContext } from './cursor.js'
-import { delegateOf, OPERATIONS } from './operations.js'
+import { OPERATIONS } from './operations.js'
 
 /** A field as completion needs it: its name, its Prisma type, and whether it is a relation or a list. */
 type CompletionField = {
@@ -237,9 +239,7 @@ const MODEL_KEYS: {
     ['some', 'every', 'none'].map((label) => argument(label, `${model.name}WhereInput`)),
   select: (model) => [...model.fields.map(fieldSuggestion), argument('_count', 'relation counts')],
   include: (model) => [
-    ...model.fields
-      .filter((field) => field.kind === 'object')
-      .map((field) => fieldSuggestion(field)),
+    ...relationFieldsOf(model).map((field) => fieldSuggestion(field)),
     argument('_count', 'relation counts'),
   ],
   count: () => [argument('select', 'the relations to count')],
@@ -247,10 +247,8 @@ const MODEL_KEYS: {
     model.fields
       .filter((field) => field.kind === 'object' && field.isList)
       .map((field) => fieldSuggestion(field)),
-  omit: (model) =>
-    model.fields.filter((field) => field.kind !== 'object').map((field) => fieldSuggestion(field)),
-  fields: (model) =>
-    model.fields.filter((field) => field.kind !== 'object').map((field) => fieldSuggestion(field)),
+  omit: (model) => scalarFieldsOf(model).map((field) => fieldSuggestion(field)),
+  fields: (model) => scalarFieldsOf(model).map((field) => fieldSuggestion(field)),
   orderBy: (model) => model.fields.map(fieldSuggestion),
   data: (model) => model.fields.map(fieldSuggestion),
   nested: (model) =>
@@ -298,14 +296,14 @@ export function suggestionsAt(
   if (context.kind === 'delegate') {
     return [
       ...models.map((model): Suggestion => ({
-        label: delegateOf(model.name),
+        label: lowerFirst(model.name),
         detail: `model ${model.name}`,
         kind: 'model',
       })),
       { label: '$transaction', detail: 'run several calls as one batch', kind: 'operation' },
     ]
   }
-  const delegate = models.find((candidate) => delegateOf(candidate.name) === context.delegate)
+  const delegate = models.find((candidate) => lowerFirst(candidate.name) === context.delegate)
   if (delegate === undefined) return []
   if (context.kind === 'operation') {
     return Object.entries(OPERATIONS).map(([label, operation]) => ({

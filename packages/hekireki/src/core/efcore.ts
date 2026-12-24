@@ -4,14 +4,15 @@ import { Effect } from 'effect'
 import { emitMany } from '../emit/index.js'
 import { efcoreFiles } from '../generator/efcore.js'
 import { isCSharpIdentifier, isCSharpTypeName } from '../helper/efcore.js'
-import { getString } from '../prisma/config.js'
+import { getString } from '../utils/prisma/config.js'
+import { activeProvider } from '../utils/prisma/provider.js'
 import { GeneratorConfigError } from './errors.js'
 import { requireOutput } from './output.js'
 
 export function efcore(options: GeneratorOptions) {
   return Effect.gen(function* () {
     const output = yield* requireOutput(options, 'Hekireki-EFCore')
-    const provider = options.datasources[0]?.activeProvider ?? 'postgresql'
+    const provider = activeProvider(options) ?? 'postgresql'
     if (provider !== 'postgresql' && provider !== 'mysql' && provider !== 'sqlite') {
       return yield* new GeneratorConfigError({
         message: `Unsupported provider for Hekireki-EFCore: ${provider}. Supported providers are postgresql, mysql and sqlite.`,

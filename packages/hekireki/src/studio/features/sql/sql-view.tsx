@@ -19,10 +19,11 @@ import type { InferResponseType } from 'hono/client'
 import { useCallback, useMemo, useState } from 'react'
 import { LuPlay } from 'react-icons/lu'
 
+import { dbNameOf, scalarFieldsOf } from '../../../utils/prisma/model.js'
 import { useDb, usePostDbExplain, usePostDbSql, useSchema } from '../../hooks/index.js'
 import type { dbClient } from '../../lib/index.js'
 import { useUiStore } from '../../lib/index.js'
-import { SchemaCanvas } from '../schema/schema-view.js'
+import { SchemaPane } from '../schema/schema-pane.js'
 import { useAnalysis } from './analysis.js'
 
 // How the page is shared out: the editor beside the schema, and the editor above the views.
@@ -73,7 +74,7 @@ function tabOf(key: string | number): Tab {
 type Statement = InferResponseType<typeof dbClient.db.analyze.$post, 200>['statements'][number]
 type SqlResult = InferResponseType<typeof dbClient.db.sql.$post, 200>
 type Database = InferResponseType<typeof dbClient.db.$get, 200>
-type Schema = Parameters<typeof SchemaCanvas>[0]['schema']
+type Schema = Parameters<typeof SchemaPane>[0]['schema']
 
 /** The parts of the picked statement the panes draw, or nothing while there is none. */
 function statementParts(statement: Statement | null) {
@@ -107,13 +108,14 @@ function analysisStatusOf(failed: boolean, analyzing: boolean, statement: Statem
  * Completion and hovers offer the names the database knows — `@@map` / `@map` over the Prisma
  * names — with the Prisma type beside each one.
  */
-function editorTables(schema: Schema | null) {
+function editorTables(schema: Schema) {
   return (schema?.models ?? []).map((model) => ({
-    name: model.dbName ?? model.name,
+    name: dbNameOf(model),
     detail: `model ${model.name}`,
-    columns: model.fields
-      .filter((field) => field.kind !== 'object')
-      .map((field) => ({ name: field.dbName ?? field.name, detail: fieldTypeLabel(field) })),
+    columns: scalarFieldsOf(model).map((field) => ({
+      name: dbNameOf(field),
+      detail: fieldTypeLabel(field),
+    })),
   }))
 }
 
@@ -207,40 +209,10 @@ function SqlHeader({
   )
 }
 
-function SchemaBody({
-  schema,
-  touched,
-}: {
-  readonly schema: Schema | null
-  readonly touched: ReturnType<typeof highlightOf>
-}) {
-  if (schema === null) return null
-  if (schema.models.length === 0) {
-    return <div className="p-6 text-muted">No models in the schema.</div>
-  }
-  return <SchemaCanvas schema={schema} focus={null} touched={touched} compact />
-}
-
-function SchemaPane({
-  schema,
-  touched,
-}: {
-  readonly schema: Schema | null
-  readonly touched: ReturnType<typeof highlightOf>
-}) {
-  return (
-    <div className="flex min-h-0 min-w-0 flex-col">
-      <div className="flex items-center gap-3 border-b border-line bg-surface px-4 py-2 text-code text-muted">
-        <span className="heading mb-0">Schema</span>
-        <span className="truncate">
-          {touched === null
-            ? 'Every model; the ones a statement touches light up as you type.'
-            : `${touched.size} ${touched.size === 1 ? 'table' : 'tables'} touched · the columns read are marked`}
-        </span>
-      </div>
-      <SchemaBody schema={schema} touched={touched} />
-    </div>
-  )
+/** What the title bar of the schema says of the tables the statement touches. */
+function touchedNote(touched: ReturnType<typeof highlightOf>) {
+  if (touched === null) return 'Every model; the ones a statement touches light up as you type.'
+  return `${touched.size} ${touched.size === 1 ? 'table' : 'tables'} touched · the columns read are marked`
 }
 
 /** The text as it settles, read into statements, and the one picked among them. */
@@ -321,9 +293,7 @@ export function SqlView({
   const onOpenTable = useCallback(
     (table: string) => {
       const key = table.toLowerCase()
-      const model = schema?.models.find(
-        (candidate) => (candidate.dbName ?? candidate.name).toLowerCase() === key,
-      )
+      const model = schema?.models.find((candidate) => dbNameOf(candidate).toLowerCase() === key)
       if (model === undefined) return
       void navigate({ to: '/models/$name', params: { name: model.name } })
     },
@@ -473,7 +443,7 @@ export function SqlView({
         max={0.8}
         label="Resize the schema"
         first={workspace}
-        second={<SchemaPane schema={schema} touched={touched} />}
+        second={<SchemaPane schema={schema} touched={touched} note={touchedNote(touched)} />}
       />
     </section>
   )

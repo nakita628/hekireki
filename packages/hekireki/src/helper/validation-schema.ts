@@ -1,4 +1,5 @@
-import { docBlockLines, extractObjectType, stripAnnotations } from '../annotation/index.js'
+import { docBlockLines, extractObjectType, stripAnnotations } from '../utils/annotation/index.js'
+import { scalarFieldsOf } from '../utils/prisma/model.js'
 
 export function makePropertiesGenerator(
   libraryPrefix: string,
@@ -115,8 +116,7 @@ export function validationSchemas(
   if (config.onWarning !== undefined) {
     const enumNames = new Set((config.enums ?? []).map((e) => e.name))
     const missing = models.flatMap((model) =>
-      model.fields
-        .filter((f) => f.kind !== 'object')
+      scalarFieldsOf(model)
         .filter((f) => {
           if (config.extractValidation(f.documentation) !== null) return false
           if ((config.typeMapping?.[f.type] ?? '') !== '') return false

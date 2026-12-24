@@ -4,6 +4,7 @@ import type { DiagramTheme, WireStyle } from 'er-chart'
 
 import { annotatedDbmlRefs, makeEnums, makeRelations, makeTables } from '../helper/dbml.js'
 import { makeSchema } from '../studio/api/domain/schema.js'
+import { enumsInUse } from '../utils/prisma/enum.js'
 
 /** The schema as DBML, named as the database names it: every `@map` / `@@map` applied. */
 export function dbmlContent(datamodel: DMMF.Datamodel) {
@@ -66,9 +67,7 @@ export function neighborhood(schema: DiagramSchema, model: string) {
   )
   const names = new Set([model, ...relations.flatMap((r) => [r.from.model, r.to.model])])
   const models = schema.models.filter((m) => names.has(m.name))
-  const held = new Set(
-    models.flatMap((m) => m.fields.filter((f) => f.kind === 'enum').map((f) => f.type)),
-  )
+  const held = enumsInUse(models)
   return { models, relations, enums: schema.enums.filter((e) => held.has(e.name)) }
 }
 

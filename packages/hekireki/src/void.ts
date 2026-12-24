@@ -1,8 +1,6 @@
-import { layer as nodeFileSystemLayer } from '@effect/platform-node/NodeFileSystem'
-import { Effect } from 'effect'
-
 import { voidSchemaCode } from './core/void.js'
 import type { VoidSchemaOptions } from './core/void.js'
+import { runWithFiles } from './file/run.js'
 
 export type { VoidSchemaOptions } from './core/void.js'
 export type { ExternalTables } from './helper/drizzle.js'
@@ -21,10 +19,5 @@ export type { ExternalTables } from './helper/drizzle.js'
  * ```
  */
 export function voidSchema(options: VoidSchemaOptions): Promise<string> {
-  return Effect.runPromise(
-    voidSchemaCode(options).pipe(
-      Effect.mapError((error) => new Error(error.message)),
-      Effect.provide(nodeFileSystemLayer),
-    ),
-  )
+  return runWithFiles(voidSchemaCode(options))
 }

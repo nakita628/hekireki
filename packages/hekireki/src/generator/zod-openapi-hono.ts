@@ -9,12 +9,12 @@ import {
   makePaths,
   makeRowSchema,
 } from '../helper/zod-openapi-hono.js'
-import { toYaml } from '../literal/yaml.js'
-import type { YamlValue } from '../literal/yaml.js'
-import { makeSnakeCase } from '../naming/case.js'
-import { pluralize } from '../naming/humanizer.js'
-import { allocate } from '../naming/index.js'
 import type { AuthKind } from '../types/index.js'
+import { isRecord } from '../utils/guard/index.js'
+import { toYaml } from '../utils/literal/yaml.js'
+import { makeSnakeCase } from '../utils/naming/case.js'
+import { pluralize } from '../utils/naming/humanizer.js'
+import { allocate } from '../utils/naming/unique.js'
 
 /** The names a model's schemas take: `User`, `UserCreate`, `UserUpdate`, a number added on a clash. */
 function schemaNames(models: readonly DMMF.Model[]) {
@@ -69,11 +69,6 @@ function securityScheme(kind: AuthKind): {
       }
 }
 
-/** Whether a YAML value is a map, as an operation or a set of responses is. */
-function isMap(value: YamlValue | undefined): value is OpenApiSchema {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 /** An operation that asks for the token, and says it answers 401 without one, 403 without a role. */
 function guardedOperation(
   operation: OpenApiSchema,
@@ -84,7 +79,7 @@ function guardedOperation(
     ...operation,
     security: [{ [security.name]: [] }],
     responses: {
-      ...(isMap(responses) ? responses : {}),
+      ...(isRecord(responses) ? responses : {}),
       '401': { description: security.missing },
       '403': { description: 'The token holds none of the roles the API asks for.' },
     },
@@ -98,7 +93,7 @@ function guardedItem(
 ): OpenApiSchema {
   return Object.fromEntries(
     Object.entries(item).map(([key, value]) =>
-      key !== 'parameters' && isMap(value)
+      key !== 'parameters' && isRecord(value)
         ? [key, guardedOperation(value, security)]
         : [key, value],
     ),

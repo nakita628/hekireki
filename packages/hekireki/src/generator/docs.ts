@@ -1,6 +1,8 @@
 import type { DMMF } from '@prisma/generator-helper'
 
 import { makeSchema } from '../studio/api/domain/schema.js'
+import { nonNull } from '../utils/list/index.js'
+import { dbNameOf, scalarFieldsOf } from '../utils/prisma/model.js'
 import type { PlannedStatement, QueryExample } from './query-examples.js'
 
 type Schema = ReturnType<typeof makeSchema>
@@ -127,19 +129,15 @@ function constraintsOf(field: Field, model: Model) {
 }
 
 function fieldsOf(model: Model) {
-  const rows = model.fields
-    .filter((field) => field.kind !== 'object')
-    .map((field) => {
-      const name =
-        field.dbName === null
-          ? inline(field.name)
-          : `${inline(field.name)} (${inline(field.dbName)})`
-      const defaults = [
-        ...(field.default === null ? [] : [inline(field.default)]),
-        ...(field.isUpdatedAt ? [inline('@updatedAt')] : []),
-      ].join(' ')
-      return `| ${[name, typeOf(field), constraintsOf(field, model), defaults, field.documentation ?? ''].map((text) => cell(text)).join(' | ')} |`
-    })
+  const rows = scalarFieldsOf(model).map((field) => {
+    const name =
+      field.dbName === null ? inline(field.name) : `${inline(field.name)} (${inline(field.dbName)})`
+    const defaults = [
+      ...(field.default === null ? [] : [inline(field.default)]),
+      ...(field.isUpdatedAt ? [inline('@updatedAt')] : []),
+    ].join(' ')
+    return `| ${[name, typeOf(field), constraintsOf(field, model), defaults, field.documentation ?? ''].map((text) => cell(text)).join(' | ')} |`
+  })
   return [
     '| Field | Type | Constraints | Default | Description |',
     '| --- | --- | --- | --- | --- |',
@@ -243,10 +241,10 @@ function modelSection(
   queries: readonly DocsQuery[],
   client: keyof typeof SQL_BUILDER,
 ) {
-  const table = model.dbName ?? model.name
+  const table = dbNameOf(model)
   const intro = [
     ...(model.dbName === null ? [] : [`Table ${inline(model.dbName)}.`]),
-    ...(model.documentation === null ? [] : [model.documentation]),
+    ...nonNull(model.documentation),
   ].join(' ')
   const related = relations.some((r) => r.from.model === model.name || r.to.model === model.name)
   const indexes = model.indexes.map((index) => `- ${inline(index.attribute)}`)
@@ -267,7 +265,7 @@ function modelSection(
 function enumSection(value: Schema['enums'][number], ddl: ReadonlyMap<string, readonly string[]>) {
   const intro = [
     ...(value.dbName === null ? [] : [`Type ${inline(value.dbName)}.`]),
-    ...(value.documentation === null ? [] : [value.documentation]),
+    ...nonNull(value.documentation),
   ].join(' ')
   const values = value.values.map((v) =>
     v.dbName === null ? `- ${inline(v.name)}` : `- ${inline(v.name)} (${inline(v.dbName)})`,
@@ -276,7 +274,7 @@ function enumSection(value: Schema['enums'][number], ddl: ReadonlyMap<string, re
     heading('enum', value.name),
     ...(intro === '' ? [] : [intro]),
     values.join('\n'),
-    ...sqlBlock('Definition', ddl.get(`enum:${value.dbName ?? value.name}`)),
+    ...sqlBlock('Definition', ddl.get(`enum:${dbNameOf(value)}`)),
   ].join('\n\n')
 }
 
@@ -309,11 +307,11 @@ export function docsMarkdown(input: {
   const queriesByModel = Map.groupBy(input.queries, (query) => query.example.model)
   const models = schema.models.map(
     (model) =>
-      `| [${model.name}](#${anchor('model', model.name)}) | ${inline(model.dbName ?? model.name)} | ${cell(model.documentation ?? '')} |`,
+      `| [${model.name}](#${anchor('model', model.name)}) | ${inline(dbNameOf(model))} | ${cell(model.documentation ?? '')} |`,
   )
   const enums = schema.enums.map(
     (value) =>
-      `| [${value.name}](#${anchor('enum', value.name)}) | ${inline(value.dbName ?? value.name)} | ${cell(value.documentation ?? '')} |`,
+      `| [${value.name}](#${anchor('enum', value.name)}) | ${inline(dbNameOf(value))} | ${cell(value.documentation ?? '')} |`,
   )
   return `${[
     '# Schema docs',

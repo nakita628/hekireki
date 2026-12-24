@@ -1,4 +1,4 @@
-import { docBlockLines, makeValidationExtractor } from '../annotation/index.js'
+import { docBlockLines, makeValidationExtractor } from '../utils/annotation/index.js'
 import { schemaFromFields, validationSchemas } from './validation-schema.js'
 
 export function makeTypeBoxInfer(modelName: string) {

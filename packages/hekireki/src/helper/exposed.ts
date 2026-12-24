@@ -1,36 +1,32 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { docBlockLines, stripAnnotations } from '../annotation/index.js'
-import { exprRef, REF, typeRef } from '../literal/placeholder.js'
-import { allocate, pascalCase } from '../naming/index.js'
-import type { ManyToMany } from '../prisma/model.js'
+import { docBlockLines, stripAnnotations } from '../utils/annotation/index.js'
+import { isReadonlyArray } from '../utils/guard/index.js'
+import { indexByName, itemsNamed, nonNull } from '../utils/list/index.js'
+import { floatLiteral, zeroPadded } from '../utils/literal/number.js'
+import { exprRef, REF, typeRef } from '../utils/literal/placeholder.js'
+import { escapedText } from '../utils/literal/quoted.js'
+import { pascalCase, upperFirst } from '../utils/naming/case.js'
+import { allocate } from '../utils/naming/unique.js'
+import { prismaConstraintName } from '../utils/prisma/constraint.js'
+import { parseDateTimeDefault, shift, sqlTimestamp } from '../utils/prisma/date-time.js'
+import { isAutoincrement, isFunctionDefault } from '../utils/prisma/default.js'
+import { storedEnumValue } from '../utils/prisma/enum.js'
+import type { IndexInfo, PartialIndex } from '../utils/prisma/indexes.js'
 import {
-  backRelation,
-  columnName,
-  isFunctionDefault,
-  isListDefault,
-  lengthArg,
-  manyToManyRelations,
-  scalarFields,
-  tableName,
-} from '../prisma/model.js'
-import { ATTRIBUTE_TOKEN, partialIndexWhere } from '../prisma/partial-index.js'
-import {
-  entityKey,
-  fieldNames,
   INDEX_METHODS,
+  entityKey,
   indexName,
   isSameFieldSet,
   modelIndexes,
   operatorClassName,
-  parseDateTimeDefault,
-  prismaConstraintName,
-  shift,
-  sqlArray,
-  sqlString,
-  sqlTimestamp,
-} from '../prisma/postgres.js'
-import type { IndexInfo } from '../prisma/postgres.js'
+  partialIndex,
+} from '../utils/prisma/indexes.js'
+import { dbNameOf, fieldNamesOf, isScalarField, scalarFieldsOf } from '../utils/prisma/model.js'
+import { hasNativeType, lengthArg, nativeArgs } from '../utils/prisma/native-type.js'
+import { ATTRIBUTE_TOKEN, partialIndexWhere } from '../utils/prisma/partial-index.js'
+import type { ManyToMany } from '../utils/prisma/relation.js'
+import { backRelation, isForeignKeyField, manyToManyRelations } from '../utils/prisma/relation.js'
 import {
   PRISMA_STRING,
   prismaBlocks,
@@ -38,8 +34,9 @@ import {
   relationMaps,
   relationMode,
   viewNames,
-} from '../prisma/schema-text.js'
-import type { PrismaBlock } from '../prisma/schema-text.js'
+} from '../utils/prisma/schema-text.js'
+import type { PrismaBlock } from '../utils/prisma/schema-text.js'
+import { quotedName, sqlArray, sqlString } from '../utils/sql/quote.js'
 
 // Generated Kotlin names a class through a placeholder: `\0T|java.time.Instant\0` where a type is
 // expected, `\0E|...\0` where a class is the receiver of a call (`Instant.now()`), `\0F|...\0` for a
@@ -189,6 +186,16 @@ function kotlinName(name: string) {
   return KOTLIN_KEYWORDS.has(name) ? `\`${name}\`` : name
 }
 
+const KOTLIN_ESCAPES: ReadonlyMap<string, string> = new Map([
+  ['\\', '\\\\'],
+  ['"', '\\"'],
+  ['$', '\\$'],
+  ['\n', '\\n'],
+  ['\r', '\\r'],
+  ['\t', '\\t'],
+  ['\b', '\\b'],
+])
+
 /**
  * A Kotlin string literal of the value. `$` starts a template in Kotlin, so it is escaped along
  * with the quote, the backslash and the characters that cannot stand raw in a string.
@@ -197,23 +204,7 @@ function kotlinName(name: string) {
  * @returns The literal, quotes included.
  */
 export function kotlinString(value: string) {
-  const escaped = Array.from({ length: value.length }, (_, index) => value.charAt(index))
-    .map((char) => {
-      const code = char.codePointAt(0) ?? 0
-      if (char === '\\') return '\\\\'
-      if (char === '"') return '\\"'
-      if (char === '$') return '\\$'
-      if (char === '\n') return '\\n'
-      if (char === '\r') return '\\r'
-      if (char === '\t') return '\\t'
-      if (char === '\b') return '\\b'
-      if (code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x20_28 || code === 0x20_29) {
-        return `\\u${code.toString(16).toUpperCase().padStart(4, '0')}`
-      }
-      return char
-    })
-    .join('')
-  return `"${escaped}"`
+  return `"${escapedText(value, KOTLIN_ESCAPES)}"`
 }
 
 /**
@@ -281,16 +272,6 @@ export function enumSchemas(blocks: readonly PrismaBlock[]) {
   )
 }
 
-function partialIndex(index: IndexInfo, where: string): PlannedIndex {
-  return {
-    type: index.type,
-    fields: index.fields,
-    ...(index.dbName === undefined ? {} : { dbName: index.dbName }),
-    ...(index.algorithm === undefined ? {} : { algorithm: index.algorithm }),
-    where,
-  }
-}
-
 /**
  * The text of each numeric `@default`, by `Model.field`. DMMF carries one as a JavaScript number,
  * which holds no more digits than a double; a Decimal default is taken as written.
@@ -320,10 +301,6 @@ function numericDefaults(blocks: readonly PrismaBlock[]) {
   )
 }
 
-function sqlQuoted(name: string) {
-  return `"${name.replaceAll('"', '""')}"`
-}
-
 // Exposed lower-cases a table or constraint name it is handed unquoted, as PostgreSQL folds one,
 // and splits it at a dot; a name in any other case is handed over quoted, which Exposed keeps.
 function isFolded(name: string) {
@@ -331,14 +308,16 @@ function isFolded(name: string) {
 }
 
 function exposedTableName(model: DMMF.Model) {
-  return qualifiedTableName(model.schema, tableName(model))
+  return qualifiedTableName(model.schema, dbNameOf(model))
 }
 
 function qualifiedTableName(schema: string | null, table: string) {
-  if (schema === null || schema === '') return isFolded(table) ? sqlQuoted(table) : table
+  if (schema === null || schema === '') {
+    return isFolded(table) ? quotedName(table, 'postgresql') : table
+  }
   // `schema."Table"` is lower-cased whole, so a schema-qualified name is quoted throughout or not at all.
   return isFolded(schema) || isFolded(table)
-    ? `${sqlQuoted(schema)}.${sqlQuoted(table)}`
+    ? `${quotedName(schema, 'postgresql')}.${quotedName(table, 'postgresql')}`
     : `${schema}.${table}`
 }
 
@@ -346,14 +325,14 @@ function qualifiedTableName(schema: string | null, table: string) {
 // case-insensitive, and splits one at a dot.
 function exposedColumnName(name: string) {
   const isCapitals = name === name.toUpperCase() && name !== name.toLowerCase()
-  return isCapitals || /["'.`]/u.test(name) ? sqlQuoted(name) : name
+  return isCapitals || /["'.`]/u.test(name) ? quotedName(name, 'postgresql') : name
 }
 
 // Exposed cuts a constraint name to PostgreSQL's 63 characters, quotes included: a quoted name
 // longer than that would lose its closing quote, so it is handed over unquoted instead.
 function exposedConstraintName(name: string) {
   if (!isFolded(name)) return name
-  const quoted = sqlQuoted(name)
+  const quoted = quotedName(name, 'postgresql')
   return quoted.length > 63 ? name : quoted
 }
 
@@ -447,11 +426,8 @@ type Key =
 function modelKey(model: DMMF.Model, indexes: readonly IndexInfo[]): Key {
   const index = entityKey(model, indexes)
   if (index === null) return { kind: 'none' }
-  const byName = new Map(model.fields.map((f) => [f.name, f]))
-  const fields = fieldNames(index).flatMap((name) => {
-    const field = byName.get(name)
-    return field === undefined ? [] : [field]
-  })
+  const byName = indexByName(model.fields)
+  const fields = itemsNamed(fieldNamesOf(index), byName)
   const [first] = fields
   if (fields.length !== index.fields.length || first === undefined) return { kind: 'none' }
   return fields.length === 1
@@ -461,7 +437,7 @@ function modelKey(model: DMMF.Model, indexes: readonly IndexInfo[]): Key {
 
 function keyFieldNames(key: Key) {
   if (key.kind === 'single') return [key.field.name]
-  if (key.kind === 'composite') return key.fields.map((f) => f.name)
+  if (key.kind === 'composite') return fieldNamesOf(key)
   return []
 }
 
@@ -541,9 +517,8 @@ function kotlinType(field: DMMF.Field | undefined) {
   if (field === undefined) return ''
   if (field.kind === 'enum') return `enum:${field.type}`
   const map =
-    (field.nativeType !== undefined && field.nativeType !== null
-      ? nativeMapping(...field.nativeType)
-      : null) ?? scalarMapping(field.type)
+    (hasNativeType(field) ? nativeMapping(field.nativeType[0], nativeArgs(field)) : null) ??
+    scalarMapping(field.type)
   return `${map.kotlin}:${field.isList}`
 }
 
@@ -567,18 +542,14 @@ function foreignKeys(
   keyOf: (model: DMMF.Model) => Key,
   maps: ReadonlyMap<string, string>,
 ) {
-  const modelsByName = new Map(models.map((m) => [m.name, m]))
-  const fieldsByModel = new Map(
-    models.map((m) => [m.name, new Map(m.fields.map((f) => [f.name, f]))]),
-  )
+  const modelsByName = indexByName(models)
+  const fieldsByModel = new Map(models.map((m) => [m.name, indexByName(m.fields)]))
   const fieldOf = (model: DMMF.Model, name: string) => fieldsByModel.get(model.name)?.get(name)
   return models.flatMap((dependent) => {
-    const relations = dependent.fields.filter(
-      (f) => f.kind === 'object' && (f.relationFromFields ?? []).length > 0,
-    )
+    const relations = dependent.fields.filter((f) => isForeignKeyField(f))
     return relations.flatMap((navigation, position): ForeignKey[] => {
       const principal = modelsByName.get(navigation.type)
-      const from = navigation.relationFromFields ?? []
+      const from = navigation.relationFromFields
       const to = navigation.relationToFields ?? []
       if (principal === undefined || from.length !== to.length) return []
       const principalKey = keyOf(principal)
@@ -594,10 +565,11 @@ function foreignKeys(
       const inline =
         from.length === 1 &&
         kotlinType(fromFields[0]) === kotlinType(toFields[0]) &&
-        !relations.slice(0, position).some((earlier) => {
-          const earlierFrom = earlier.relationFromFields ?? []
-          return earlierFrom.length === 1 && earlierFrom[0] === from[0]
-        })
+        !relations
+          .slice(0, position)
+          .some(
+            ({ relationFromFields: [first, ...rest] }) => first === from[0] && rest.length === 0,
+          )
       const isRequired = fromFields.every((field) => field?.isRequired === true)
       // Prisma restricts the delete of a row a required column references, even when others in the
       // key are optional.
@@ -607,10 +579,10 @@ function foreignKeys(
         maps.get(`${dependent.name}.${navigation.name}`) ??
         prismaConstraintName(
           [
-            tableName(dependent),
+            dbNameOf(dependent),
             ...from.map((field) => {
               const found = fieldOf(dependent, field)
-              return found !== undefined ? columnName(found) : field
+              return found !== undefined ? dbNameOf(found) : field
             }),
           ].join('_'),
           '_fkey',
@@ -660,7 +632,7 @@ type ExposedPlan = {
   readonly models: readonly DMMF.Model[]
   readonly enums: readonly DMMF.DatamodelEnum[]
   readonly enumSchemas: ReadonlyMap<string, string>
-  readonly indexesOf: (model: DMMF.Model) => readonly PlannedIndex[]
+  readonly indexesOf: (model: DMMF.Model) => readonly PartialIndex[]
   readonly keyOf: (model: DMMF.Model) => Key
   readonly foreignKeys: readonly ForeignKey[]
   /** False with `relationMode = "prisma"`, which leaves the join tables without foreign keys too. */
@@ -678,9 +650,6 @@ type ExposedPlan = {
   readonly inverseKeyOf: (field: DMMF.Field) => ForeignKey | undefined
 }
 
-/** An index, and the condition of a partial one as SQL. */
-type PlannedIndex = IndexInfo & { readonly where?: string }
-
 type SchemaInfo = Omit<ExposedPlan, 'names'>
 
 function hasEntity(schema: Pick<SchemaInfo, 'dao' | 'keyOf'>, model: DMMF.Model) {
@@ -692,11 +661,7 @@ function isKeyField(schema: Pick<SchemaInfo, 'keyOf'>, model: DMMF.Model, field:
 }
 
 function isSmallserial(field: DMMF.Field) {
-  return (
-    isFunctionDefault(field.default) &&
-    field.default.name === 'autoincrement' &&
-    field.nativeType?.[0] === 'SmallInt'
-  )
+  return isAutoincrement(field) && field.nativeType?.[0] === 'SmallInt'
 }
 
 /**
@@ -841,7 +806,7 @@ function planNames(schema: SchemaInfo, packageName: string) {
             ? [...KEYLESS_TABLE_MEMBERS, ...TABLE_NESTED_TYPES]
             : [...TABLE_MEMBERS, ...TABLE_NESTED_TYPES]
         const allocated = allocate(
-          scalarFields(model)
+          scalarFieldsOf(model)
             .filter((f) => f.name !== keyField)
             .map((f) => ({ key: f.name, candidate: propertyName(f.name) })),
           reserved,
@@ -866,7 +831,7 @@ function planNames(schema: SchemaInfo, packageName: string) {
               model.fields
                 .filter(
                   (f) =>
-                    ((f.kind === 'scalar' || f.kind === 'enum') && f.name !== keyField) ||
+                    (isScalarField(f) && f.name !== keyField) ||
                     (f.kind === 'object' && relations.has(f.name)),
                 )
                 .map((f) => ({ key: f.name, candidate: propertyName(f.name) })),
@@ -919,7 +884,7 @@ export function planExposed(
   const indexes = new Map(
     models.map((m) => [
       m.name,
-      modelIndexes(m, datamodel.indexes ?? []).map((index): PlannedIndex => {
+      modelIndexes(m, datamodel.indexes ?? []).map((index): PartialIndex => {
         const where = whereOf(m, index)
         return where === undefined ? index : partialIndex(index, where)
       }),
@@ -1001,11 +966,11 @@ function enumName(plan: ExposedPlan, name: string) {
  * @returns The type's name, quoted.
  */
 function enumSqlType(plan: Pick<ExposedPlan, 'enumSchemas'>, e: DMMF.DatamodelEnum) {
-  const dbName = e.dbName ?? e.name
+  const dbName = dbNameOf(e)
   const schema = plan.enumSchemas.get(e.name)
   return schema !== undefined && schema !== ''
-    ? `${sqlQuoted(schema)}.${sqlQuoted(dbName)}`
-    : sqlQuoted(dbName)
+    ? `${quotedName(schema, 'postgresql')}.${quotedName(dbName, 'postgresql')}`
+    : quotedName(dbName, 'postgresql')
 }
 
 type TemporalKind = 'timestamp' | 'timestamptz' | 'date' | 'time' | 'timetz'
@@ -1119,7 +1084,7 @@ function temporalMapping(
       timetz: ['pgTimetz', 'PgTimetzColumnType'],
     } as const
   )[kind]
-  const args = precision === null ? [] : [precision]
+  const args = nonNull(precision)
   return mapping(
     typeRef(kotlin),
     supportColumn(factory, args),
@@ -1172,7 +1137,7 @@ function postgresMapping(plan: ExposedPlan, field: DMMF.Field) {
     const e = plan.enums.find((candidate) => candidate.name === field.type)
     const name = enumName(plan, field.type)
     const args = [
-      kotlinString(e !== undefined ? enumSqlType(plan, e) : sqlQuoted(field.type)),
+      kotlinString(e !== undefined ? enumSqlType(plan, e) : quotedName(field.type, 'postgresql')),
       `${exprRef(local(name))}.entries`,
       `${exprRef(local(name))}::dbName`,
     ]
@@ -1184,9 +1149,8 @@ function postgresMapping(plan: ExposedPlan, field: DMMF.Field) {
     )
   }
   return (
-    (field.nativeType !== undefined && field.nativeType !== null
-      ? nativeMapping(...field.nativeType)
-      : null) ?? scalarMapping(field.type)
+    (hasNativeType(field) ? nativeMapping(field.nativeType[0], nativeArgs(field)) : null) ??
+    scalarMapping(field.type)
   )
 }
 
@@ -1318,16 +1282,6 @@ function longLiteral(value: string | number | boolean) {
   return number > LONG_MIN && number <= LONG_MAX ? `${text}L` : null
 }
 
-// A double as Kotlin reads it: a whole number needs a fraction to be a Double literal.
-function doubleText(value: number) {
-  const text = String(value)
-  return /^-?\d+$/u.test(text) ? `${text}.0` : text
-}
-
-function pad(value: number, width = 2) {
-  return String(value).padStart(width, '0')
-}
-
 // A timestamp default as the value Prisma Client writes for it: the instant the literal names, in
 // UTC — the UTC clock in a column without a time zone, the UTC date in a date column, the UTC time
 // of day at offset zero in a timetz column. (The DEFAULT Prisma Migrate writes is the literal
@@ -1338,10 +1292,10 @@ function temporalLiteral(value: string, kind: TemporalKind) {
   if (parsed === null) return null
   const moment = shift(parsed, parsed.offsetMinutes)
   if (moment.year > 9999) return null
-  const date = `${pad(moment.year, 4)}-${pad(moment.month)}-${pad(moment.day)}`
+  const date = `${zeroPadded(moment.year, 4)}-${zeroPadded(moment.month)}-${zeroPadded(moment.day)}`
   const fraction =
-    moment.microsecond === 0 ? '' : `.${pad(moment.microsecond, 6).replace(/0+$/u, '')}`
-  const time = `${pad(moment.hour)}:${pad(moment.minute)}:${pad(moment.second)}${fraction}`
+    moment.microsecond === 0 ? '' : `.${zeroPadded(moment.microsecond, 6).replace(/0+$/u, '')}`
+  const time = `${zeroPadded(moment.hour)}:${zeroPadded(moment.minute)}:${zeroPadded(moment.second)}${fraction}`
   if (kind === 'date') return `${exprRef(KT.LocalDate)}.parse(${kotlinString(date)})`
   if (kind === 'time') return `${exprRef(KT.LocalTime)}.parse(${kotlinString(time)})`
   if (kind === 'timetz') return `${exprRef(KT.OffsetTime)}.parse(${kotlinString(`${time}Z`)})`
@@ -1382,7 +1336,7 @@ const KOTLIN_LITERALS: { readonly [kind in LiteralKind]: LiteralWriter } = {
   long: (value) => longLiteral(value),
   float: (value) => (typeof value === 'number' && Number.isFinite(value) ? `${value}f` : null),
   double: (value) =>
-    typeof value === 'number' && Number.isFinite(value) ? doubleText(value) : null,
+    typeof value === 'number' && Number.isFinite(value) ? floatLiteral(value) : null,
   decimal: (value) =>
     /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/iu.test(String(value))
       ? `${exprRef(KT.BigDecimal)}(${kotlinString(String(value))})`
@@ -1418,10 +1372,12 @@ function sqlValue(
   map: Mapping,
 ) {
   if (map.literal === 'enum') {
-    const label = plan.enums
-      .find((e) => e.name === field.type)
-      ?.values.find((v) => v.name === value)
-    return sqlString(label?.dbName ?? String(value))
+    return sqlString(
+      storedEnumValue(
+        plan.enums.find((e) => e.name === field.type),
+        String(value),
+      ),
+    )
   }
   if (map.literal === 'bytes' && typeof value === 'string') {
     return sqlString(`\\x${hexOfBase64(value)}`)
@@ -1502,7 +1458,7 @@ function defaultPlan(
       : null
   if (def === undefined) return updatedAt
   if (isFunctionDefault(def)) return functionDefaultPlan(def, field, map, updatedAt)
-  if (isListDefault(def)) return listDefaultPlan(plan, def, field, map)
+  if (isReadonlyArray(def)) return listDefaultPlan(plan, def, field, map)
   return literalDefaultPlan(plan, def, field, map)
 }
 
@@ -1572,7 +1528,7 @@ function literalDefaultPlan(
   // a column without a time zone, Exposed writes CR and LF into a string literal as `\r` `\n`, and
   // an apostrophe into a JSON one as it is: the DEFAULT is then Prisma's, the value an insert
   // starts from Prisma Client's.
-  const parsed = typeof def === 'string' ? parseDateTimeDefault(def) : null
+  const parsed = parseDateTimeDefault(def)
   const isShifted =
     map.temporal !== null &&
     map.temporal !== 'timestamptz' &&
@@ -1616,7 +1572,7 @@ function modelIndexesOf(plan: ExposedPlan, model: DMMF.Model) {
   return plan
     .indexesOf(model)
     .filter((index) =>
-      index.fields.every((f) => scalarFields(model).some((field) => field.name === f.name)),
+      index.fields.every((f) => scalarFieldsOf(model).some((field) => field.name === f.name)),
     )
 }
 
@@ -1720,7 +1676,7 @@ function columnCalls(plan: ExposedPlan, model: DMMF.Model, field: DMMF.Field) {
   const isSingleKey = key.kind === 'single' && key.field.name === field.name
   const fk = inlineForeignKey(plan, model, field)
   const isReference = isReferenceColumn(plan, fk)
-  const name = kotlinString(exposedColumnName(columnName(field)))
+  const name = kotlinString(exposedColumnName(dbNameOf(field)))
   const def = defaultPlan(plan, model, field, map)
   const smallserial = def?.kind === 'autoincrement' && !field.isList && isSmallserial(field)
   const principal = fk !== undefined ? tableRef(plan, fk.principal) : ''
@@ -1734,14 +1690,14 @@ function columnCalls(plan: ExposedPlan, model: DMMF.Model, field: DMMF.Field) {
     fk !== undefined && !isReference ? [referencesCall(plan, fk, principal)] : []
   const nullable = nullableCalls(field, isReference)
   const defaults = def === null ? [] : [defaultCall(def, smallserial, wrap)]
-  const isAutoincrement = def?.kind === 'autoincrement'
+  const increments = def?.kind === 'autoincrement'
   return [
     head,
     ...entityIdCalls(plan, fk, principal),
-    ...(isAutoincrement ? defaults : []),
+    ...(increments ? defaults : []),
     ...references,
     ...nullable,
-    ...(isAutoincrement ? [] : defaults),
+    ...(increments ? [] : defaults),
     ...uniqueIndexCalls(plan, model, field),
     ...(isSingleKey ? [{ name: 'entityId', args: [] }] : []),
   ]
@@ -2060,7 +2016,7 @@ function placeholders(blocks: readonly Block[]) {
 function aliasCandidate(fullName: string, packageName: string) {
   const owner = fullName.startsWith('.') ? packageName : packageOf(fullName)
   const segment = owner.slice(owner.lastIndexOf('.') + 1)
-  return `${segment.charAt(0).toUpperCase()}${segment.slice(1)}${simpleName(fullName)}`
+  return `${upperFirst(segment)}${simpleName(fullName)}`
 }
 
 /**
@@ -2175,7 +2131,7 @@ export function enumFile(plan: ExposedPlan, e: DMMF.DatamodelEnum) {
     headerLines(
       '    ',
       plan.names.entries.get(e.name)?.get(value.name) ?? value.name,
-      [kotlinString(value.dbName ?? value.name)],
+      [kotlinString(dbNameOf(value))],
       ',',
     ),
   )
@@ -2229,7 +2185,7 @@ function columnOrder(plan: ExposedPlan, model: DMMF.Model) {
       )
       .flatMap((fk) => fk.to),
   )
-  const fields = scalarFields(model)
+  const fields = scalarFieldsOf(model)
   return [
     ...fields.filter((f) => referenced.has(f.name)),
     ...fields.filter((f) => !referenced.has(f.name)),
@@ -2238,7 +2194,7 @@ function columnOrder(plan: ExposedPlan, model: DMMF.Model) {
 
 function indexCalls(plan: ExposedPlan, model: DMMF.Model) {
   const inline = new Set(inlineUniques(plan, model))
-  const fieldByName = new Map(model.fields.map((f) => [f.name, f]))
+  const fieldByName = indexByName(model.fields)
   return modelIndexesOf(plan, model)
     .filter((index) => (index.type === 'unique' || index.type === 'normal') && !inline.has(index))
     .map((index) => {
@@ -2261,7 +2217,7 @@ function indexCalls(plan: ExposedPlan, model: DMMF.Model) {
                       ? ''
                       : ` ${operatorClassName(f.operatorClass, field?.nativeType?.[0])}`
                   const order = f.sortOrder === 'desc' ? ' DESC' : ''
-                  const sql = `${sqlQuoted(field !== undefined ? columnName(field) : f.name)}${operator}${order}`
+                  const sql = `${quotedName(field !== undefined ? dbNameOf(field) : f.name, 'postgresql')}${operator}${order}`
                   return { name: funRef(local('indexExpression')), args: [kotlinString(sql)] }
                 }),
               },
@@ -2489,7 +2445,7 @@ function manyToManyRelationLines(
 // one through `flush`.
 function flushLines(plan: ExposedPlan, model: DMMF.Model) {
   // A key cannot change, and the DAO sets no key it has read.
-  const stamps = scalarFields(model).filter(
+  const stamps = scalarFieldsOf(model).filter(
     (f) => f.isUpdatedAt === true && !f.isList && !isKeyField(plan, model, f.name),
   )
   if (stamps.length === 0) return textLines([])
@@ -2563,7 +2519,7 @@ function entityBlocks(plan: ExposedPlan, model: DMMF.Model) {
     if (field.kind === 'object') {
       return relations.has(field.name) ? [{ field, lines: relationLines(plan, model, field) }] : []
     }
-    if (field.kind !== 'scalar' && field.kind !== 'enum') return []
+    if (!isScalarField(field)) return []
     if (key.kind === 'single' && key.field === field) return []
     const keyword = isKeyField(plan, model, field.name) ? 'val' : 'var'
     const member = kotlinName(entityProperty(plan, model, field.name))
@@ -2630,7 +2586,7 @@ function joinTableBlocks(plan: ExposedPlan, m2m: ManyToMany) {
   // A reference copies the type of the key, which for a smallserial would be another one.
   const column = (member: string, label: string, model: DMMF.Model) => {
     const key = plan.keyOf(model)
-    const labelName = kotlinString(sqlQuoted(label))
+    const labelName = kotlinString(quotedName(label, 'postgresql'))
     const target = tableRef(plan, model)
     const actions = [
       `onDelete = ${cascade}`,
@@ -2711,7 +2667,7 @@ export function schemaFile(plan: ExposedPlan) {
     ]),
   ].toSorted()
   const enumTypes = plan.enums.map((e) => {
-    const labels = e.values.map((v) => sqlString(v.dbName ?? v.name)).join(', ')
+    const labels = e.values.map((v) => sqlString(dbNameOf(v))).join(', ')
     return kotlinString(`CREATE TYPE ${enumSqlType(plan, e)} AS ENUM (${labels})`)
   })
   const tables = [

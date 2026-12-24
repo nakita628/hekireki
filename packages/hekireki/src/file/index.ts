@@ -9,6 +9,11 @@ export function readFile(path: string) {
   })
 }
 
+/** The text of a file, or null where there is none that can be read. */
+export function readFileOrNull(path: string) {
+  return readFile(path).pipe(Effect.orElseSucceed(() => null))
+}
+
 /** Reads a file as bytes. */
 export function readBytes(path: string) {
   return Effect.gen(function* () {
@@ -46,12 +51,22 @@ export function readDirectory(path: string, options?: { readonly recursive?: boo
   })
 }
 
-/** Whether the path exists at all. */
+/** The entry names of a directory, none where there is no directory that can be read. */
+export function entryNames(path: string) {
+  return readDirectory(path).pipe(Effect.orElseSucceed((): readonly string[] => []))
+}
+
+/** Whether the path exists at all; fails where that cannot be asked. */
 export function exists(path: string) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     return yield* fs.exists(path)
   })
+}
+
+/** Whether there is something at the path, taken for no where that cannot be asked. */
+export function isThere(path: string) {
+  return exists(path).pipe(Effect.orElseSucceed(() => false))
 }
 
 /** When a file last changed and how large it is, as one string; null when it is not there. */

@@ -8,6 +8,8 @@ import { parseSchema } from '../../../schema/index.js'
 import type { SchemaFile } from '../../../schema/index.js'
 import { discoverClient } from '../../../seed/discover.js'
 import { withTypeScriptImports } from '../../../seed/resolve.js'
+import { errorMessage } from '../../../utils/error/index.js'
+import { hasMethods, isObject } from '../../../utils/guard/index.js'
 import { ClientQueryError, ClientUnavailableError } from '../errors/index.js'
 
 /** What Prisma Client reports for each statement it sends, once `log` asks for query events. */
@@ -25,13 +27,7 @@ function isStudioClient(value: unknown): value is {
   readonly $transaction: (operations: readonly unknown[], options?: unknown) => Promise<unknown>
   readonly $disconnect: () => Promise<void>
 } {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    ['$on', '$transaction', '$disconnect'].every(
-      (name) => typeof Reflect.get(value, name) === 'function',
-    )
-  )
+  return hasMethods(value, ['$on', '$transaction', '$disconnect'])
 }
 
 const CreateProjectClientInput = z
@@ -130,9 +126,7 @@ function loadClient(input: z.infer<typeof LoadClientInput>) {
 /** What Prisma Client threw, as a message: it colours its messages for a terminal. */
 function clientError(error: unknown) {
   return new ClientQueryError({
-    message: stripVTControlCharacters(
-      error instanceof Error ? error.message : String(error),
-    ).trim(),
+    message: stripVTControlCharacters(errorMessage(error)).trim(),
   })
 }
 
@@ -222,10 +216,9 @@ export function createProjectClient(input: z.infer<typeof CreateProjectClientInp
           query.calls,
           (call) => {
             const delegate: unknown = Reflect.get(client, call.delegate)
-            const operation: unknown =
-              typeof delegate === 'object' && delegate !== null
-                ? Reflect.get(delegate, call.operation)
-                : undefined
+            const operation: unknown = isObject(delegate)
+              ? Reflect.get(delegate, call.operation)
+              : undefined
             if (typeof operation !== 'function') {
               return Effect.fail(
                 new ClientQueryError({

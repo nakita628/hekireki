@@ -7,8 +7,9 @@ import { emitRaw } from '../emit/index.js'
 import { dbmlContent, erDiagramPng, erDiagramSvg } from '../generator/dbml.js'
 import type { DiagramStyle } from '../generator/dbml.js'
 import { erContent } from '../generator/mermaid-er.js'
-import { getString, getStrings } from '../prisma/config.js'
 import { parseSchema } from '../schema/index.js'
+import { quotedList } from '../utils/literal/quoted.js'
+import { getString, getStrings } from '../utils/prisma/config.js'
 import { diagramStyle } from './diagram-style.js'
 import { GeneratorConfigError } from './errors.js'
 import { schemaFiles } from './schema-source.js'
@@ -136,7 +137,7 @@ export function er(options: GeneratorOptions) {
     if (unread.length > 0) {
       const extensions = [...new Set(files.map(({ extension }) => extension))]
       return yield* new GeneratorConfigError({
-        message: `Hekireki-ER does not read ${unread.map((name) => `"${name}"`).join(', ')} for ${
+        message: `Hekireki-ER does not read ${quotedList(unread)} for ${
           extensions.length === 1
             ? `a ${extensions[0]} output`
             : `the ${extensions.join(', ')} outputs`
@@ -195,7 +196,7 @@ export function erDiagramContent(options: ErDiagramOptions) {
     )
     if (unread.length > 0) {
       return yield* new GeneratorConfigError({
-        message: `Hekireki-ER does not read ${unread.map((name) => `"${name}"`).join(', ')} for the ${options.format} format; ${extension} ${accepts(FORMATS[extension].options)}.`,
+        message: `Hekireki-ER does not read ${quotedList(unread)} for the ${options.format} format; ${extension} ${accepts(FORMATS[extension].options)}.`,
       })
     }
     const style = yield* diagramStyle(

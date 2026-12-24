@@ -1,8 +1,9 @@
 import type { DMMF } from '@prisma/generator-helper'
 
+import { isReadonlyArray } from '../../utils/guard/index.js'
+import { indexByName } from '../../utils/list/index.js'
 import type { SeedRow, SeedValue } from '../config.js'
 import type { RowInput } from './context.js'
-import { isSeedList } from './context.js'
 
 /**
  * A given scalar as the column stores it, when the value can be read that way: an ISO string
@@ -31,7 +32,7 @@ function normalizeScalar(field: DMMF.Field, value: SeedValue) {
 export function normalizeValue(field: DMMF.Field, value: SeedValue) {
   if (value === null || field.kind === 'enum') return value
   if (field.isList) {
-    return isSeedList(value) ? value.map((item) => normalizeScalar(field, item)) : value
+    return isReadonlyArray(value) ? value.map((item) => normalizeScalar(field, item)) : value
   }
   return normalizeScalar(field, value)
 }
@@ -40,7 +41,7 @@ export function normalizeValue(field: DMMF.Field, value: SeedValue) {
 export function normalizeGiven(input: RowInput) {
   const { given, table } = input
   if (given === null) return {}
-  const fields = new Map(table.model.fields.map((f) => [f.name, f]))
+  const fields = indexByName(table.model.fields)
   const fitted: SeedRow = Object.fromEntries(
     table.columns
       .filter((column) => column.field in given)

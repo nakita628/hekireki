@@ -14,6 +14,7 @@ import {
   openNativeSchemaEngine,
 } from '../../../migrate/adapter/native-engine.js'
 import { MigrateConfigError, MigrateEngineError } from '../../../migrate/errors.js'
+import { isObject } from '../../../utils/guard/index.js'
 
 const CreateMigratePathsInput = z
   .object({
@@ -85,7 +86,7 @@ const FindMigrateEngineInput = z
       .readonly()
       .meta({ description: 'The schema files of the last snapshot that parsed.' }),
     driver: z
-      .custom<Driver>((value) => typeof value === 'object' && value !== null)
+      .custom<Driver>((value) => isObject(value))
       .meta({ description: 'The open connection the engine reads and writes through.' }),
     url: z.string().meta({
       description: 'The URL as found, for the PostgreSQL schema it names.',

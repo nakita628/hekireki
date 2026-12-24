@@ -1,6 +1,7 @@
 import { qualifiedName } from 'er-sql'
 
 import type { Dialect } from '../../../database/url.js'
+import { itemsNamed, nonNull } from '../../../utils/list/index.js'
 import type { makeConversions } from '../conversion.js'
 import type { ModelFixes } from '../decisions.js'
 import type { makeExpectedTables } from '../tables.js'
@@ -110,12 +111,10 @@ export function resolveFixes(input: {
     const after = parents.reduce((acc, parent) => visit(parent, [...path, key], acc), done)
     return after.includes(key) ? after : [...after, key]
   }
-  const ordered = usable
-    .reduce<readonly string[]>((done, entry) => visit(keyOf(entry.table), [], done), [])
-    .flatMap((key) => {
-      const entry = byKey.get(key)
-      return entry === undefined ? [] : [entry]
-    })
+  const ordered = itemsNamed(
+    usable.reduce<readonly string[]>((done, entry) => visit(keyOf(entry.table), [], done), []),
+    byKey,
+  )
 
   const columnsAndDuplicates = usable.reduce(
     (state, entry) =>
@@ -186,7 +185,7 @@ export function resolveFixes(input: {
 
   const changed = [...final.versions.keys()].flatMap((key) => {
     const table = versioned(key)
-    return table === null ? [] : [table]
+    return nonNull(table)
   })
   return {
     errors,

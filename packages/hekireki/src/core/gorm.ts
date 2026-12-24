@@ -4,28 +4,28 @@ import { Effect } from 'effect'
 import { emitRaw } from '../emit/index.js'
 import { generateGormModels } from '../generator/gorm.js'
 import { gormProblems } from '../helper/gorm.js'
-import { getString } from '../prisma/config.js'
-import { partialIndexWhere } from '../prisma/partial-index.js'
-import { prismaBlocks, relationMaps, viewNames } from '../prisma/schema-text.js'
-import { GeneratorConfigError } from './errors.js'
+import { getString } from '../utils/prisma/config.js'
+import { partialIndexWhere } from '../utils/prisma/partial-index.js'
+import { activeProvider } from '../utils/prisma/provider.js'
+import { prismaBlocks, relationMaps, viewNames } from '../utils/prisma/schema-text.js'
+import { refuseProblems } from './errors.js'
 import { outputFile, requireOutput } from './output.js'
 
 export function gorm(options: GeneratorOptions) {
   return Effect.gen(function* () {
     const output = yield* requireOutput(options, 'Hekireki-GORM')
     const blocks = prismaBlocks(options.datamodel)
-    const problems = gormProblems(
-      options.dmmf.datamodel.models,
-      options.datasources[0]?.activeProvider,
-      options.dmmf.datamodel.indexes,
-      partialIndexWhere(blocks, options.datasources[0]?.activeProvider),
-      viewNames(blocks),
+    const provider = activeProvider(options)
+    yield* refuseProblems(
+      'Hekireki-GORM cannot write this schema',
+      gormProblems(
+        options.dmmf.datamodel.models,
+        provider,
+        options.dmmf.datamodel.indexes,
+        partialIndexWhere(blocks, provider),
+        viewNames(blocks),
+      ),
     )
-    if (problems.length > 0) {
-      return yield* new GeneratorConfigError({
-        message: `Hekireki-GORM cannot write this schema:\n${problems.map((p) => `  - ${p}`).join('\n')}`,
-      })
-    }
     const resolved = outputFile(output, 'models.go')
     const packageName = getString(options.generator.config['package']) ?? 'model'
     const enums = options.dmmf.datamodel.enums
@@ -35,7 +35,7 @@ export function gorm(options: GeneratorOptions) {
       enums,
       indexes,
       packageName,
-      options.datasources[0]?.activeProvider,
+      provider,
       relationMaps(blocks),
       viewNames(blocks),
       blocks,

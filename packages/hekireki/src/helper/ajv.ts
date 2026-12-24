@@ -1,4 +1,5 @@
-import { docBlockLines, makeValidationExtractor } from '../annotation/index.js'
+import { docBlockLines, makeValidationExtractor } from '../utils/annotation/index.js'
+import { quotedList } from '../utils/literal/quoted.js'
 import { validationSchemas } from './validation-schema.js'
 
 export function makeAjvInfer(modelName: string) {
@@ -6,7 +7,7 @@ export function makeAjvInfer(modelName: string) {
 }
 
 export function makeAjvEnumExpression(values: readonly string[]) {
-  return `{ enum: [${values.map((v) => `'${v}'`).join(', ')}] as const }`
+  return `{ enum: [${quotedList(values, "'")}] as const }`
 }
 
 function makeAjvListExpression(element: string) {
@@ -47,9 +48,7 @@ export function makeAjvSchemas(
     .join('\n')
   const requiredFields = modelFields.filter((f) => f.isRequired).map((f) => f.fieldName)
   const requiredLine =
-    requiredFields.length > 0
-      ? `\n  required: [${requiredFields.map((f) => `'${f}'`).join(', ')}] as const,`
-      : ''
+    requiredFields.length > 0 ? `\n  required: [${quotedList(requiredFields, "'")}] as const,` : ''
   const additionalProps = objectType === 'loose' ? 'true' : 'false'
   return `export const ${modelName}Schema = {\n  type: 'object' as const,\n  properties: {\n${properties}\n  },${requiredLine}\n  additionalProperties: ${additionalProps},\n} as const`
 }

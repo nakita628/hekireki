@@ -1,17 +1,13 @@
 import { Effect } from 'effect'
 
+import { isReadonlyArray } from '../../utils/guard/index.js'
+import { indexByName } from '../../utils/list/index.js'
+import { isForeignKeyField } from '../../utils/prisma/relation.js'
 import type { LooseModelRule, RelationRule, SeedRow } from '../config.js'
 import { SeedGenerationError } from '../errors.js'
 import type { ResolvedSeedConfig } from '../options.js'
 import type { ModelTable, SeedTable } from '../plan.js'
-import {
-  inverseOwner,
-  isKeyObject,
-  isLinkField,
-  isParentSide,
-  isSeedList,
-  modelTable,
-} from './context.js'
+import { inverseOwner, isKeyObject, isLinkField, isParentSide, modelTable } from './context.js'
 
 /** What is wrong in the bound a rule sets on one relation field. */
 function relationRuleProblems(
@@ -40,22 +36,22 @@ function checkDataRow(
   row: SeedRow,
   where: string,
 ): readonly string[] {
-  const fields = new Map(table.model.fields.map((f) => [f.name, f]))
+  const fields = indexByName(table.model.fields)
   return Object.entries(row).flatMap(([name, value]) => {
     const field = fields.get(name)
     if (field === undefined) {
       return [`${where}.${name}: ${table.name} has no field named ${name}.`]
     }
     if (field.kind !== 'object') return []
-    if ((field.relationFromFields ?? []).length > 0) {
+    if (isForeignKeyField(field)) {
       return isKeyObject(value)
         ? []
         : [
-            `${where}.${name}: name the ${field.type} row by a unique key, \`{ id }\` or \`{ email }\`, or give ${(field.relationFromFields ?? []).join(', ')}.`,
+            `${where}.${name}: name the ${field.type} row by a unique key, \`{ id }\` or \`{ email }\`, or give ${field.relationFromFields.join(', ')}.`,
           ]
     }
     if (isLinkField(tables, table.name, name)) {
-      return isSeedList(value) || value === null
+      return isReadonlyArray(value) || value === null
         ? []
         : [`${where}.${name}: expected a list of ${field.type} ids or keys.`]
     }
@@ -64,7 +60,7 @@ function checkDataRow(
     if (owner === undefined || child === undefined) {
       return [`${where}.${name}: ${table.name}.${name} cannot be written in a row.`]
     }
-    const nested = isSeedList(value) ? value : [value]
+    const nested = isReadonlyArray(value) ? value : [value]
     return nested.flatMap((item, i) =>
       isKeyObject(item)
         ? checkDataRow(

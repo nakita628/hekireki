@@ -1,5 +1,7 @@
 import * as z from 'zod'
 
+import { positiveInteger } from '../../../utils/literal/number.js'
+
 const MakeGeneratedFieldsInput = z
   .object({
     model: z
@@ -101,13 +103,8 @@ function generatorCalled(name: string, argument: string) {
       return { kind: 'uuid', version: argument === '7' ? 7 : 4 } as const
     case 'cuid':
       return { kind: 'cuid', version: argument === '2' ? 2 : 1 } as const
-    case 'nanoid': {
-      const length = Number(argument)
-      return {
-        kind: 'nanoid',
-        length: Number.isInteger(length) && length > 0 ? length : null,
-      } as const
-    }
+    case 'nanoid':
+      return { kind: 'nanoid', length: positiveInteger(argument) } as const
     case 'ulid':
       return { kind: 'ulid' } as const
     // The pattern leaves `now()` alone.

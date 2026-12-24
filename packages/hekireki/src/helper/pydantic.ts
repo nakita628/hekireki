@@ -1,8 +1,9 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { makeValidationExtractor, stripAnnotations } from '../annotation/index.js'
-import { PYTHON_KEYWORDS, pythonDocstringLines } from '../literal/python.js'
-import { makePascalCase } from '../naming/case.js'
+import { makeValidationExtractor, stripAnnotations } from '../utils/annotation/index.js'
+import { nonNull } from '../utils/list/index.js'
+import { PYTHON_KEYWORDS, pythonDocstringLines } from '../utils/literal/python.js'
+import { makePascalCase } from '../utils/naming/case.js'
 
 const PRISMA_TO_PYDANTIC: { [k: string]: string } = {
   String: 'str',
@@ -143,7 +144,7 @@ export function makePydanticModel(
   })
   const docstring = pythonDocstringLines(stripAnnotations(model.documentation), '    ')
 
-  const sections = [docstring, configLine === null ? [] : [configLine], fieldLines].filter(
+  const sections = [docstring, nonNull(configLine), fieldLines].filter(
     (section) => section.length > 0,
   )
   return [
@@ -203,7 +204,7 @@ export function collectPydanticImports(
     ? models
         .flatMap((model) => {
           const code = makePydanticRelations(model, models, enums)
-          return code === null ? [] : [code]
+          return nonNull(code)
         })
         .join('\n')
     : ''

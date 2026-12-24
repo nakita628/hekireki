@@ -4,7 +4,7 @@ import type { GetDMMFError } from '@prisma/get-dmmf'
 import { Effect } from 'effect'
 import { describe, expect, it } from 'vite-plus/test'
 
-import { fieldDefault, makeSeedPlan } from './plan.js'
+import { makeSeedPlan } from './plan.js'
 import type { SeedTable } from './plan.js'
 
 function parse(text: string) {
@@ -24,12 +24,6 @@ function asModel(table: SeedTable | undefined) {
 
 function modelNamed(tables: readonly SeedTable[], name: string) {
   return asModel(tables.find((table) => table.name === name))
-}
-
-function fieldNamed(model: DMMF.Model | undefined, name: string) {
-  const found = model?.fields.find((f) => f.name === name)
-  if (found === undefined) throw new Error(`no field ${name}`)
-  return found
 }
 
 /** Three models whose required keys run in a circle, the last one optional when asked. */
@@ -297,14 +291,6 @@ model B {
   })
 })
 
-describe('fieldDefault', () => {
-  it('reads a function default and ignores a literal one', () => {
-    const [post, user] = datamodel(SCHEMA).models.filter((m) => ['Post', 'User'].includes(m.name))
-    expect(fieldDefault(fieldNamed(post, 'visibility'))).toBeNull()
-    expect(fieldDefault(fieldNamed(user, 'id'))).toStrictEqual({ name: 'uuid', args: [7] })
-  })
-})
-
 describe('makeSeedPlan, the shapes it has to get right', () => {
   it('orders a diamond so every model follows all of its parents, whatever the schema order', () => {
     const tables = Effect.runSync(
@@ -486,38 +472,6 @@ model Item {
     expect({ table: asModel(item).table, schema: asModel(item).schema }).toStrictEqual({
       table: 'items',
       schema: 'inventory',
-    })
-  })
-
-  it('reads every function default with its arguments, and nothing for literals and dbgenerated', () => {
-    const fields = datamodel(`
-model Defaults {
-  id    String   @id @default(cuid(2))
-  n     String   @default(nanoid(12))
-  u     String   @default(uuid())
-  l     String   @default(ulid())
-  seq   Int      @default(autoincrement())
-  at    DateTime @default(now())
-  text  String   @default("hello")
-  flag  Boolean  @default(true)
-  count Int      @default(0)
-  gen   DateTime @default(dbgenerated("now()"))
-  up    DateTime @updatedAt
-}
-`).models.flatMap((model) => model.fields)
-    const defaults = Object.fromEntries(fields.map((field) => [field.name, fieldDefault(field)]))
-    expect(defaults).toStrictEqual({
-      id: { name: 'cuid', args: [2] },
-      n: { name: 'nanoid', args: [12] },
-      u: { name: 'uuid', args: [4] },
-      l: { name: 'ulid', args: [] },
-      seq: { name: 'autoincrement', args: [] },
-      at: { name: 'now', args: [] },
-      text: null,
-      flag: null,
-      count: null,
-      gen: { name: 'dbgenerated', args: ['now()'] },
-      up: null,
     })
   })
 })

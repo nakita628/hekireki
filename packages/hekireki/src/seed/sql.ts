@@ -1,7 +1,9 @@
 import { qualifiedName, quoteIdentifier, stringLiteral } from 'er-sql'
 
 import type { Dialect } from '../database/url.js'
-import { chunks } from '../list/index.js'
+import { isReadonlyArray } from '../utils/guard/index.js'
+import { chunks } from '../utils/list/index.js'
+import { backslashQuoted } from '../utils/literal/quoted.js'
 import type { SeedValue } from './config.js'
 import type { EnumMember, SeedTable, SeedTableRows } from './plan.js'
 
@@ -12,10 +14,6 @@ type ColumnShape = {
   readonly kind: 'scalar' | 'enum'
   readonly isList: boolean
   readonly enumValues: readonly EnumMember[] | null
-}
-
-function isSeedList(value: SeedValue): value is readonly SeedValue[] {
-  return Array.isArray(value)
 }
 
 /** Rows per INSERT: PostgreSQL binds at most 65535 parameters, and a literal file stays readable. */
@@ -57,11 +55,11 @@ function arrayElement(column: ColumnShape, value: SeedValue) {
   if (typeof value === 'boolean') return value ? 't' : 'f'
   if (typeof value === 'number' || typeof value === 'bigint') return String(value)
   const text = elementText(column, value)
-  return `"${text.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
+  return backslashQuoted(text)
 }
 
 function listLiteral(dialect: Dialect, column: ColumnShape, value: SeedValue) {
-  const items = isSeedList(value) ? value : [value]
+  const items = isReadonlyArray(value) ? value : [value]
   return dialect === 'postgresql'
     ? stringLiteral(dialect, `{${items.map((item) => arrayElement(column, item)).join(',')}}`)
     : stringLiteral(dialect, JSON.stringify(items.map((item) => jsonValue(item))))

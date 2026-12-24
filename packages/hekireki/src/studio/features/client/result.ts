@@ -1,6 +1,4 @@
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
+import { isRecord } from '../../../utils/guard/index.js'
 
 /** What a run or a preview sent, as er-studio-react's result pane names it: `statements`. */
 export function sentOf<Statement>(data: {

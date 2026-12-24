@@ -1,14 +1,17 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { stripAnnotations } from '../annotation/index.js'
 import {
   API_ACCESS_ANNOTATIONS,
   GENERATED_DEFAULTS,
   LIST_LIMIT,
   TOTAL_COUNT_HEADER,
 } from '../constants/index.js'
-import { makeSnakeCase } from '../naming/case.js'
-import { pluralize } from '../naming/humanizer.js'
+import { stripAnnotations } from '../utils/annotation/index.js'
+import { lowerFirst, makeSnakeCase } from '../utils/naming/case.js'
+import { pluralize } from '../utils/naming/humanizer.js'
+import { defaultFunction } from '../utils/prisma/default.js'
+import { rowKey } from '../utils/prisma/key.js'
+import { scalarFieldsOf } from '../utils/prisma/model.js'
 import type { OpenApiSchema } from './openapi.js'
 
 /** The schema of one value a field holds, as Prisma Client reads it and the JSON answer carries it. */
@@ -28,11 +31,6 @@ const SCALAR: { readonly [type: string]: OpenApiSchema & { readonly type?: strin
   Bytes: { type: 'string', format: 'byte' },
 }
 
-/** The fields Prisma Client reads and writes as values: scalars and enums, not relations. */
-function valueFields(model: DMMF.Model) {
-  return model.fields.filter((f) => f.kind === 'scalar' || f.kind === 'enum')
-}
-
 /**
  * What a field's `///` comment keeps from the API: `hidden` for an `@api.hidden` line, `readonly`
  * for an `@api.readonly` one, undefined for a field the API answers and takes.
@@ -46,20 +44,15 @@ export function apiAccess(documentation: string | undefined): 'hidden' | 'readon
 
 /** Whether the server fills the field: `@updatedAt`, or a `@default` the database or Prisma makes. */
 function isGenerated(field: DMMF.Field) {
-  if (field.isUpdatedAt === true) return true
-  const value: unknown = field.default
+  const generated = defaultFunction(field)
   return (
-    typeof value === 'object' &&
-    value !== null &&
-    'name' in value &&
-    typeof value.name === 'string' &&
-    GENERATED_DEFAULTS.has(value.name)
+    field.isUpdatedAt === true || (generated !== null && GENERATED_DEFAULTS.has(generated.name))
   )
 }
 
 /** The value fields an answer carries: all but `@api.hidden`. */
 function answeredFields(model: DMMF.Model) {
-  return valueFields(model).filter((f) => apiAccess(f.documentation) !== 'hidden')
+  return scalarFieldsOf(model).filter((f) => apiAccess(f.documentation) !== 'hidden')
 }
 
 /**
@@ -68,7 +61,7 @@ function answeredFields(model: DMMF.Model) {
  * field the schema does not have, so a request cannot set one of them.
  */
 function writableFields(model: DMMF.Model) {
-  return valueFields(model).filter(
+  return scalarFieldsOf(model).filter(
     (f) => apiAccess(f.documentation) === undefined && !isGenerated(f),
   )
 }
@@ -98,18 +91,6 @@ function makeFieldSchema(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[]
   return { ...shape, ...nullable, ...(description === undefined ? {} : { description }) }
 }
 
-/** The fields a row is addressed by: `@id`, or `@@id`, or the first `@@unique`; none for a model without. */
-function keyFields(model: DMMF.Model): readonly DMMF.Field[] {
-  const id = model.fields.filter((f) => f.isId)
-  if (id.length > 0) return id
-  const names = model.primaryKey?.fields ?? model.uniqueFields[0] ?? []
-  const byName = new Map(model.fields.map((f) => [f.name, f]))
-  return names.flatMap((name) => {
-    const field = byName.get(name)
-    return field === undefined ? [] : [field]
-  })
-}
-
 /**
  * A row as Prisma Client reads it: every value field under its Prisma name, all of them present,
  * but those `@api.hidden` keeps from the answer. The model's `///` comment is its `description`.
@@ -136,7 +117,7 @@ export function makeInputSchema(
   enums: readonly DMMF.DatamodelEnum[],
   kind: 'create' | 'update',
 ) {
-  const keys = new Set(keyFields(model).map((f) => f.name))
+  const keys = new Set(rowKey(model).map((f) => f.name))
   const fields = writableFields(model).filter((f) => kind === 'create' || !keys.has(f.name))
   const required =
     kind === 'create'
@@ -235,7 +216,7 @@ export function makePaths(
       responses: { '201': { description: `The ${one} made.`, ...json(ref(schemas.row)) } },
     },
   }
-  const keys = keyFields(model)
+  const keys = rowKey(model)
   if (keys.length === 0) return [[`/${resource}`, collection]]
   const item: OpenApiSchema = {
     parameters: keys.map((key) => ({
@@ -366,7 +347,7 @@ function keyOrder(keys: readonly DMMF.Field[]) {
  * `, omit: { passwordHash: true }`, nothing for a model without one.
  */
 function hiddenOmit(model: DMMF.Model) {
-  const hidden = valueFields(model).filter((f) => apiAccess(f.documentation) === 'hidden')
+  const hidden = scalarFieldsOf(model).filter((f) => apiAccess(f.documentation) === 'hidden')
   return hidden.length === 0
     ? ''
     : `, omit: { ${hidden.map((field) => `${field.name}: true`).join(', ')} }`
@@ -374,7 +355,7 @@ function hiddenOmit(model: DMMF.Model) {
 
 /** The model's delegate on the client: `prisma.orderItem`. */
 function delegate(model: DMMF.Model) {
-  return `prisma.${model.name.charAt(0).toLowerCase()}${model.name.slice(1)}`
+  return `prisma.${lowerFirst(model.name)}`
 }
 
 /**
@@ -394,7 +375,7 @@ export function makeHandlerBodies(model: DMMF.Model): readonly (readonly [string
       [
         "const { limit, offset } = c.req.valid('query')",
         'const [rows, total] = await Promise.all([',
-        `${db}.findMany({ take: limit, skip: offset${keyOrder(keyFields(model))}${omit} }),`,
+        `${db}.findMany({ take: limit, skip: offset${keyOrder(rowKey(model))}${omit} }),`,
         `${db}.count(),`,
         '])',
         `return c.json(${encodeRows(model, 'rows')}, 200, { '${TOTAL_COUNT_HEADER}': String(total) })`,
@@ -409,7 +390,7 @@ export function makeHandlerBodies(model: DMMF.Model): readonly (readonly [string
       ],
     ],
   ] as const
-  const keys = keyFields(model)
+  const keys = rowKey(model)
   if (keys.length === 0) return collection.map(([id, lines]) => [id, lines.join('\n')] as const)
   const where = keyWhere(keys)
   const item = [

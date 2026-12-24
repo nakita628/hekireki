@@ -3,8 +3,8 @@ import { getDMMF } from '@prisma/get-dmmf'
 import { describe, expect, it } from 'vite-plus/test'
 
 import { generateSingleFile } from '../generator/sqlalchemy.js'
-import { partialIndexWhere } from '../prisma/partial-index.js'
-import { prismaBlocks, relationMaps } from '../prisma/schema-text.js'
+import { partialIndexWhere } from '../utils/prisma/partial-index.js'
+import { prismaBlocks, relationMaps } from '../utils/prisma/schema-text.js'
 import {
   generateAssociationTable,
   prismaTypeToPythonType,

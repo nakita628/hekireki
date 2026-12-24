@@ -8,6 +8,7 @@ import { Effect, Semaphore } from 'effect'
 import * as z from 'zod'
 
 import { readBytes } from '../../file/index.js'
+import { errorMessage } from '../../utils/error/index.js'
 import { MigrateEngineError } from '../errors.js'
 
 /** The bindings of the engine, as `@prisma/schema-engine-wasm` declares them. */
@@ -47,7 +48,7 @@ function engineError(error: unknown) {
   // oxlint-disable-next-line custom/no-mutation -- reading a panic clears it
   panics.message = null
   return new MigrateEngineError({
-    message: message ?? (error instanceof Error ? error.message : String(error)),
+    message: message ?? errorMessage(error),
   })
 }
 

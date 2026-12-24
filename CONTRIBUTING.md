@@ -105,14 +105,17 @@ and commit the pictures when a page they show changes.
 
 ```text
 packages/hekireki/src/
-├── annotation/  # what a `///` comment holds: the prose, the annotation lines (`@z.`, `@relation`, …) and the doc block written from it
-├── naming/      # names: cases, plurals, Prisma's names for keys and indexes, the identifiers a generated file allocates
-├── prisma/      # what the generators read of a Prisma schema: DMMF models and relations, PostgreSQL's details, the schema text DMMF drops, the generator block's config
-├── literal/     # values written as another language's literals: Python, TypeScript, YAML, and the placeholders a file resolves last
-├── list/        # lists: batches of a fixed size, and whether two hold the same items
-├── network/     # whether a hostname is this machine (Studio answers only those)
-├── sql/         # What er-sql leaves to this package: laying a statement out for reading (sql-formatter) and SQLite's type affinity. The parser and analyzer, statement splitting, identifier quoting and placeholders are er-sql's
-├── helper/      # composition of the modules above — the per-target codegen logic lives here, with what the validation generators share
+├── utils/       # the functions every layer shares, each doing one thing, in a directory named for its subject; values in, a value out, in Node and in the browser alike
+│   ├── annotation/  # what a `///` comment holds: the prose, the annotation lines (`@z.`, `@relation`, …) and the comments written from it
+│   ├── naming/      # names: cases, plurals, the identifiers a generated file allocates
+│   ├── prisma/      # what is read of a Prisma schema: models, fields, defaults, keys, enums and relations as DMMF has them, the names and indexes Prisma Migrate makes, the schema text DMMF drops, the provider, the generator block's config
+│   ├── literal/     # values written as another language's literals: quoted text, numbers, Python, TypeScript, YAML, and the placeholders a file resolves last
+│   ├── sql/         # what er-sql leaves to this package: names and values quoted for the generators, laying a statement out for reading (sql-formatter) and SQLite's type affinity. The parser and analyzer, statement splitting and placeholders are er-sql's
+│   ├── list/        # lists: batches of a fixed size, items by name, an order that is the same on every machine
+│   ├── guard/       # what a value of unknown type turns out to be: a list, a record, an object with these methods
+│   ├── error/       # what went wrong, as text for a person
+│   └── network/     # whether a hostname is this machine (Studio answers only those)
+├── helper/      # composition of the utils — the per-target codegen logic lives here, with what the validation generators share
 ├── generator/   # assembles helper output into files
 ├── core/        # Prisma generator entrypoints (options → generate → emit)
 ├── bin/         # CLI shims registered as prisma generator providers
@@ -136,7 +139,7 @@ test/
 └── harness/         # per-language host projects (go.mod, Cargo.toml, mix.exs, …)
 ```
 
-Dependencies flow one way: `annotation`, `naming`, `prisma`, `literal`, `list`, `network` → `helper → generator → core/bin`. Those six are the leaves: they import each other and the shared types, and nothing else of the project.
+Dependencies flow one way: `utils → helper → generator → core/bin`. Every directory may import `utils`, the Studio client included; `utils` imports itself and the shared types, and nothing else of the project.
 
 ## Studio's UI
 
@@ -179,7 +182,7 @@ Most of these are enforced by `pnpm exec vp lint` (the oxlint plugin in `package
 - **Let inference work.** Don't annotate return types; write argument types inline instead of declaring one-off named types.
 - **No pass-through functions.** A function that returns its own argument, hands its arguments to another call unchanged, or renames a built-in check (`typeof x === 'function'`) is written at its call sites instead. `custom/no-pass-through` enforces it; a type guard and a generic identity are exempt, because they carry a type the call site cannot write. Helpers that hold logic used in several places (escaping, quoting, pluralising) stay.
 - **Schemas are PascalCase.** A value that names a shape — zod, valibot, or Effect's `Schema.*` — is `PascalCase` (`SeedConfig`, `FieldRule`), and everything else in application logic is `camelCase`. `custom/schema-pascal-case` and `custom/logic-camel-case` enforce both. The verbs of the `Schema` namespace make a function, not a shape, so `decodeConfig` stays camelCase.
-- **A module is named for what it holds.** A function goes into the leaf of its subject (`annotation/`, `naming/`, `prisma/`, `literal/`, `list/`, `network/`), or a new leaf named for a new subject; there is no `utils` to put it in, and `custom/no-utils-module` reports a module or directory of that name. Don't add functions that merely compose or alias other exported functions — composition belongs in `helper/` or the call site. A leaf imports only the other leaves and `types/`.
+- **A reusable function is in `src/utils/<subject>/`, and is written once.** It does one thing, takes values and returns one, says so in its TSDoc and has a test beside it (`custom/generator-pure`, `custom/require-tsdoc`, `custom/require-test`); what outgrows a complexity of 10, 30 lines or 4 parameters is two functions. The directory is named for its subject, so there is no `utils/index.ts`, no `utils/common` and no other `utils` (`custom/utils-by-subject`): look there before writing a helper. Code that says what a util already says is reported with the name to import (`custom/no-restated-util`), and a function two modules hold as one to move there (`custom/no-duplicate-function`). Both compare what the code does, whatever its names are, and read the sources, so there is no list to keep. Don't add functions that merely compose or alias other exported functions — composition belongs in `helper/` or the call site.
 - **Descriptive names in generated code.** No new one-letter variables in emitted templates (`result`, not `r`).
 - **A condition is a boolean, and one that can go both ways.** `model === undefined`, not `!model`, for an object as for a string or a number (`typescript/strict-boolean-expressions`); a `?.` or `??` the types rule out is deleted, or the type corrected (`typescript/no-unnecessary-condition`). An array method takes an arrow, `xs.map((x) => f(x))`, so `f` never receives the index by accident (`unicorn/no-array-callback-reference`).
 - **Comments are rare.** Write one only when the _why_ is not obvious from the code; never restate the _what_, and never reference PR numbers, dates, or discussions.
@@ -188,7 +191,7 @@ Most of these are enforced by `pnpm exec vp lint` (the oxlint plugin in `package
 - **A helper earns its place by holding logic** used in several places. Don't lift a value into a function to save repeating it (a handler's problem response, an options object), and don't name a few lines used once; write them where they are used.
 - **A function that builds SQL shows the SQL**: its TSDoc carries an `@example` with a fenced `sql` block for a small named case, per dialect where they differ, taken from running the function or from a test's expectation.
 - **A generator reads a `///` comment through `stripAnnotations` or an annotation reader.** The prose goes into the generated code as that language's comment, the annotation lines never do; a comment writer takes the prose (`goCommentLines(stripAnnotations(field.documentation))`), and a JSDoc / KDoc / PHPDoc comment around text is built by `docBlockLines`. `lint/codegen.js` holds both (`custom/documentation-read`, `custom/doc-block-helper`).
-- **A generator returns the same text for the same schema.** Nothing in `src/helper`, `src/generator`, the leaves (`src/annotation`, `src/naming`, `src/prisma`, `src/literal`, `src/list`, `src/network`) reads the clock, draws a random value, reads `process`, logs, waits or is `async` (`custom/generator-pure`); and a helper imports nothing of `src/generator` (`custom/helper-no-generator-import`). The values a generator needs are read in `src/core` and passed in.
+- **A generator returns the same text for the same schema.** Nothing in `src/helper`, `src/generator` or `src/utils` reads the clock, draws a random value, reads `process`, logs, waits or is `async` (`custom/generator-pure`); and a helper imports nothing of `src/generator` (`custom/helper-no-generator-import`). The values a generator needs are read in `src/core` and passed in.
 - **A test asserts what it means, unconditionally.** The jest plugin's rules hold the tests (oxlint reads `describe` / `it` / `expect` by name): no `.only` or `.skip` left behind, no title twice, an `expect` outside a branch (only `test/db`, where a scenario runs on four servers, branches on the server), `toStrictEqual` and never `toEqual`, `toBe` for a primitive, and no snapshot — the expected text is written in the test. A matcher that looks at a part of the value (`toContain`, `toMatch`, `toMatchObject`, `toHaveProperty`, `toSatisfy`, and `expect.objectContaining` and its kin inside `toStrictEqual`) is reported, as is one that passes on almost anything (`toBeTruthy`, `toBeDefined`, `toBeTypeOf`); `lint/oxlint.ts` names what stays beside `toBe` and `toStrictEqual`. Every `it` sits in a `describe` named for what it tests.
 - **A generator's options are its README row.** An option `src/core/<target>.ts` reads from `options.generator.config` is listed in the row of `hekireki-<target>` in the README's tables, and the row lists none it does not read (`custom/generator-option-documented`). `src/bin/index.test.ts` holds every provider to a shim, a `bin` entry, a row of the README's tables and a block of `example/schema.prisma`, so the golden files cover it.
 - **Generated SQL carries no comment of ours.** `hekireki migrate plan` writes statements and one marker line, `-- hekireki migrate plan`; what a person needs to know goes to the CLI's notes.

@@ -8,7 +8,6 @@ import { get_config } from '@prisma/prisma-schema-wasm'
 import { Effect } from 'effect'
 import * as z from 'zod'
 
-import type { Dialect } from '../database/url.js'
 import { isDirectory, readDirectory, readFile } from '../file/index.js'
 import { SchemaFileError, SchemaInvalidError } from './errors.js'
 
@@ -182,17 +181,4 @@ export function parseSchema(files: readonly SchemaFile[]) {
     }
     return { dmmf: result, ...(yield* readConfig(files)) }
   })
-}
-
-const DIALECTS: Readonly<Record<string, Dialect>> = {
-  postgresql: 'postgresql',
-  postgres: 'postgresql',
-  cockroachdb: 'postgresql',
-  mysql: 'mysql',
-  sqlite: 'sqlite',
-}
-
-/** The SQL dialect of a datasource provider; null for a database hekireki does not write SQL for. */
-export function dialectOf(provider: string | null) {
-  return provider === null ? null : (DIALECTS[provider] ?? null)
 }

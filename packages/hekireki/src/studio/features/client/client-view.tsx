@@ -3,7 +3,6 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { ConfirmDialog } from 'er-data-react'
 import {
-  CopyButton,
   DiagnosticsList,
   ResultPane,
   SplitPane,
@@ -15,11 +14,12 @@ import type { editor as MonacoEditor } from 'monaco-editor/editor/editor.api.js'
 import { useCallback, useMemo, useState } from 'react'
 import { LuCopy, LuPlay, LuWandSparkles } from 'react-icons/lu'
 
+import { copyButton } from '../../components/copy-button.js'
 import { useCopy } from '../../hooks/copy.js'
 import { useClient, useDb, usePostClientRun, useSchema } from '../../hooks/index.js'
 import type { clientClient, dbClient } from '../../lib/index.js'
 import { useUiStore } from '../../lib/index.js'
-import { SchemaCanvas } from '../schema/schema-view.js'
+import { SchemaPane } from '../schema/schema-pane.js'
 import { ClientEditor } from './client-editor.js'
 import { readAnalysis, useClientAnalysis, useClientPreview, useTypeCheck } from './queries.js'
 import { bindable, problemMessage, sentOf } from './result.js'
@@ -108,44 +108,13 @@ function EditorStatus({
   )
 }
 
-/** The schema the whole height of the page, the models the call touches lit up. */
-function SchemaPane({
-  schema,
-  touched,
-}: {
-  readonly schema: Parameters<typeof SchemaCanvas>[0]['schema'] | null
-  readonly touched: ReturnType<typeof touchedHighlight>
-}) {
-  return (
-    <div className="flex min-h-0 min-w-0 flex-col">
-      <div className="flex items-center gap-3 border-b border-line bg-surface px-4 py-2 text-code text-muted">
-        <span className="heading mb-0">Schema</span>
-        <span className="truncate">
-          {touched === null
-            ? 'Every model; the ones a call touches light up as you type.'
-            : `${touched.size} ${touched.size === 1 ? 'model' : 'models'} touched · the fields the call names are marked`}
-        </span>
-      </div>
-      <SchemaBody schema={schema} touched={touched} />
-    </div>
-  )
+/** What the title bar of the schema says of the models the call touches. */
+function touchedNote(touched: ReturnType<typeof touchedHighlight>) {
+  if (touched === null) return 'Every model; the ones a call touches light up as you type.'
+  return `${touched.size} ${touched.size === 1 ? 'model' : 'models'} touched · the fields the call names are marked`
 }
 
-function SchemaBody({
-  schema,
-  touched,
-}: {
-  readonly schema: Parameters<typeof SchemaCanvas>[0]['schema'] | null
-  readonly touched: ReturnType<typeof touchedHighlight>
-}) {
-  if (schema === null) return null
-  if (schema.models.length === 0) {
-    return <div className="p-6 text-muted">No models in the schema.</div>
-  }
-  return <SchemaCanvas schema={schema} focus={null} touched={touched} compact />
-}
-
-type Schema = Parameters<typeof SchemaCanvas>[0]['schema']
+type Schema = Parameters<typeof SchemaPane>[0]['schema']
 type Status = InferResponseType<typeof clientClient.client.$get, 200>
 type Database = InferResponseType<typeof dbClient.db.$get, 200>
 type RunResult = InferResponseType<typeof clientClient.client.run.$post, 200>
@@ -156,7 +125,7 @@ function hasTypes(status: Status | null) {
 }
 
 /** The models as completion reads them when there are no types to ask. */
-function completionModels(schema: Schema | null) {
+function completionModels(schema: Schema) {
   return (schema?.models ?? []).map((model) => ({
     name: model.name,
     fields: model.fields.map((field) => ({
@@ -172,7 +141,7 @@ function completionModels(schema: Schema | null) {
  * The call as it settles: read, type-checked, and what both found — what the reading refuses
  * first, since it stops the run, with TypeScript saying the same thing in its own words underneath.
  */
-function useCheckedCall(query: string, typesAvailable: boolean, schema: Schema | null) {
+function useCheckedCall(query: string, typesAvailable: boolean, schema: Schema) {
   const settled = useDebounced(query, ANALYZE_DEBOUNCE_MS)
   const analysis = useClientAnalysis(settled)
   const typeCheck = useTypeCheck(settled, typesAvailable)
@@ -238,11 +207,6 @@ function useSqlView(view: {
     stale: view.problems,
     updating: view.checking || preview.isFetching,
   }
-}
-
-/** The copy button of a statement the call sent. */
-function copyButton(text: string, what: string) {
-  return <CopyButton text={text} what={what} />
 }
 
 /** The page's title bar: where the client comes from, and Format, Copy and Run. */
@@ -510,7 +474,7 @@ export function ClientView() {
         max={0.8}
         label="Resize the schema"
         first={workspace}
-        second={<SchemaPane schema={schema} touched={touched} />}
+        second={<SchemaPane schema={schema} touched={touched} note={touchedNote(touched)} />}
       />
       <WritesDialog
         writes={writes}

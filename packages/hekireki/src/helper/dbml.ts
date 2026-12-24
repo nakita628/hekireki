@@ -1,14 +1,13 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { stripAnnotations } from '../annotation/index.js'
-import {
-  backRelation,
-  fieldColumn,
-  implicitJoinTables,
-  isFunctionDefault,
-} from '../prisma/model.js'
-import { annotatedERRelations, erKey, inferredERRelations } from '../prisma/relation.js'
 import type { Cardinality } from '../types/index.js'
+import { stripAnnotations } from '../utils/annotation/index.js'
+import { indexByName } from '../utils/list/index.js'
+import { defaultFunction } from '../utils/prisma/default.js'
+import { storedEnumValue } from '../utils/prisma/enum.js'
+import { annotatedERRelations, erKey, inferredERRelations } from '../utils/prisma/er-relation.js'
+import { dbNameOf, fieldColumn, fieldColumns, idFieldOf } from '../utils/prisma/model.js'
+import { backRelation, implicitJoinTables, isForeignKeyField } from '../utils/prisma/relation.js'
 
 export function escapeNote(str: string) {
   return str.replaceAll("'", "\\'")
@@ -115,16 +114,9 @@ function makePrismaColumn(column: {
   return `  ${column.name} ${column.type}${formatConstraints(constraints)}`
 }
 
-/**
- * The name a model, field, enum or enum value has in the database: its `@map` / `@@map` when it
- * has one, its Prisma name otherwise. DBML describes the database, so every name it writes is this.
- */
-function dbNameOf(item: { readonly name: string; readonly dbName?: string | null }) {
-  return item.dbName ?? item.name
-}
-
+// DBML describes the database, so every name it writes is the one there (`dbNameOf`), not Prisma's.
 function toDBMLColumn(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[]) {
-  const defaultName = isFunctionDefault(field.default) ? field.default.name : undefined
+  const defaultName = defaultFunction(field)?.name
   // An enum column holds the enum's mapped type and its values' mapped names.
   const enumDef = field.kind === 'enum' ? enums.find((e) => e.name === field.type) : undefined
 
@@ -136,8 +128,7 @@ function toDBMLColumn(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[]) {
     if (defaultName === 'now') return '`now()`'
     if (field.hasDefaultValue && typeof field.default !== 'object') {
       if (field.kind === 'enum') {
-        const value = enumDef?.values.find((v) => v.name === field.default)
-        return `'${value !== undefined ? dbNameOf(value) : String(field.default)}'`
+        return `'${storedEnumValue(enumDef, String(field.default))}'`
       }
       return field.type === 'String' || field.type === 'Json'
         ? `'${field.default}'`
@@ -165,12 +156,12 @@ function toDBMLColumn(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[]) {
  * and no `Ref` in the DBML.
  */
 function joinTables(models: readonly DMMF.Model[]) {
-  const modelByName = new Map(models.map((m) => [m.name, m]))
+  const modelByName = indexByName(models)
   return implicitJoinTables(models).flatMap((pair) => {
     const left = modelByName.get(pair.left)
     const right = modelByName.get(pair.right)
-    const leftId = left?.fields.find((f) => f.isId)
-    const rightId = right?.fields.find((f) => f.isId)
+    const leftId = idFieldOf(left)
+    const rightId = idFieldOf(right)
     if (left === undefined || right === undefined) return []
     if (leftId === undefined || rightId === undefined) return []
     return [
@@ -210,14 +201,13 @@ export function makeTables(
       .map((field) => toDBMLColumn(field, enums))
     const columnLines = columns.map((column) => makePrismaColumn(column)).join('\n')
 
-    const columnsOf = (fields: readonly string[]) => fields.map((f) => fieldColumn(model, f))
     const indexes = [
       ...(model.primaryKey !== null && model.primaryKey.fields.length > 0
-        ? [{ columns: columnsOf(model.primaryKey.fields), isPrimaryKey: true }]
+        ? [{ columns: fieldColumns(model, model.primaryKey.fields), isPrimaryKey: true }]
         : []),
       ...model.uniqueFields
         .filter((c) => c.length > 1)
-        .map((c) => ({ columns: columnsOf(c), isUnique: true })),
+        .map((c) => ({ columns: fieldColumns(model, c), isUnique: true })),
     ]
     const indexBlock =
       indexes.length > 0
@@ -257,15 +247,10 @@ export function makeRelations(models: readonly DMMF.Model[]) {
       })
     }),
   )
-  const modelByName = new Map(models.map((m) => [m.name, m]))
+  const modelByName = indexByName(models)
   const refs = models.flatMap((model) =>
     model.fields
-      .filter(
-        (field) =>
-          field.relationName !== undefined &&
-          (field.relationToFields?.length ?? 0) > 0 &&
-          (field.relationFromFields?.length ?? 0) > 0,
-      )
+      .filter((field) => isForeignKeyField(field))
       .map((field) => {
         const relationTo = field.type
 
@@ -278,12 +263,8 @@ export function makeRelations(models: readonly DMMF.Model[]) {
         const relationFromName = dbNameOf(model)
         const relationToName = toModel !== undefined ? dbNameOf(toModel) : relationTo
 
-        const fromColumn = combineKeys(
-          (field.relationFromFields ?? []).map((f) => fieldColumn(model, f)),
-        )
-        const toColumn = combineKeys(
-          (field.relationToFields ?? []).map((f) => fieldColumn(toModel, f)),
-        )
+        const fromColumn = combineKeys(fieldColumns(model, field.relationFromFields))
+        const toColumn = combineKeys(fieldColumns(toModel, field.relationToFields))
 
         return makeRef({
           name: `${relationFromName}_${fromColumn}_fk`,

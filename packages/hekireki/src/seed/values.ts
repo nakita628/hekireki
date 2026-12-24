@@ -6,9 +6,10 @@ import { customRandom, urlAlphabet } from 'nanoid'
 import { ulid } from 'ulidx'
 import { v4 as uuidV4, v7 as uuidV7 } from 'uuid'
 
+import { positiveInteger } from '../utils/literal/number.js'
+import { defaultFunction, isAutoincrement } from '../utils/prisma/default.js'
 import type { LooseFieldRule, SeedRow, SeedValue } from './config.js'
 import type { EnumMember } from './plan.js'
-import { fieldDefault } from './plan.js'
 
 /**
  * What holds for every field: the config's null rate and date window, and the length a `String`
@@ -72,7 +73,7 @@ export function generatedDefault(
   rule: ObjectRule,
   bounds: Bounds,
 ) {
-  const generated = fieldDefault(field)
+  const generated = defaultFunction(field)
   if (generated === null) return null
   const argument = String(generated.args[0] ?? '')
   switch (generated.name) {
@@ -91,11 +92,10 @@ export function generatedDefault(
             fingerprint: faker.string.alphanumeric(32),
           })()
         : cuid()
-    case 'nanoid': {
-      const length = Number(argument)
-      const size = Number.isInteger(length) && length > 0 ? length : 21
-      return customRandom(urlAlphabet, size, (count) => randomBytes(faker, count))()
-    }
+    case 'nanoid':
+      return customRandom(urlAlphabet, positiveInteger(argument) ?? 21, (count) =>
+        randomBytes(faker, count),
+      )()
     case 'ulid':
       return ulid(dateBetween(faker, rule, bounds).getTime(), () => randomFraction(faker))
     case 'now':
@@ -340,10 +340,9 @@ export function makeFieldValue(input: {
   const choices = rule.values !== undefined && rule.values.length > 0 ? rule.values : null
   if (field.isList) return makeList(input, rule, choices)
   if (choices !== null) return faker.helpers.arrayElement(choices)
-  const generated =
-    fieldDefault(field)?.name === 'autoincrement'
-      ? autoincrementValue(field, index)
-      : generatedDefault(faker, field, rule, bounds)
+  const generated = isAutoincrement(field)
+    ? autoincrementValue(field, index)
+    : generatedDefault(faker, field, rule, bounds)
   return generated ?? makeScalar(faker, field, enumValues, rule, bounds, index)
 }
 

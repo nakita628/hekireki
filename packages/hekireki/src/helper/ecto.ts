@@ -1,16 +1,29 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { isAnnotationLine, stripAnnotations } from '../annotation/index.js'
-import { makePascalCase, makeSnakeCase } from '../naming/case.js'
-import type { RelationEnd } from '../prisma/model.js'
+import { commentLines, isAnnotationLine, stripAnnotations } from '../utils/annotation/index.js'
+import { indexByName, nonNull } from '../utils/list/index.js'
+import { floatLiteral } from '../utils/literal/number.js'
+import { doubleQuoted } from '../utils/literal/quoted.js'
+import { makePascalCase, makeSnakeCase } from '../utils/naming/case.js'
+import { prismaConstraintName } from '../utils/prisma/constraint.js'
+import {
+  isAutoincrement,
+  isFunctionDefault,
+  isNowDefault,
+  isUlidDefault,
+  uuidDefaultVersion,
+} from '../utils/prisma/default.js'
+import { primaryKeyFields } from '../utils/prisma/key.js'
+import { dbNameOf, fieldColumns, idFieldOf, relationFieldsOf } from '../utils/prisma/model.js'
+import type { RelationEnd } from '../utils/prisma/relation.js'
 import {
   backRelation,
-  fieldColumn,
-  primaryKeyFields,
+  implicitRelationName,
+  isForeignKeyField,
   referentialActions,
   relationEnds,
-} from '../prisma/model.js'
-import { prismaConstraintName } from '../prisma/postgres.js'
+} from '../utils/prisma/relation.js'
+import { isDateTime, isIntegerType } from '../utils/prisma/scalar.js'
 
 /**
  * The Ecto type of a scalar Prisma type. A DateTime and a Json are not of Ecto's own: a DateTime is
@@ -113,8 +126,7 @@ function isUniqueIdentifierColumn(field: DMMF.Field) {
 // that match it are, unless Ecto fills it (a uuid() default), which :binary_id cannot take
 // outside @primary_key.
 function uniqueIdentifierType(field: DMMF.Field, isKey: boolean) {
-  const def = field.default
-  const isFilled = typeof def === 'object' && 'name' in def && def.name === 'uuid'
+  const isFilled = uuidDefaultVersion(field) !== null
   return isKey && !isFilled ? 'binary_id' : 'Tds.Ecto.UUID'
 }
 
@@ -125,24 +137,18 @@ function formatEctoType(type: string) {
 
 // The key Ecto generates for a primary key, by the field's type and @default.
 function generatedKey(field: DMMF.Field) {
-  const def = field.default
-  if (typeof def !== 'object' || !('name' in def)) return null
-  if (field.type === 'String' && def.name === 'uuid') {
-    return 'args' in def && def.args[0] === 7 ? 'uuid7' : 'uuid'
-  }
+  const version = uuidDefaultVersion(field)
+  if (field.type === 'String' && version !== null) return version === 7 ? 'uuid7' : 'uuid'
   // ULID PK: String + @default(ulid()) — requires the ecto_ulid_next package.
-  if (field.type === 'String' && def.name === 'ulid') return 'ulid'
-  if ((field.type === 'Int' || field.type === 'BigInt') && def.name === 'autoincrement') {
-    return 'autoincrement'
-  }
-  return null
+  if (field.type === 'String' && isUlidDefault(field)) return 'ulid'
+  return isIntegerType(field.type) && isAutoincrement(field) ? 'autoincrement' : null
 }
 
 function getPrimaryKeyConfig(field: DMMF.Field) {
   const key = generatedKey(field)
   // @primary_key always declares the :id field; when the actual column
   // (@map / a differently named @id field) is not "id", map it via :source.
-  const pkColumn = field.dbName ?? field.name
+  const pkColumn = dbNameOf(field)
   const sourceOpt = pkColumn === 'id' ? '' : `, source: :${pkColumn}`
 
   if (key === 'uuid' || key === 'uuid7') {
@@ -202,16 +208,6 @@ function getPrimaryKeyConfig(field: DMMF.Field) {
   }
 }
 
-function isNowDefault(field: DMMF.Field) {
-  const def = field.default
-  return typeof def === 'object' && 'name' in def && def.name === 'now'
-}
-
-// A DateTime field a `timestamps()` call can hold.
-function isStamped(field: DMMF.Field) {
-  return field.kind === 'scalar' && field.type === 'DateTime' && !field.isList
-}
-
 /**
  * The DateTime fields Prisma Client fills itself, as `timestamps()` calls, which fill them the same
  * way: on insert when the caller gives none, and an `updated_at` on every update that changes
@@ -244,9 +240,9 @@ const INSERTED_AT_ALIASES = new Set(['inserted_at', 'created_at', 'createdAt'])
 function makeTimestampsLines(fields: readonly DMMF.Field[], appName: string) {
   const inserted = fields.find(
     (f) =>
-      isStamped(f) && INSERTED_AT_ALIASES.has(f.name) && isNowDefault(f) && f.isUpdatedAt !== true,
+      isDateTime(f) && INSERTED_AT_ALIASES.has(f.name) && isNowDefault(f) && f.isUpdatedAt !== true,
   )
-  const updated = fields.filter((f) => isStamped(f) && f.isUpdatedAt === true)
+  const updated = fields.filter((f) => isDateTime(f) && f.isUpdatedAt === true)
   const exclude = new Set([
     ...(inserted === undefined ? [] : [inserted.name]),
     ...updated.map((f) => f.name),
@@ -271,7 +267,7 @@ function makeTimestampsLines(fields: readonly DMMF.Field[], appName: string) {
     })),
   ]
   const options = ({ key, field, name }: (typeof stamps)[number]) => {
-    const source = field.dbName ?? field.name
+    const source = dbNameOf(field)
     return [
       ...(name === key ? [] : [`${key}: :${name}`]),
       ...(source === name ? [] : [`${key}_source: :${source}`]),
@@ -327,7 +323,7 @@ function getBelongsToFkType(
 ) {
   const targetModel = allModels.find((m) => m.name === targetModelName)
   if (targetModel === undefined) return null
-  const targetPk = targetModel.fields.find((f) => f.isId)
+  const targetPk = idFieldOf(targetModel)
   const referenced = targetModel.fields.find((f) => f.name === referencedFieldName) ?? targetPk
   if (referenced === undefined) return null
 
@@ -386,15 +382,14 @@ function manyToManyAssociation(
   ownKey: string,
 ) {
   const { field } = end
-  const [left, right] = end.isSideA ? [model.name, field.type] : [field.type, model.name]
   return {
     name: field.name,
     targetModel: field.type,
-    joinThrough: `_${field.relationName ?? `${left}To${right}`}`,
+    joinThrough: `_${implicitRelationName(field, model)}`,
     ownJoinColumn: end.isSideA ? 'A' : 'B',
     ownKey,
     relatedJoinColumn: end.isSideA ? 'B' : 'A',
-    relatedKey: ectoFieldName(targetModel, targetModel.fields.find((f) => f.isId)?.name ?? 'id'),
+    relatedKey: ectoFieldName(targetModel, idFieldOf(targetModel)?.name ?? 'id'),
   }
 }
 
@@ -411,8 +406,8 @@ function ownedAssociation(model: DMMF.Model, field: DMMF.Field, fkField: DMMF.Fi
 }
 
 function getAssociations(model: DMMF.Model, allModels: readonly DMMF.Model[], appName: string) {
-  const modelsByName = new Map(allModels.map((m) => [m.name, m]))
-  const ownKey = ectoFieldName(model, model.fields.find((f) => f.isId)?.name ?? 'id')
+  const modelsByName = indexByName(allModels)
+  const ownKey = ectoFieldName(model, idFieldOf(model)?.name ?? 'id')
   const belongsTo: NonNullable<ReturnType<typeof belongsToAssociation>>[] = []
   const hasMany: NonNullable<ReturnType<typeof ownedAssociation>>[] = []
   const hasOne: NonNullable<ReturnType<typeof ownedAssociation>>[] = []
@@ -435,10 +430,6 @@ function getAssociations(model: DMMF.Model, allModels: readonly DMMF.Model[], ap
   }
 
   return { belongsTo, hasMany, hasOne, manyToMany }
-}
-
-function nonNull<T>(value: T | null) {
-  return value === null ? [] : [value]
 }
 
 // The Ecto option of a function @default.
@@ -498,7 +489,7 @@ function ectoDefaultOption(f: DMMF.Field) {
   const def = f.default
   const type = prismaTypeToEctoType(f.type)
   if (def === undefined) return null
-  if (typeof def === 'object' && 'name' in def) return functionDefaultOption(def)
+  if (isFunctionDefault(def)) return functionDefaultOption(def)
   if (typeof def === 'string') return stringDefaultOption(f, def)
   // Ecto rejects an integer default on a :float field
   // ("value 0 is invalid for type :float"): emit a float literal.
@@ -506,20 +497,14 @@ function ectoDefaultOption(f: DMMF.Field) {
   // bare float.
   if (typeof def === 'number') {
     if (type === 'decimal') return `default: Decimal.new("${def}")`
-    return type === 'float' && Number.isInteger(def) ? `default: ${def}.0` : `default: ${def}`
+    return `default: ${type === 'float' ? floatLiteral(def) : String(def)}`
   }
   if (typeof def === 'boolean') return `default: ${def}`
   return null
 }
 
 function toElixirString(value: string) {
-  const escaped = value
-    .replaceAll('\\', '\\\\')
-    .replaceAll('"', '\\"')
-    .replaceAll('#{', '\\#{')
-    .replaceAll('\n', '\\n')
-    .replaceAll('\r', '\\r')
-  return `"${escaped}"`
+  return doubleQuoted(value).replaceAll('#{', '\\#{')
 }
 
 // A JSON number as an Elixir literal: JavaScript writes a large or a small one with an exponent
@@ -609,7 +594,7 @@ const FIELD_FUNCTIONS = new Set([
 // The fields a changeset casts: the scalar and enum fields of the schema, foreign keys included,
 // without a primary key Ecto generates or the timestamps Ecto fills.
 function castFields(model: DMMF.Model) {
-  const idField = model.fields.find((f) => f.isId)
+  const idField = idFieldOf(model)
   const omitId = idField === undefined ? false : getPrimaryKeyConfig(idField).omitIdFieldInSchema
   const { exclude } = makeTimestampsLines(model.fields, '')
   return model.fields.filter(
@@ -621,13 +606,13 @@ function castFields(model: DMMF.Model) {
 // at the other end (`has_one`, `has_many`), with the relation field that holds it. Ecto has an
 // association for a key of one column only; an implicit many-to-many has no key of either.
 function foreignKeyOf(model: DMMF.Model, field: DMMF.Field, allModels: readonly DMMF.Model[]) {
-  if ((field.relationFromFields?.length ?? 0) > 0) {
+  if (isForeignKeyField(field)) {
     return { side: 'owner' as const, owner: model, holder: field }
   }
   const other = allModels.find((m) => m.name === field.type)
   // The other end of this relation, not another relation of the same name on that model.
   const holder = backRelation(field, model, allModels)
-  return other !== undefined && holder !== undefined && (holder.relationFromFields?.length ?? 0) > 0
+  return other !== undefined && holder !== undefined && isForeignKeyField(holder)
     ? { side: 'inverse' as const, owner: other, holder }
     : null
 }
@@ -751,7 +736,7 @@ export function ectoProblems(models: readonly DMMF.Model[]) {
 
 // The table and the columns of a constraint, as Prisma joins them before its suffix.
 function constraintBase(owner: DMMF.Model, fields: readonly string[]) {
-  return [owner.dbName ?? owner.name, ...fields.map((name) => fieldColumn(owner, name))].join('_')
+  return [dbNameOf(owner), ...fieldColumns(owner, fields)].join('_')
 }
 
 // Whether an `@ecto.` line gives an option itself: the keyword, not the word inside a string.
@@ -912,8 +897,8 @@ function changesetLines(model: DMMF.Model, allModels: readonly DMMF.Model[], opt
   // A foreign key the database checks is a `foreign_key_constraint` on its first column, or the
   // `assoc_constraint` its relation field asks for, which puts the error on the association.
   // With `relationMode = "prisma"` there is no foreign key in the database to report one.
-  const relationFields = model.fields.filter((f) => f.kind === 'object')
-  const fieldsByName = new Map(model.fields.map((f) => [f.name, f]))
+  const relationFields = relationFieldsOf(model)
+  const fieldsByName = indexByName(model.fields)
   const keySteps = relationFields.flatMap((field) => {
     const first = field.relationFromFields?.[0]
     if (first === undefined) return []
@@ -955,7 +940,7 @@ function changesetLines(model: DMMF.Model, allModels: readonly DMMF.Model[], opt
     if (!(call !== undefined || refused)) return []
     const name = foreignKeyName(key.owner, key.holder)
     const atom = `:${makeSnakeCase(field.name)}`
-    if (key.holder.relationFromFields?.length === 1) {
+    if (key.holder.relationFromFields.length === 1) {
       return [`no_assoc_constraint(${withArgs(atom, named(call?.args ?? '', name))})`]
     }
     return [`foreign_key_constraint(${withArgs(atom, named(call?.args ?? '', name))})`]
@@ -1012,11 +997,8 @@ function changesetLines(model: DMMF.Model, allModels: readonly DMMF.Model[], opt
   ]
 }
 
-/** The prose of a `///` comment as `#` lines above a line of the schema block. */
-function ectoLineComments(text: string | undefined) {
-  if (text === undefined) return []
-  return text.split('\n').map((line) => (line === '' ? '    #' : `    # ${line}`))
-}
+// The `#` of a comment above a line of the schema block.
+const SCHEMA_COMMENT = '    #'
 
 /**
  * The prose of a model's `///` comment as its `@moduledoc` heredoc. A heredoc interpolates and
@@ -1123,14 +1105,14 @@ function enumSchemaFieldLines(
 ) {
   // @map-ped values need the keyword form (atom -> dump value) so
   // Ecto dumps the database value, not the atom's own name.
-  const hasMappedValue = values.some((v) => (v.dbName ?? v.name) !== v.name)
+  const hasMappedValue = values.some((v) => dbNameOf(v) !== v.name)
   const valuesStr = hasMappedValue
-    ? values.map((v) => `${v.name}: "${v.dbName ?? v.name}"`).join(', ')
+    ? values.map((v) => `${v.name}: "${dbNameOf(v)}"`).join(', ')
     : values.map((v) => `:${v.name}`).join(', ')
   const enumType = f.isList ? '{:array, Ecto.Enum}' : 'Ecto.Enum'
   const enumDefault = typeof f.default === 'string' ? `, default: :${f.default}` : ''
   return [
-    ...ectoLineComments(stripAnnotations(f.documentation)),
+    ...commentLines(stripAnnotations(f.documentation), SCHEMA_COMMENT),
     `    field(:${snakeName}, ${enumType}, values: [${valuesStr}]${enumDefault}${sourceOpt})`,
   ]
 }
@@ -1143,7 +1125,7 @@ function schemaFieldLines(
   appName: string,
 ) {
   const snakeName = makeSnakeCase(f.name)
-  const dbColumnName = f.dbName ?? f.name
+  const dbColumnName = dbNameOf(f)
   const sourceOpt = snakeName !== dbColumnName ? `, source: :${dbColumnName}` : ''
   if (f.kind === 'enum') {
     return enumSchemaFieldLines(f, snakeName, sourceOpt, enumMap.get(f.type) ?? [])
@@ -1155,7 +1137,7 @@ function schemaFieldLines(
   const defaultOpt = ectoDefaultOption(f)
   const defaultClause = defaultOpt === null ? '' : `, ${defaultOpt}`
   return [
-    ...ectoLineComments(stripAnnotations(f.documentation)),
+    ...commentLines(stripAnnotations(f.documentation), SCHEMA_COMMENT),
     `    field(:${snakeName}, ${ectoType}${primary}${defaultClause}${sourceOpt})`,
   ]
 }
@@ -1192,7 +1174,7 @@ function keyFieldLines(a: EctoAssociations['belongsTo'][number], key: BelongsToK
   const defaultClause = key.defaultOpt === null ? '' : `, ${key.defaultOpt}`
   const sourceOpt = key.needsSource ? `, source: :${key.fkDbName}` : ''
   return [
-    ...ectoLineComments(key.prose),
+    ...commentLines(key.prose, SCHEMA_COMMENT),
     `    field(:${key.snakeFk}, ${formatEctoType(fkType)}${pkOpt}${defaultClause}${sourceOpt})`,
   ]
 }
@@ -1214,7 +1196,7 @@ function belongsToLines(
   if (a.references !== 'id') opts.push(`references: :${a.references}`)
   // Where belongs_to defines the key's field, the key's comment is written above it.
   return [
-    ...(key.definesField ? ectoLineComments(key.prose) : []),
+    ...(key.definesField ? commentLines(key.prose, SCHEMA_COMMENT) : []),
 
     ...comments,
     `    belongs_to(:${makeSnakeCase(a.name)}, ${appName}.${makePascalCase(a.targetModel)}, ${opts.join(', ')})`,
@@ -1264,7 +1246,7 @@ function ectoSchema(model: DMMF.Model, ctx: EctoContext) {
   const { appName } = ctx
   // A model with no @id or @@id is keyed by its first unique fields, as a composite key is,
   // so the associations of the other models that name it have a schema to load.
-  const idField = model.fields.find((f) => f.isId)
+  const idField = idFieldOf(model)
   const pk = idField === undefined ? NO_PRIMARY_KEY : getPrimaryKeyConfig(idField)
   // The fields that are the key where @primary_key declares none: an @id Ecto does not generate,
   // or each field of a composite key. Each is a `field(..., primary_key: true)`, a foreign key
@@ -1272,7 +1254,7 @@ function ectoSchema(model: DMMF.Model, ctx: EctoContext) {
   const idKeyFieldNames = idField !== undefined && !pk.omitIdFieldInSchema ? [idField.name] : []
   const keyFieldNames = new Set(idField === undefined ? primaryKeyFields(model) : idKeyFieldNames)
   const fields = model.fields.map((f) => ({ ...f }))
-  const fieldsByName = new Map(fields.map((f) => [f.name, f]))
+  const fieldsByName = indexByName(fields)
   const timestamps = makeTimestampsLines(fields, appName)
   const associations = getAssociations(model, ctx.contextModels, appName)
 
@@ -1282,9 +1264,7 @@ function ectoSchema(model: DMMF.Model, ctx: EctoContext) {
     ...model.fields.flatMap((f) => f.relationFromFields ?? []),
     ...ctx.contextModels.flatMap((m) =>
       m.fields.flatMap((f) =>
-        f.type === model.name && (f.relationFromFields?.length ?? 0) > 0
-          ? (f.relationToFields ?? [])
-          : [],
+        f.type === model.name && isForeignKeyField(f) ? (f.relationToFields ?? []) : [],
       ),
     ),
   ])
@@ -1306,7 +1286,7 @@ function ectoSchema(model: DMMF.Model, ctx: EctoContext) {
 
   // The prose of a relation field, above the association it becomes.
   const relationComments = (name: string) =>
-    ectoLineComments(stripAnnotations(fieldsByName.get(name)?.documentation))
+    commentLines(stripAnnotations(fieldsByName.get(name)?.documentation), SCHEMA_COMMENT)
 
   const changeset = changesetLines(model, ctx.contextModels, ctx.options)
   const lines = [
@@ -1319,11 +1299,11 @@ function ectoSchema(model: DMMF.Model, ctx: EctoContext) {
     ...(pk.foreignKeyType === null
       ? []
       : [`  @foreign_key_type ${formatEctoType(pk.foreignKeyType)}`]),
-    ...(timestamps.attribute === null ? [] : [timestamps.attribute]),
+    ...nonNull(timestamps.attribute),
     '',
     ...typeSpecLines(appName, pk, keyFieldNames, schemaFieldsRaw, timestamps.types, associations),
     '',
-    `  schema "${model.dbName ?? model.name}" do`,
+    `  schema "${dbNameOf(model)}" do`,
     ...schemaFieldsRaw.flatMap((f) =>
       schemaFieldLines(f, keyFieldNames, relationKeyNames, ctx.enumMap, appName),
     ),

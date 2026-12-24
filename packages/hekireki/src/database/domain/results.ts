@@ -1,6 +1,7 @@
 import * as z from 'zod'
 
 import { READ_STATEMENT } from '../../constants/index.js'
+import { isObject } from '../../utils/guard/index.js'
 
 // What a driver package hands back, turned into the shapes `Driver` answers with. Pure: the
 // result of a statement in, rows out. driver.ts runs the statement; this only reads its result,
@@ -244,7 +245,7 @@ export const LibsqlResultSet = z
       example: ['INTEGER', 'TEXT'],
     }),
     rows: z
-      .array(z.custom<ArrayLike<unknown>>((value) => typeof value === 'object' && value !== null))
+      .array(z.custom<ArrayLike<unknown>>((value) => isObject(value)))
       .meta({ description: 'The rows, each positional (and keyed by name too).' }),
     rowsAffected: z.number().meta({ description: 'Rows the statement changed.', example: 1 }),
   })

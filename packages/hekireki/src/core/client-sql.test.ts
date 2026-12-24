@@ -9,7 +9,7 @@ import {
   kyselySqlModule,
 } from '../generator/client-queries.js'
 import { drizzleSchema } from '../generator/drizzle.js'
-import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
+import { prismaBlocks, viewNames } from '../utils/prisma/schema-text.js'
 import type { BuiltQuery } from './client-sql.js'
 import { clientSql } from './client-sql.js'
 

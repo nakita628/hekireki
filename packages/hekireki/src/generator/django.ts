@@ -12,9 +12,10 @@ import {
   resolveNames,
 } from '../helper/django.js'
 import { enumSchemas } from '../helper/exposed.js'
-import { primaryKeyFields } from '../prisma/model.js'
-import { partialIndexWhere, withPlainUniques } from '../prisma/partial-index.js'
-import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
+import { indexByName } from '../utils/list/index.js'
+import { primaryKeyFields } from '../utils/prisma/key.js'
+import { partialIndexWhere, withPlainUniques } from '../utils/prisma/partial-index.js'
+import { prismaBlocks, viewNames } from '../utils/prisma/schema-text.js'
 
 export function djangoCode(
   schemaModels: readonly DMMF.Model[],
@@ -29,7 +30,7 @@ export function djangoCode(
   // Django's `condition=` takes a Q, not SQL, so a partial index is not declared at all: written
   // as a plain one it would hold every row. It is named in a comment instead.
   const whereOf = partialIndexWhere(blocks, provider)
-  const modelsByName = new Map(schemaModels.map((m) => [m.name, m]))
+  const modelsByName = indexByName(schemaModels)
   const conditionOf = (index: DMMF.Index) => {
     const model = modelsByName.get(index.model)
     return model === undefined ? undefined : whereOf(model, index)

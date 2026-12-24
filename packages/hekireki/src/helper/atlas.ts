@@ -1,11 +1,27 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { stripAnnotations } from '../annotation/index.js'
-import { indexPrefix } from '../naming/case.js'
-import { implicitJoinTables, isFunctionDefault, referentialActions } from '../prisma/model.js'
-import { sqlString } from '../prisma/postgres.js'
-
-type AtlasDialect = 'postgresql' | 'mysql' | 'sqlite'
+import type { Dialect } from '../types/index.js'
+import { commentLines, stripAnnotations } from '../utils/annotation/index.js'
+import { indexByName, nonNull } from '../utils/list/index.js'
+import { doubleQuoted } from '../utils/literal/quoted.js'
+import { isAutoincrement, isFunctionDefault } from '../utils/prisma/default.js'
+import { storedEnumValue } from '../utils/prisma/enum.js'
+import { indexPrefix } from '../utils/prisma/indexes.js'
+import {
+  dbNameOf,
+  fieldColumn,
+  fieldColumns,
+  fieldNamesOf,
+  idFieldOf,
+  scalarFieldsOf,
+} from '../utils/prisma/model.js'
+import { hasNativeType } from '../utils/prisma/native-type.js'
+import {
+  implicitJoinTables,
+  isForeignKeyField,
+  referentialActions,
+} from '../utils/prisma/relation.js'
+import { sqlString } from '../utils/sql/quote.js'
 
 const REFERENTIAL_ACTION: { [k: string]: string } = {
   Cascade: 'CASCADE',
@@ -52,14 +68,9 @@ const SQLITE_SCALAR: { [k: string]: string } = {
 }
 
 function hclString(value: string) {
-  const escaped = value
-    .replaceAll('\\', '\\\\')
-    .replaceAll('"', '\\"')
-    .replaceAll('\n', '\\n')
-    .replaceAll('\r', '\\r')
+  return doubleQuoted(value)
     .replaceAll('${', () => '$${')
     .replaceAll('%{', () => '%%{')
-  return `"${escaped}"`
 }
 
 function sqlExpr(expression: string) {
@@ -85,34 +96,20 @@ function alignAttrs(
   return attrs.map((a) => `${indent}${a.key.padEnd(width)} = ${a.value}`)
 }
 
-function hclCommentLines(text: string | undefined, indent: string) {
-  if (text === undefined) return []
-  return text.split('\n').map((line) => (line === '' ? `${indent}#` : `${indent}# ${line}`))
-}
-
-function tableNameOf(model: DMMF.Model) {
-  return model.dbName ?? model.name
-}
-
-function columnDbName(model: DMMF.Model, prismaFieldName: string) {
-  const field = model.fields.find((f) => f.name === prismaFieldName)
-  return field?.dbName ?? prismaFieldName
-}
-
 function schemaOf(model: DMMF.Model, defaultSchema: string) {
   return model.schema ?? defaultSchema
 }
 
 function duplicateTableNames(models: readonly DMMF.Model[]) {
   const counts = models.reduce(
-    (acc, m) => acc.set(tableNameOf(m), (acc.get(tableNameOf(m)) ?? 0) + 1),
+    (acc, m) => acc.set(dbNameOf(m), (acc.get(dbNameOf(m)) ?? 0) + 1),
     new Map<string, number>(),
   )
   return new Set([...counts.entries()].filter(([, n]) => n > 1).map(([name]) => name))
 }
 
 function tableRef(target: DMMF.Model, models: readonly DMMF.Model[], defaultSchema: string) {
-  const name = tableNameOf(target)
+  const name = dbNameOf(target)
   return duplicateTableNames(models).has(name)
     ? `table${refPart(schemaOf(target, defaultSchema))}${refPart(name)}`
     : `table${refPart(name)}`
@@ -221,14 +218,14 @@ function mysqlNativeType(name: string, args: readonly string[]) {
   return type === null ? null : { type, unsigned: false }
 }
 
-const SCALAR_BY_DIALECT: { readonly [d in AtlasDialect]: { readonly [k: string]: string } } = {
+const SCALAR_BY_DIALECT: { readonly [d in Dialect]: { readonly [k: string]: string } } = {
   postgresql: PG_SCALAR,
   mysql: MYSQL_SCALAR,
   sqlite: SQLITE_SCALAR,
 }
 
-function scalarType(field: DMMF.Field, dialect: AtlasDialect) {
-  if (field.nativeType !== undefined && field.nativeType !== null && dialect !== 'sqlite') {
+function scalarType(field: DMMF.Field, dialect: Dialect) {
+  if (hasNativeType(field) && dialect !== 'sqlite') {
     const [nativeName, nativeArgs] = field.nativeType
     if (dialect === 'postgresql') {
       const resolved = pgNativeType(nativeName, nativeArgs)
@@ -244,29 +241,24 @@ function scalarType(field: DMMF.Field, dialect: AtlasDialect) {
 
 function enumDbName(enumName: string, enums: readonly DMMF.DatamodelEnum[]) {
   const enumDef = enums.find((e) => e.name === enumName)
-  return enumDef !== undefined ? (enumDef.dbName ?? enumDef.name) : enumName
+  return enumDef !== undefined ? dbNameOf(enumDef) : enumName
 }
 
-function enumTypeExpr(
-  field: DMMF.Field,
-  dialect: AtlasDialect,
-  enums: readonly DMMF.DatamodelEnum[],
-) {
+function enumTypeExpr(field: DMMF.Field, dialect: Dialect, enums: readonly DMMF.DatamodelEnum[]) {
   if (dialect === 'postgresql') {
     const dbName = enumDbName(field.type, enums)
     return field.isList ? sqlExpr(`"${dbName}"[]`) : `enum${refPart(dbName)}`
   }
   if (dialect === 'mysql') {
     const enumDef = enums.find((e) => e.name === field.type)
-    const values = (enumDef?.values ?? []).map((v) => hclString(v.dbName ?? v.name))
+    const values = (enumDef?.values ?? []).map((v) => hclString(dbNameOf(v)))
     return `enum(${values.join(', ')})`
   }
   return 'text'
 }
 
 function serialType(field: DMMF.Field) {
-  const nativeName =
-    field.nativeType !== undefined && field.nativeType !== null ? field.nativeType[0] : null
+  const nativeName = hasNativeType(field) ? field.nativeType[0] : null
   if (nativeName === 'SmallInt') return 'smallserial'
   if (field.type === 'BigInt' || nativeName === 'BigInt') return 'bigserial'
   return 'serial'
@@ -280,14 +272,14 @@ function sqlTypeName(atlasType: string) {
 
 function columnTypeInfo(
   field: DMMF.Field,
-  dialect: AtlasDialect,
+  dialect: Dialect,
   enums: readonly DMMF.DatamodelEnum[],
-  isAutoincrement: boolean,
+  increments: boolean,
 ) {
   if (field.kind === 'enum') {
     return { type: enumTypeExpr(field, dialect, enums), unsigned: false }
   }
-  if (isAutoincrement && dialect === 'postgresql') {
+  if (increments && dialect === 'postgresql') {
     return { type: serialType(field), unsigned: false }
   }
   if (field.isList && dialect === 'postgresql') {
@@ -315,16 +307,14 @@ function literalDefault(value: string) {
 function listDefault(
   items: readonly (string | number | boolean)[],
   field: DMMF.Field,
-  dialect: AtlasDialect,
+  dialect: Dialect,
   enums: readonly DMMF.DatamodelEnum[],
 ) {
   const elemType =
     field.kind === 'enum'
       ? `"${enumDbName(field.type, enums)}"`
       : sqlTypeName(scalarType(field, dialect).type)
-  const enumValues = new Map(
-    (enums.find((e) => e.name === field.type)?.values ?? []).map((v) => [v.name, v]),
-  )
+  const enumValues = indexByName(enums.find((e) => e.name === field.type)?.values ?? [])
   const rendered = items.map((item) => {
     if (typeof item !== 'string') return String(item)
     if (field.kind === 'enum') {
@@ -336,7 +326,7 @@ function listDefault(
   return sqlExpr(`ARRAY[${rendered.join(', ')}]::${elemType}[]`)
 }
 
-function functionDefault(dflt: DMMF.FieldDefault, dialect: AtlasDialect) {
+function functionDefault(dflt: DMMF.FieldDefault, dialect: Dialect) {
   if (dflt.name === 'now') {
     return dialect === 'mysql' ? sqlExpr('CURRENT_TIMESTAMP(3)') : sqlExpr('CURRENT_TIMESTAMP')
   }
@@ -348,19 +338,18 @@ function functionDefault(dflt: DMMF.FieldDefault, dialect: AtlasDialect) {
   return undefined
 }
 
-function resolveDefault(
-  field: DMMF.Field,
-  dialect: AtlasDialect,
-  enums: readonly DMMF.DatamodelEnum[],
-) {
+function resolveDefault(field: DMMF.Field, dialect: Dialect, enums: readonly DMMF.DatamodelEnum[]) {
   const dflt = field.default
   if (!field.hasDefaultValue || dflt === undefined) return undefined
   if (isFunctionDefault(dflt)) return functionDefault(dflt, dialect)
   if (Array.isArray(dflt)) return listDefault(dflt, field, dialect, enums)
   if (field.kind === 'enum' && typeof dflt === 'string') {
-    const enumDef = enums.find((e) => e.name === field.type)
-    const value = enumDef?.values.find((v) => v.name === dflt)
-    return literalDefault(value?.dbName ?? dflt)
+    return literalDefault(
+      storedEnumValue(
+        enums.find((e) => e.name === field.type),
+        dflt,
+      ),
+    )
   }
   if (typeof dflt === 'string') {
     // DMMF carries BigInt defaults as digit strings; the column default is a
@@ -373,19 +362,19 @@ function resolveDefault(
 
 export function makeAtlasColumn(
   field: DMMF.Field,
-  dialect: AtlasDialect,
+  dialect: Dialect,
   enums: readonly DMMF.DatamodelEnum[],
 ) {
-  const name = field.dbName ?? field.name
-  const isAutoincrement = isFunctionDefault(field.default) && field.default.name === 'autoincrement'
-  const typeInfo = columnTypeInfo(field, dialect, enums, isAutoincrement)
-  const defaultValue = isAutoincrement ? undefined : resolveDefault(field, dialect, enums)
+  const name = dbNameOf(field)
+  const increments = isAutoincrement(field)
+  const typeInfo = columnTypeInfo(field, dialect, enums, increments)
+  const defaultValue = increments ? undefined : resolveDefault(field, dialect, enums)
   const attrs = [
     attr('null', field.isList ? 'true' : String(!field.isRequired)),
     attr('type', typeInfo.type),
     ...(typeInfo.unsigned ? [attr('unsigned', 'true')] : []),
     ...(defaultValue !== undefined ? [attr('default', defaultValue)] : []),
-    ...(isAutoincrement && dialect !== 'postgresql' ? [attr('auto_increment', 'true')] : []),
+    ...(increments && dialect !== 'postgresql' ? [attr('auto_increment', 'true')] : []),
   ]
   return [`  column ${hclString(name)} {`, ...alignAttrs(attrs, '    '), '  }'].join('\n')
 }
@@ -393,7 +382,7 @@ export function makeAtlasColumn(
 export function makeAtlasPrimaryKey(model: DMMF.Model, indexes: readonly DMMF.Index[]) {
   const pk = indexes.find((idx) => idx.model === model.name && idx.type === 'id')
   if (pk === undefined) return null
-  const columns = pk.fields.map((f) => `column${refPart(columnDbName(model, f.name))}`)
+  const columns = pk.fields.map((f) => `column${refPart(fieldColumn(model, f.name))}`)
   return ['  primary_key {', `    columns = [${columns.join(', ')}]`, '  }'].join('\n')
 }
 
@@ -402,20 +391,15 @@ export function makeAtlasForeignKeys(
   models: readonly DMMF.Model[],
   defaultSchema: string,
 ) {
-  const table = tableNameOf(model)
-  const modelByName = new Map(models.map((m) => [m.name, m]))
+  const table = dbNameOf(model)
+  const modelByName = indexByName(models)
   return model.fields
-    .filter(
-      (field) =>
-        field.relationName !== undefined &&
-        field.relationFromFields !== undefined &&
-        field.relationFromFields.length > 0,
-    )
+    .filter((field) => isForeignKeyField(field))
     .flatMap((field) => {
       const target = modelByName.get(field.type)
       if (target === undefined) return []
-      const fromCols = (field.relationFromFields ?? []).map((name) => columnDbName(model, name))
-      const toCols = (field.relationToFields ?? []).map((name) => columnDbName(target, name))
+      const fromCols = fieldColumns(model, field.relationFromFields)
+      const toCols = fieldColumns(target, field.relationToFields)
       const name = `${table}_${fromCols.join('_')}_fkey`
       const targetRef = tableRef(target, models, defaultSchema)
       // Prisma applies its own referential actions when @relation omits them.
@@ -438,10 +422,10 @@ export function makeAtlasForeignKeys(
 export function makeAtlasIndexes(
   model: DMMF.Model,
   indexes: readonly DMMF.Index[],
-  dialect: AtlasDialect,
+  dialect: Dialect,
 ) {
-  const table = tableNameOf(model)
-  const fieldNames = new Set(model.fields.map((field) => field.name))
+  const table = dbNameOf(model)
+  const fieldNames = new Set(fieldNamesOf(model))
   // DMMF leaves an `@ignore` field out of the model, but not out of an index that lists it: the
   // table has no column for such an index to name, so it is left out with the field.
   return indexes
@@ -452,7 +436,7 @@ export function makeAtlasIndexes(
         idx.fields.every((f) => fieldNames.has(f.name)),
     )
     .map((idx) => {
-      const colsDb = idx.fields.map((f) => columnDbName(model, f.name))
+      const colsDb = fieldColumns(model, fieldNamesOf(idx))
       const suffix = idx.type === 'unique' ? 'key' : 'idx'
       const name = idx.dbName ?? `${table}_${colsDb.join('_')}_${suffix}`
       // A column the index takes part of or backwards is an `on` block of its own.
@@ -470,7 +454,7 @@ export function makeAtlasIndexes(
             ...idx.fields.map((f) => {
               const attrs = [
                 ...(f.sortOrder === 'desc' ? [attr('desc', 'true')] : []),
-                attr('column', `column${refPart(columnDbName(model, f.name))}`),
+                attr('column', `column${refPart(fieldColumn(model, f.name))}`),
                 ...(indexPrefix(model, f) === undefined
                   ? []
                   : [attr('prefix', String(indexPrefix(model, f)))]),
@@ -498,11 +482,11 @@ export function makeAtlasTable(
   model: DMMF.Model,
   models: readonly DMMF.Model[],
   indexes: readonly DMMF.Index[],
-  dialect: AtlasDialect,
+  dialect: Dialect,
   enums: readonly DMMF.DatamodelEnum[],
   options: { readonly schemaName: string },
 ) {
-  const name = tableNameOf(model)
+  const name = dbNameOf(model)
   const schema = schemaOf(model, options.schemaName)
   const label = duplicateTableNames(models).has(name)
     ? `table ${hclString(schema)} ${hclString(name)}`
@@ -511,21 +495,19 @@ export function makeAtlasTable(
     attr('schema', `schema${refPart(schema)}`),
     ...(dialect === 'mysql' ? MYSQL_TABLE_ATTRS : []),
   ]
-  const columns = model.fields
-    .filter((f) => f.kind === 'scalar' || f.kind === 'enum')
-    .map((f) =>
-      [
-        ...hclCommentLines(stripAnnotations(f.documentation), '  '),
-        makeAtlasColumn(f, dialect, enums),
-      ].join('\n'),
-    )
+  const columns = scalarFieldsOf(model).map((f) =>
+    [
+      ...commentLines(stripAnnotations(f.documentation), '  #'),
+      makeAtlasColumn(f, dialect, enums),
+    ].join('\n'),
+  )
   const pk = makeAtlasPrimaryKey(model, indexes)
   return [
-    ...hclCommentLines(stripAnnotations(model.documentation), ''),
+    ...commentLines(stripAnnotations(model.documentation), '#'),
     `${label} {`,
     ...alignAttrs(headAttrs, '  '),
     ...columns,
-    ...(pk === null ? [] : [pk]),
+    ...nonNull(pk),
     ...makeAtlasForeignKeys(model, models, options.schemaName),
     ...makeAtlasIndexes(model, indexes, dialect),
     '}',
@@ -535,7 +517,7 @@ export function makeAtlasTable(
 function m2mColumn(
   side: 'A' | 'B',
   pkField: DMMF.Field | undefined,
-  dialect: AtlasDialect,
+  dialect: Dialect,
   enums: readonly DMMF.DatamodelEnum[],
 ) {
   const type = pkField !== undefined ? columnTypeInfo(pkField, dialect, enums, false).type : 'text'
@@ -553,8 +535,8 @@ function m2mForeignKey(
   models: readonly DMMF.Model[],
   defaultSchema: string,
 ) {
-  const pkField = target.fields.find((f) => f.isId)
-  const refCol = pkField !== undefined ? (pkField.dbName ?? pkField.name) : 'id'
+  const pkField = idFieldOf(target)
+  const refCol = pkField !== undefined ? dbNameOf(pkField) : 'id'
   const attrs = [
     attr('columns', `[column.${side}]`),
     attr('ref_columns', `[${tableRef(target, models, defaultSchema)}.column${refPart(refCol)}]`),
@@ -575,11 +557,11 @@ function m2mForeignKey(
 // `_<relationName>_AB_unique`, as Prisma Migrate makes it.
 export function makeAtlasM2MJoinTables(
   models: readonly DMMF.Model[],
-  dialect: AtlasDialect,
+  dialect: Dialect,
   enums: readonly DMMF.DatamodelEnum[],
   defaultSchema: string,
 ) {
-  const modelByName = new Map(models.map((m) => [m.name, m]))
+  const modelByName = indexByName(models)
   return implicitJoinTables(models)
     .flatMap((pair) => {
       const left = modelByName.get(pair.left)
@@ -590,8 +572,8 @@ export function makeAtlasM2MJoinTables(
     })
     .map((pair) => {
       const tableName = `_${pair.relationName}`
-      const leftPk = pair.left.fields.find((f) => f.isId)
-      const rightPk = pair.right.fields.find((f) => f.isId)
+      const leftPk = idFieldOf(pair.left)
+      const rightPk = idFieldOf(pair.right)
       return [
         `table ${hclString(tableName)} {`,
         ...alignAttrs(
@@ -636,18 +618,18 @@ export function makeAtlasM2MJoinTables(
 // DMMF exposes no schema for enums, so they land in the default schema.
 export function makeAtlasEnums(
   enums: readonly DMMF.DatamodelEnum[],
-  dialect: AtlasDialect,
+  dialect: Dialect,
   defaultSchema: string,
 ) {
   if (dialect !== 'postgresql') return []
   return enums.map((e) => {
     const attrs = [
       attr('schema', `schema${refPart(defaultSchema)}`),
-      attr('values', `[${e.values.map((v) => hclString(v.dbName ?? v.name)).join(', ')}]`),
+      attr('values', `[${e.values.map((v) => hclString(dbNameOf(v))).join(', ')}]`),
     ]
     return [
-      ...hclCommentLines(stripAnnotations(e.documentation), ''),
-      `enum ${hclString(e.dbName ?? e.name)} {`,
+      ...commentLines(stripAnnotations(e.documentation), '#'),
+      `enum ${hclString(dbNameOf(e))} {`,
       ...alignAttrs(attrs, '  '),
       '}',
     ].join('\n')

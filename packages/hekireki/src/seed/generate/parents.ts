@@ -1,10 +1,12 @@
 import { Effect } from 'effect'
 
+import { describeValue } from '../../utils/error/index.js'
+import { isForeignKeyField } from '../../utils/prisma/relation.js'
 import type { SeedRow, SeedValue } from '../config.js'
 import { SeedGenerationError } from '../errors.js'
 import type { ForeignKey, ModelTable } from '../plan.js'
 import type { Context, RowInput } from './context.js'
-import { describeValue, isKeyObject, keyOf, modelTable, specifies, uniqueKey } from './context.js'
+import { isKeyObject, keyOf, modelTable, specifies, uniqueKey } from './context.js'
 
 /** Whether a row holds every value of a unique key, each compared as a key. */
 function matchesKey(wanted: readonly (readonly [string, SeedValue])[]) {
@@ -157,7 +159,7 @@ function parentBound(context: Context, table: ModelTable, fk: ForeignKey) {
       f.kind === 'object' &&
       f.relationName === own?.relationName &&
       f.type === table.name &&
-      (f.relationFromFields ?? []).length === 0,
+      !isForeignKeyField(f),
   )
   const rule =
     inverse === undefined ? undefined : context.config.models[fk.toModel]?.relations?.[inverse.name]

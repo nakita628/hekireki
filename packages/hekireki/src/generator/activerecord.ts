@@ -1,7 +1,8 @@
 import type { DMMF } from '@prisma/generator-helper'
 
 import { activeRecordClassNames, activeRecordModels } from '../helper/activerecord.js'
-import { makeSnakeCase } from '../naming/case.js'
+import { makeSnakeCase } from '../utils/naming/case.js'
+import { isDateTime } from '../utils/prisma/scalar.js'
 
 /**
  * Rails' own app/models/application_record.rb, so app/models can be generated whole.
@@ -35,9 +36,7 @@ end
  *   does.
  */
 export function prismaDateTimeFiles(models: readonly DMMF.Model[], provider?: string) {
-  const fields = models.flatMap((model) =>
-    model.fields.filter((f) => f.kind === 'scalar' && f.type === 'DateTime' && !f.isList),
-  )
+  const fields = models.flatMap((model) => model.fields.filter((f) => isDateTime(f)))
   if (provider === 'sqlite' && fields.length > 0) {
     return [
       {

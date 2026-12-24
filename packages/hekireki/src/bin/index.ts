@@ -1,8 +1,6 @@
-import { layer as nodeFileSystemLayer } from '@effect/platform-node/NodeFileSystem'
 import pkg from '@prisma/generator-helper'
 import type { GeneratorOptions } from '@prisma/generator-helper'
-import { Effect } from 'effect'
-import type { FileSystem } from 'effect'
+import type { Effect, FileSystem } from 'effect'
 
 import { activerecord } from '../core/activerecord.js'
 import { ajv } from '../core/ajv.js'
@@ -29,6 +27,7 @@ import { valibot } from '../core/valibot.js'
 import { voidCloud } from '../core/void.js'
 import { zodOpenapiHono } from '../core/zod-openapi-hono.js'
 import { zod } from '../core/zod.js'
+import { runWithFiles } from '../file/run.js'
 
 const GENERATORS = {
   activerecord: { prettyName: 'Hekireki-ActiveRecord', handler: activerecord },
@@ -74,12 +73,7 @@ export function registerGenerator(name: keyof typeof GENERATORS) {
       return { defaultOutput: '.', prettyName }
     },
     onGenerate(options) {
-      return Effect.runPromise(
-        generate(options).pipe(
-          Effect.mapError((error) => new Error(error.message)),
-          Effect.provide(nodeFileSystemLayer),
-        ),
-      )
+      return runWithFiles(generate(options))
     },
   })
 }

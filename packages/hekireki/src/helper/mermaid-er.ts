@@ -1,7 +1,9 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { stripAnnotations } from '../annotation/index.js'
 import type { Cardinality } from '../types/index.js'
+import { stripAnnotations } from '../utils/annotation/index.js'
+import { dbNameOf } from '../utils/prisma/model.js'
+import { isForeignKeyField } from '../utils/prisma/relation.js'
 
 // Mermaid spells a cardinality differently on each side of the line, so that both crow's feet
 // open away from the entity they touch. https://mermaid.js.org/syntax/entityRelationshipDiagram.html
@@ -57,9 +59,7 @@ function keyMarkers(
 
 export function modelFields(model: DMMF.Model) {
   const fkFields = new Set(
-    model.fields
-      .filter((f) => (f.relationFromFields?.length ?? 0) > 0)
-      .flatMap((f) => f.relationFromFields ?? []),
+    model.fields.filter((f) => isForeignKeyField(f)).flatMap((f) => f.relationFromFields),
   )
   const primaryKey = new Set(model.primaryKey?.fields)
   // Mermaid has one marker per column and no notion of a constraint over several of them, so
@@ -79,6 +79,6 @@ export function modelFields(model: DMMF.Model) {
 }
 
 export function modelInfo(model: DMMF.Model) {
-  const entity = model.dbName ?? model.name
+  const entity = dbNameOf(model)
   return [`    ${entity} {`, ...modelFields(model), '    }']
 }

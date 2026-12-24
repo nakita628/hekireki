@@ -6,10 +6,11 @@ import {
   makeOpenApiPaths,
   makeOpenApiTable,
 } from '../helper/openapi.js'
-import { toYaml } from '../literal/yaml.js'
-import { makeSnakeCase } from '../naming/case.js'
-import { pluralize } from '../naming/humanizer.js'
-import { allocate } from '../naming/index.js'
+import { toYaml } from '../utils/literal/yaml.js'
+import { makeSnakeCase } from '../utils/naming/case.js'
+import { pluralize } from '../utils/naming/humanizer.js'
+import { allocate } from '../utils/naming/unique.js'
+import { dbNameOf } from '../utils/prisma/model.js'
 
 /**
  * The OpenAPI 3.1 document Atlas's template writes for the database Prisma Migrate makes: `info`
@@ -27,7 +28,7 @@ export function openapiDocument(
 ) {
   const { models, enums } = datamodel
   const tables = models.flatMap((model) => {
-    const table = model.dbName ?? model.name
+    const table = dbNameOf(model)
     return [
       [table, makeOpenApiTable(model, models, enums)] as const,
       ...(config.paths

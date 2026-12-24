@@ -1,12 +1,31 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { isAnnotationLine, stripAnnotations } from '../annotation/index.js'
-import { isSameList } from '../list/index.js'
-import { camelize, pluralize, singularize, underscore } from '../naming/active-support.js'
-import { makePascalCase, makeSnakeCase } from '../naming/case.js'
-import { allocate } from '../naming/index.js'
-import type { RelationEnd } from '../prisma/model.js'
-import { fieldColumn, primaryKeyFields, referentialActions, relationEnds } from '../prisma/model.js'
+import { commentLines, isAnnotationLine, stripAnnotations } from '../utils/annotation/index.js'
+import { indexByName, isSameList, nonNull } from '../utils/list/index.js'
+import { positiveInteger } from '../utils/literal/number.js'
+import { backslashQuoted, doubleQuoted } from '../utils/literal/quoted.js'
+import { camelize, pluralize, singularize, underscore } from '../utils/naming/active-support.js'
+import { makePascalCase, makeSnakeCase } from '../utils/naming/case.js'
+import { allocate } from '../utils/naming/unique.js'
+import {
+  cuidDefaultVersion,
+  isFunctionDefault,
+  nanoidDefault,
+  uuidDefaultVersion,
+} from '../utils/prisma/default.js'
+import { primaryKeyFields } from '../utils/prisma/key.js'
+import {
+  dbNameOf,
+  fieldColumn,
+  fieldColumns,
+  idFieldOf,
+  isScalarField,
+  scalarFieldsOf,
+} from '../utils/prisma/model.js'
+import { hasNativeType } from '../utils/prisma/native-type.js'
+import type { RelationEnd } from '../utils/prisma/relation.js'
+import { implicitRelationName, referentialActions, relationEnds } from '../utils/prisma/relation.js'
+import { isDateTime } from '../utils/prisma/scalar.js'
 import {
   ACTIVE_RECORD_DANGEROUS_COLUMNS,
   ACTIVE_RECORD_INSTANCE_METHODS,
@@ -1029,7 +1048,7 @@ function railsNames(models: readonly DMMF.Model[]) {
       const taken = new Set([
         ...ACTIVE_RECORD_INSTANCE_METHODS,
         ...named.map(({ name }) => name),
-        ...model.fields.filter((f) => f.kind !== 'object').map((f) => f.dbName ?? f.name),
+        ...scalarFieldsOf(model).map((f) => dbNameOf(f)),
       ])
       const renamed = allocate(
         named
@@ -1057,13 +1076,11 @@ function railsNames(models: readonly DMMF.Model[]) {
     associations.get(modelName)?.get(fieldName) ?? makeSnakeCase(fieldName)
   const attributes = new Map(
     models.map((model): [string, Map<string, string>] => {
-      const columns = model.fields.filter((f) => f.kind !== 'object').map((f) => f.dbName ?? f.name)
+      const columns = scalarFieldsOf(model).map((f) => dbNameOf(f))
       const renamed = allocate(
         model.fields
-          .filter(
-            (f) => f.kind !== 'object' && ACTIVE_RECORD_DANGEROUS_COLUMNS.has(f.dbName ?? f.name),
-          )
-          .map((f) => ({ key: f.dbName ?? f.name, candidate: `${f.dbName ?? f.name}_value` })),
+          .filter((f) => f.kind !== 'object' && ACTIVE_RECORD_DANGEROUS_COLUMNS.has(dbNameOf(f)))
+          .map((f) => ({ key: dbNameOf(f), candidate: `${dbNameOf(f)}_value` })),
         [
           ...ACTIVE_RECORD_DANGEROUS_COLUMNS,
           ...columns,
@@ -1413,11 +1430,8 @@ function validatorCall(call: string) {
 
 type LocaleTree = { [key: string]: string | LocaleTree }
 
-// A plural form is one more key under the message (`too_long: { one:, other: }`).
-function form(m: { form: string | null }) {
-  return m.form === null ? [] : [m.form]
-}
-
+// Writes a text under its keys. A plural form is one more key under the message (`too_long: { one:,
+// other: }`).
 function setPath(tree: LocaleTree, path: readonly string[], text: string) {
   const [head, ...rest] = path
   if (head === undefined) return
@@ -1437,9 +1451,7 @@ function yamlLines(tree: LocaleTree, depth: number): string[] {
   const lines: string[] = []
   for (const [key, value] of Object.entries(tree)) {
     if (typeof value === 'string') {
-      lines.push(
-        `${'  '.repeat(depth)}${key}: "${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`,
-      )
+      lines.push(`${'  '.repeat(depth)}${key}: ${backslashQuoted(value)}`)
     } else {
       lines.push(`${'  '.repeat(depth)}${key}:`, ...yamlLines(value, depth + 1))
     }
@@ -1472,7 +1484,7 @@ export function activeRecordLocaleFiles(models: readonly DMMF.Model[]) {
       const { validator, messages } = validatorCall(call)
       if (validator !== 'name') continue
       for (const m of messages) {
-        setPath(tree(m.locale), ['activerecord', 'models', modelKey, ...form(m)], m.text)
+        setPath(tree(m.locale), ['activerecord', 'models', modelKey, ...nonNull(m.form)], m.text)
       }
     }
     // A relation field is the association, which Rails names in snake_case
@@ -1480,7 +1492,7 @@ export function activeRecordLocaleFiles(models: readonly DMMF.Model[]) {
     // goes under `user`, the foreign key's under the column, `user_id`, and a column reached
     // through an alias (`hash_value`) under the alias its validations name.
     for (const field of model.fields) {
-      const column = field.dbName ?? field.name
+      const column = dbNameOf(field)
       const attribute =
         field.kind === 'object'
           ? associationOf(model.name, field.name)
@@ -1492,7 +1504,7 @@ export function activeRecordLocaleFiles(models: readonly DMMF.Model[]) {
           setPath(
             tree(m.locale),
             validator === 'name'
-              ? ['activerecord', 'attributes', modelKey, attribute, ...form(m)]
+              ? ['activerecord', 'attributes', modelKey, attribute, ...nonNull(m.form)]
               : [
                   'activerecord',
                   'errors',
@@ -1501,7 +1513,7 @@ export function activeRecordLocaleFiles(models: readonly DMMF.Model[]) {
                   'attributes',
                   attribute,
                   m.key,
-                  ...form(m),
+                  ...nonNull(m.form),
                 ],
             m.text,
           )
@@ -1539,7 +1551,7 @@ function belongsToAssociation(
     foreignKeyColumn: fieldColumn(model, fromFields[0] ?? ''),
     primaryKeyColumn:
       targetModel === undefined ? referencedField : fieldColumn(targetModel, referencedField),
-    foreignKeyColumns: fromFields.map((c) => fieldColumn(model, c)),
+    foreignKeyColumns: fieldColumns(model, fromFields),
     primaryKeyColumns: referencedFields.map((c) =>
       targetModel === undefined ? c : fieldColumn(targetModel, c),
     ),
@@ -1556,12 +1568,10 @@ function belongsToAssociation(
 // A `has_and_belongs_to_many` through Prisma's implicit join table.
 function habtmAssociation(model: DMMF.Model, end: Extract<RelationEnd, { kind: 'manyToMany' }>) {
   const { field } = end
-  const [left, right] =
-    model.name < field.type ? [model.name, field.type] : [field.type, model.name]
   return {
     name: field.name,
     targetModel: field.type,
-    joinTable: `_${field.relationName ?? `${left}To${right}`}`,
+    joinTable: `_${implicitRelationName(field, model)}`,
     foreignKey: end.isSideA ? 'A' : 'B',
     associationForeignKey: end.isSideA ? 'B' : 'A',
   }
@@ -1579,7 +1589,7 @@ function ownedAssociation(
     name: field.name,
     targetModel: field.type,
     foreignKeyColumn: fieldColumn(targetModel, fromFields[0] ?? ''),
-    foreignKeyColumns: fromFields.map((c) => fieldColumn(targetModel, c)),
+    foreignKeyColumns: fieldColumns(targetModel, fromFields),
     primaryKeyColumns: (fkField.relationToFields ?? ['id']).map((c) => fieldColumn(model, c)),
     referencesPrimaryKey: isSameList(fkField.relationToFields ?? ['id'], primaryKeyFields(model)),
     inverse: fkField.name,
@@ -1589,7 +1599,7 @@ function ownedAssociation(
 }
 
 function getAssociations(model: DMMF.Model, allModels: readonly DMMF.Model[]) {
-  const modelsByName = new Map(allModels.map((m) => [m.name, m]))
+  const modelsByName = indexByName(allModels)
   const belongsTo: ReturnType<typeof belongsToAssociation>[] = []
   const hasMany: ReturnType<typeof ownedAssociation>[] = []
   const hasOne: ReturnType<typeof ownedAssociation>[] = []
@@ -1617,12 +1627,7 @@ function getAssociations(model: DMMF.Model, allModels: readonly DMMF.Model[]) {
 // A Ruby double-quoted literal: backslash, quote and the interpolation
 // sigil are escaped, and newlines are written as escapes so the line holds.
 function rubyString(value: string) {
-  return `"${value
-    .replaceAll('\\', '\\\\')
-    .replaceAll('"', '\\"')
-    .replaceAll('#', '\\#')
-    .replaceAll('\n', '\\n')
-    .replaceAll('\r', '\\r')}"`
+  return doubleQuoted(value).replaceAll('#', '\\#')
 }
 
 // The Ruby expression for one literal default of a scalar column, or null
@@ -1652,11 +1657,10 @@ function rubyDefault(type: string, value: DMMF.FieldDefault | DMMF.FieldDefaultS
 }
 
 function nativeLength(field: DMMF.Field) {
-  if (field.nativeType === undefined || field.nativeType === null) return null
+  if (!hasNativeType(field)) return null
   const [name, args] = field.nativeType
   if (!['VarChar', 'Char', 'NVarChar', 'NChar'].includes(name)) return null
-  const length = Number(args[0])
-  return Number.isInteger(length) && length > 0 ? length : null
+  return positiveInteger(args[0])
 }
 
 type RailsNames = ReturnType<typeof railsNames>
@@ -1667,7 +1671,7 @@ type FieldDefaultValue = NonNullable<DMMF.Field['default']>
 // unless @@map says otherwise; Rails infers the plural of the class
 // (todos), so only a table named that way goes unsaid.
 function tableNameLines(model: DMMF.Model, modelSnake: string) {
-  const tableName = model.dbName ?? model.name
+  const tableName = dbNameOf(model)
   return tableName === pluralize(modelSnake) ? [] : [`self.table_name = "${tableName}"`]
 }
 
@@ -1677,10 +1681,10 @@ function tableNameLines(model: DMMF.Model, modelSnake: string) {
 // as the array a composite key is.
 function primaryKeyLines(model: DMMF.Model, idField: DMMF.Field | undefined) {
   if (idField !== undefined) {
-    const column = idField.dbName ?? idField.name
+    const column = dbNameOf(idField)
     return column !== 'id' ? [`self.primary_key = "${column}"`] : []
   }
-  const columns = primaryKeyFields(model).map((name) => fieldColumn(model, name))
+  const columns = fieldColumns(model, primaryKeyFields(model))
   const [column] = columns
   if (column === undefined) return []
   return model.primaryKey === null && columns.length === 1
@@ -1691,9 +1695,7 @@ function primaryKeyLines(model: DMMF.Model, idField: DMMF.Field | undefined) {
 // A column named "type" triggers Rails single-table inheritance: reading
 // rows whose value is not a class name raises ActiveRecord::SubclassNotFound.
 function inheritanceColumnLines(model: DMMF.Model) {
-  return model.fields.some(
-    (f) => (f.kind === 'scalar' || f.kind === 'enum') && (f.dbName ?? f.name) === 'type',
-  )
+  return model.fields.some((f) => isScalarField(f) && dbNameOf(f) === 'type')
     ? ['self.inheritance_column = nil']
     : []
 }
@@ -1729,11 +1731,7 @@ function refusedColumnLines(aliases: ReadonlyMap<string, string>) {
 // the column is filled on create, bumped on update, and `touch` works.
 function createdAtField(model: DMMF.Model) {
   return model.fields.find(
-    (f) =>
-      f.kind === 'scalar' &&
-      f.type === 'DateTime' &&
-      !f.isList &&
-      (f.name === 'createdAt' || f.name === 'created_at'),
+    (f) => isDateTime(f) && (f.name === 'createdAt' || f.name === 'created_at'),
   )
 }
 
@@ -1742,10 +1740,7 @@ function updatedAtField(model: DMMF.Model) {
     model.fields.find((f) => f.isUpdatedAt === true) ??
     model.fields.find(
       (f) =>
-        f.kind === 'scalar' &&
-        f.type === 'DateTime' &&
-        !f.isList &&
-        ['updatedAt', 'updated_at', 'modifiedAt', 'modified_at'].includes(f.name),
+        isDateTime(f) && ['updatedAt', 'updated_at', 'modifiedAt', 'modified_at'].includes(f.name),
     )
   )
 }
@@ -1762,13 +1757,13 @@ function timestampTarget(
   field: DMMF.Field | undefined,
   railsColumns: readonly string[],
 ) {
-  const column = field === undefined ? timestamp : (field.dbName ?? field.name)
+  const column = field === undefined ? timestamp : dbNameOf(field)
   if (railsColumns.includes(column)) return { kind: 'none' as const, column, removed: [] }
   const other = model.fields.find(
-    (f) => f !== field && f.kind !== 'object' && (f.dbName ?? f.name) === timestamp,
+    (f) => f !== field && f.kind !== 'object' && dbNameOf(f) === timestamp,
   )
   if (other === undefined) return { kind: 'alias' as const, column, removed: [] }
-  const keepsTime = other.kind === 'scalar' && other.type === 'DateTime' && !other.isList
+  const keepsTime = isDateTime(other)
   return { kind: 'list' as const, column, removed: keepsTime ? [] : [timestamp] }
 }
 
@@ -1804,9 +1799,9 @@ function timestampLines(
       (f) =>
         f.isUpdatedAt === true &&
         f !== updatedField &&
-        !['updated_at', 'updated_on'].includes(f.dbName ?? f.name),
+        !['updated_at', 'updated_on'].includes(dbNameOf(f)),
     )
-    .map((f) => f.dbName ?? f.name)
+    .map((f) => dbNameOf(f))
   return [
     ...(created.kind === 'alias' ? [`alias_attribute :created_at, :${created.column}`] : []),
     ...(updated.kind === 'alias' ? [`alias_attribute :updated_at, :${updated.column}`] : []),
@@ -1824,13 +1819,11 @@ function timestampLines(
 // key is random, so the created timestamp orders instead, as Rails
 // suggests for UUID keys. uuid(7) and ulid() sort by time already.
 function isRandomKey(idField: DMMF.Field | undefined) {
-  const idDefault = idField?.default
   return (
-    typeof idDefault === 'object' &&
-    'name' in idDefault &&
-    ((idDefault.name === 'uuid' && idDefault.args[0] !== 7) ||
-      idDefault.name === 'cuid' ||
-      idDefault.name === 'nanoid')
+    idField !== undefined &&
+    (uuidDefaultVersion(idField) === 4 ||
+      cuidDefaultVersion(idField) !== null ||
+      nanoidDefault(idField) !== null)
   )
 }
 
@@ -1906,13 +1899,13 @@ function attributeDefault(f: DMMF.Field, def: FieldDefaultValue, provider?: stri
   // shape (2030-01-02 03:04:05), and on SQL Server the clock of the
   // server's own zone, which no session setting turns to UTC: there
   // the model fills it as well.
-  if (typeof def === 'object' && 'name' in def && def.name === 'now') {
+  if (isFunctionDefault(def) && def.name === 'now') {
     return provider === 'sqlite' || provider === 'sqlserver' ? '-> { Time.current }' : null
   }
   // No cast type is passed with a generator: a symbol type resolves through
   // the connection adapter at class load, while a bare default keeps
   // the column type untouched.
-  if (typeof def === 'object' && 'name' in def) {
+  if (isFunctionDefault(def)) {
     if (f.type !== 'String') return null
     const generator = generatorCall(def)
     return generator === null ? null : `-> { ${generator} }`
@@ -1936,7 +1929,7 @@ function attributeLine(f: DMMF.Field, value: string | null, provider?: string) {
   return [
     rubyCall(
       'attribute',
-      [`:${f.dbName ?? f.name}`, ...castType],
+      [`:${dbNameOf(f)}`, ...castType],
       value === null ? [] : [`default: ${value}`],
     ),
   ]
@@ -2001,11 +1994,11 @@ function enumFieldLines(
   taken: Set<string>,
   aliases: ReadonlyMap<string, string>,
 ) {
-  const column = f.dbName ?? f.name
+  const column = dbNameOf(f)
   const values = (enumMap.get(f.type) ?? []).map((v) => ({
     key: makeSnakeCase(v.name),
     name: v.name,
-    stored: v.dbName ?? v.name,
+    stored: dbNameOf(v),
   }))
   const defaultValue = values.find((v) => v.name === f.default)
   // The `enum` DSL refuses a column Active Record refuses, and cannot be given its alias.
@@ -2129,7 +2122,7 @@ function isPresenceRequired(
     f.isUpdatedAt !== true &&
     !ctx.foreignKeyFields.has(f.name) &&
     !ctx.compositeKeyFields.has(f.name) &&
-    !ctx.digestColumns.has(f.dbName ?? f.name) &&
+    !ctx.digestColumns.has(dbNameOf(f)) &&
     f !== ctx.createdField &&
     f !== ctx.updatedField
   )
@@ -2162,7 +2155,7 @@ function uniquenessRule(f: DMMF.Field, set: readonly string[], ctx: ValidationCo
 // the schema also wrote (`length`) replaces it, message and all, and
 // `presence(false)` takes it away.
 function fieldValidationLines(f: DMMF.Field, ctx: ValidationContext) {
-  if (!(f.kind === 'scalar' || f.kind === 'enum')) return []
+  if (!isScalarField(f)) return []
   const column = f.kind === 'scalar' && !f.isList
   const own = arCalls(f.documentation, 'field').calls.map((call) => validatorCall(call))
   const presence = column && isPresenceRequired(f, own, ctx) ? [presenceRule(f.type)] : []
@@ -2181,10 +2174,10 @@ function fieldValidationLines(f: DMMF.Field, ctx: ValidationContext) {
     ...[...presence, ...lengthOpt, ...uniqueness.slice(0, 1)].filter(
       (rule) => !ownValidators.has(rule.split(':')[0] ?? ''),
     ),
-    ...own.flatMap(({ option }) => (option === null ? [] : [option])),
+    ...own.flatMap(({ option }) => nonNull(option)),
   ]
   // A refused column is validated through its alias: `validates :hash` would read Object#hash.
-  const attribute = `:${ctx.aliases.get(f.dbName ?? f.name) ?? f.dbName ?? f.name}`
+  const attribute = `:${ctx.aliases.get(dbNameOf(f)) ?? dbNameOf(f)}`
   return [
     ...(rules.length === 0 ? [] : [rubyCall('validates', [attribute], rules)]),
     ...uniqueness.slice(1).map((rule) => rubyCall('validates', [attribute], [rule])),
@@ -2340,14 +2333,15 @@ function docCommentLines(model: DMMF.Model, { associationOf }: RailsNames) {
   const fieldProse = model.fields.flatMap((f) => {
     const [first = '', ...rest] = stripAnnotations(f.documentation)?.split('\n') ?? []
     if (first === '') return []
-    const name = f.kind === 'object' ? associationOf(model.name, f.name) : (f.dbName ?? f.name)
+    const name = f.kind === 'object' ? associationOf(model.name, f.name) : dbNameOf(f)
     return [`${name}:: ${first}`, ...rest.map((line) => (line === '' ? '' : `  ${line}`))]
   })
-  return [
+  const prose = [
     ...modelProse,
     ...(modelProse.length > 0 && fieldProse.length > 0 ? [''] : []),
     ...fieldProse,
-  ].map((line) => (line === '' ? '#' : `# ${line}`))
+  ]
+  return commentLines(prose.join('\n'), '#')
 }
 
 type ModelContext = {
@@ -2365,16 +2359,16 @@ function activeRecordModel(model: DMMF.Model, ctx: ModelContext) {
   // other side (user_id) and its inverse there (:user) are this, as its
   // table is this pluralized.
   const modelSnake = underscore(className)
-  const idField = model.fields.find((f) => f.isId)
+  const idField = idFieldOf(model)
   const aliases = names.aliasesOf(model.name)
   const createdField = createdAtField(model)
   const updatedField = updatedAtField(model)
   const orderColumnLines =
     isRandomKey(idField) && createdField !== undefined
-      ? [`self.implicit_order_column = "${createdField.dbName ?? createdField.name}"`]
+      ? [`self.implicit_order_column = "${dbNameOf(createdField)}"`]
       : []
   const attributes = model.fields
-    .filter((f) => (f.kind === 'scalar' || f.kind === 'enum') && (f.isList || f.kind === 'scalar'))
+    .filter((f) => isScalarField(f) && (f.isList || f.kind === 'scalar'))
     .flatMap((f) => attributeLines(f, provider))
   // The model's own `@ar.` lines, written into the class as they are;
   // `name(...)` is a translation and goes to the locale files instead.

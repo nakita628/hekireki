@@ -1,4 +1,5 @@
-import { makeValidationExtractor } from '../annotation/index.js'
+import { makeValidationExtractor } from '../utils/annotation/index.js'
+import { quotedList } from '../utils/literal/quoted.js'
 import {
   makePropertiesGenerator,
   schemaFromFields,
@@ -21,7 +22,7 @@ export function makeValibotSchema(
 }
 
 export function makeValibotEnumExpression(values: readonly string[]) {
-  return `picklist([${values.map((v) => `'${v}'`).join(', ')}])`
+  return `picklist([${quotedList(values, "'")}])`
 }
 
 function makeValibotListExpression(element: string) {

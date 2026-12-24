@@ -1,9 +1,13 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { docBlockLines, stripAnnotations } from '../annotation/index.js'
-import { tsString } from '../literal/typescript.js'
-import { makePascalCase, makeSnakeCase } from '../naming/case.js'
-import { implicitJoinTables, isFunctionDefault } from '../prisma/model.js'
+import { docBlockLines, stripAnnotations } from '../utils/annotation/index.js'
+import { tsString } from '../utils/literal/typescript.js'
+import { makePascalCase, makeSnakeCase } from '../utils/naming/case.js'
+import { isFunctionDefault } from '../utils/prisma/default.js'
+import { enumsInUse } from '../utils/prisma/enum.js'
+import { dbNameOf, idFieldOf, isScalarField } from '../utils/prisma/model.js'
+import { isPostgresFamily } from '../utils/prisma/provider.js'
+import { implicitJoinTables } from '../utils/prisma/relation.js'
 
 const SCALAR_TYPE_MAP: { readonly [k: string]: string } = {
   String: 'string',
@@ -124,7 +128,7 @@ function listOf(type: string) {
 // array as that text all the same, which PostgreSQL casts to the column's type.
 function listedColumnType(field: DMMF.Field, base: string, provider: string) {
   if (!field.isList) return base
-  if (field.kind === 'enum' && (provider === 'postgresql' || provider === 'cockroachdb')) {
+  if (field.kind === 'enum' && isPostgresFamily(provider)) {
     return `ColumnType<string, ${base}[], ${base}[]>`
   }
   if (base === 'Timestamp') return 'ColumnType<Date[], (Date | string)[], (Date | string)[]>'
@@ -162,10 +166,10 @@ export function makeTableInterface(
   provider = 'postgresql',
 ) {
   const columns = model.fields.flatMap((field) => {
-    if (field.kind !== 'scalar' && field.kind !== 'enum') return []
+    if (!isScalarField(field)) return []
     const lines = docBlockLines(stripAnnotations(field.documentation), '  ')
     lines.push(
-      `  ${makePropertyKey(field.dbName ?? field.name)}: ${makeColumnType(field, scalarTypes, provider)}`,
+      `  ${makePropertyKey(dbNameOf(field))}: ${makeColumnType(field, scalarTypes, provider)}`,
     )
     return lines
   })
@@ -180,15 +184,13 @@ export function makeEnumDeclarations(
   models: readonly DMMF.Model[],
   enums: readonly DMMF.DatamodelEnum[],
 ) {
-  const usedEnumNames = new Set(
-    models.flatMap((m) => m.fields.filter((f) => f.kind === 'enum').map((f) => f.type)),
-  )
+  const usedEnumNames = enumsInUse(models)
   return enums
     .filter((e) => usedEnumNames.has(e.name))
     .map((e) =>
       [
         ...docBlockLines(stripAnnotations(e.documentation), ''),
-        `export type ${e.name} = ${e.values.map((v) => tsString(v.dbName ?? v.name)).join(' | ')}`,
+        `export type ${e.name} = ${e.values.map((v) => tsString(dbNameOf(v))).join(' | ')}`,
       ].join('\n'),
     )
 }
@@ -198,7 +200,7 @@ function pkTsType(
   models: readonly DMMF.Model[],
   scalarTypes: { readonly [k: string]: string },
 ) {
-  const pkField = models.find((m) => m.name === modelName)?.fields.find((f) => f.isId)
+  const pkField = idFieldOf(models.find((m) => m.name === modelName))
   return pkField !== undefined ? (scalarTypes[pkField.type] ?? 'unknown') : 'string'
 }
 
@@ -230,7 +232,7 @@ export function makeDbInterface(
   joinEntries: readonly { readonly interfaceName: string; readonly tableName: string }[],
 ) {
   const lines = [
-    ...models.map((m) => `  ${makePropertyKey(m.dbName ?? m.name)}: ${m.name}`),
+    ...models.map((m) => `  ${makePropertyKey(dbNameOf(m))}: ${m.name}`),
     ...joinEntries.map((e) => `  ${makePropertyKey(e.tableName)}: ${e.interfaceName}`),
   ]
   return lines.length > 0

@@ -1,5 +1,5 @@
 import type { Dialect } from '../../database/url.js'
-import { sqliteAffinity } from '../../sql/index.js'
+import { sqliteAffinity } from '../../utils/sql/affinity.js'
 
 // A family is what a column can hold, coarsely: enough to tell a type change that loses data
 // from one that does not. `string`, `int`, `bigint`, `float`, `decimal`, `boolean`, `datetime`,

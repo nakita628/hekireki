@@ -1,19 +1,46 @@
 import type { DMMF } from '@prisma/generator-helper'
 
-import { stripAnnotations } from '../annotation/index.js'
-import { isSameList } from '../list/index.js'
-import { constraintName, indexPrefix } from '../naming/case.js'
-import { allocate } from '../naming/index.js'
+import { commentLines, stripAnnotations } from '../utils/annotation/index.js'
+import { indexByName, isSameList } from '../utils/list/index.js'
+import { backslashQuoted } from '../utils/literal/quoted.js'
+import { upperFirst } from '../utils/naming/case.js'
+import { allocate } from '../utils/naming/unique.js'
+import { constraintName } from '../utils/prisma/constraint.js'
 import {
-  nativeArgs,
-  implicitJoinTables,
+  dbGeneratedExpression,
+  defaultFunction,
   isAutoincrement,
-  isSequenceDefault,
   isFunctionDefault,
-  primaryKeyFields,
+  isNowDefault,
+  isSequenceDefault,
+  takesWriteTime,
+} from '../utils/prisma/default.js'
+import { storedDefault } from '../utils/prisma/enum.js'
+import { INDEX_METHODS, indexPrefix, operatorClassName } from '../utils/prisma/indexes.js'
+import { primaryKeyFields } from '../utils/prisma/key.js'
+import {
+  dbNameOf,
+  fieldNamesOf,
+  idFieldOf,
+  relationFieldsOf,
+  scalarFieldsOf,
+  someField,
+} from '../utils/prisma/model.js'
+import {
+  hasNativeType,
+  isBitBoolean,
+  isMoney,
+  isPlainJson,
+  nativeArgs,
+} from '../utils/prisma/native-type.js'
+import { isPostgresFamily } from '../utils/prisma/provider.js'
+import {
+  implicitJoinTables,
+  implicitRelationName,
+  referentialActions,
   relationEnds,
-} from '../prisma/model.js'
-import { INDEX_METHODS, operatorClassName } from '../prisma/postgres.js'
+} from '../utils/prisma/relation.js'
+import { isDateTime, isIntegerType } from '../utils/prisma/scalar.js'
 
 const PRISMA_TO_GO: { [k: string]: string } = {
   String: 'string',
@@ -99,13 +126,13 @@ const PROVIDER_NATIVE_TYPES: {
 
 /** The column of a native type that PROVIDER_NATIVE_TYPES names, or undefined where it names none. */
 function providerNativeType(field: DMMF.Field, provider: string | undefined) {
-  if (field.nativeType === undefined || field.nativeType === null) return undefined
+  if (!hasNativeType(field)) return undefined
   const [nativeName] = field.nativeType
   const args = nativeArgs(field)
   // A MySQL Boolean is given no type but for a @db.Bit(1): GORM makes a bool BOOLEAN, which is what
   // Prisma Migrate makes of @db.TinyInt, and a @db.Bit(1) is BIT(1) there, held in a BitBool.
   if (provider === 'mysql' && field.type === 'Boolean') {
-    return isBitBool(field, provider) ? 'bit(1)' : null
+    return isBitBoolean(field, provider) ? 'bit(1)' : null
   }
   const type = PROVIDER_NATIVE_TYPES[provider ?? '']?.[nativeName]
   if (type === undefined) return undefined
@@ -113,7 +140,7 @@ function providerNativeType(field: DMMF.Field, provider: string | undefined) {
 }
 
 function resolveNativeType(field: DMMF.Field, provider: string | undefined) {
-  if (field.nativeType === undefined || field.nativeType === null) return null
+  if (!hasNativeType(field)) return null
   const providerType = providerNativeType(field, provider)
   if (providerType !== undefined) return providerType
 
@@ -135,18 +162,13 @@ function resolveNativeType(field: DMMF.Field, provider: string | undefined) {
   return GORM_NATIVE_FIXED[nativeName] ?? null
 }
 
-/**
- * A relation through the foreign key `fkField` holds, which is on either end of it. A referential
- * action the schema leaves out is Prisma's: `Restrict` on delete for a required relation (`NoAction`
- * on SQL Server, which has no RESTRICT) and `SetNull` for an optional one, `Cascade` on update.
- */
+/** A relation through the foreign key `fkField` holds, which is on either end of it. */
 function foreignKeyAssociation(
   name: string,
   targetModel: string,
   fkField: DMMF.Field,
   provider: string | undefined,
 ) {
-  const requiredOnDelete = provider === 'sqlserver' ? 'NoAction' : 'Restrict'
   const foreignKeys = fkField.relationFromFields ?? []
   return {
     name,
@@ -157,8 +179,7 @@ function foreignKeyAssociation(
     referencesList: fkField.relationToFields ?? ['id'],
     // The relation field that holds the foreign key, whose @relation(map: ...) names it.
     fkFieldName: fkField.name,
-    onDelete: fkField.relationOnDelete ?? (fkField.isRequired ? requiredOnDelete : 'SetNull'),
-    onUpdate: fkField.relationOnUpdate ?? 'Cascade',
+    ...referentialActions(fkField, provider),
   }
 }
 
@@ -189,7 +210,7 @@ function getAssociations(
       manyToMany.push({
         name: field.name,
         targetModel: field.type,
-        relationName: field.relationName ?? `${model.name}To${field.type}`,
+        relationName: implicitRelationName(field, model),
         isSideA: end.isSideA,
       })
       continue
@@ -237,11 +258,6 @@ function escapeTagValue(value: string) {
     .replaceAll('\t', '\\t')
 }
 
-/** Whether a field is one DateTime, held by one of the time types written beside the models. */
-function isDateTimeScalar(field: DMMF.Field) {
-  return field.kind === 'scalar' && field.type === 'DateTime' && !field.isList
-}
-
 /** Whether a field is a DateTime[] (PostgreSQL), held by one of the list types beside the models. */
 function isDateTimeList(field: DMMF.Field) {
   return field.kind === 'scalar' && field.type === 'DateTime' && field.isList
@@ -262,16 +278,6 @@ function dateTimeGoType(field: DMMF.Field) {
   return field.isList ? (`${element}List` as const) : element
 }
 
-// An enum default arrives as the Prisma-level value name; the column stores
-// the @map-ped database value.
-function enumMappedDefault(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum[] | undefined) {
-  if (!(field.kind === 'enum' && typeof field.default === 'string')) return null
-  const value = enums
-    ?.find((e) => e.name === field.type)
-    ?.values.find((v) => v.name === field.default)
-  return formatGoDefault(value?.dbName ?? field.default, field.type, field.kind)
-}
-
 // dbgenerated() is a raw DDL expression, valid on any column including the PK. GORM reads a
 // `default:` without both `(` and `)` as a value it fills in on create: on a string or enum field
 // it trims the `'` and `"` at either end, and on a number or bool field it parses it with strconv;
@@ -285,12 +291,7 @@ function enumMappedDefault(field: DMMF.Field, enums: readonly DMMF.DatamodelEnum
 // back. An empty expression writes no default, as a bare dbgenerated() does. The result is escaped for the tag (escapeTagValue), so an
 // expression that spans lines stays readable.
 function dbGeneratedDefault(field: DMMF.Field, provider?: string) {
-  const raw =
-    isFunctionDefault(field.default) && field.default.name === 'dbgenerated'
-      ? field.default.args[0]
-      : undefined
-  if (typeof raw !== 'string') return null
-  const expression = raw.trim()
+  const expression = dbGeneratedExpression(field)?.trim() ?? ''
   if (expression === '') return null
   return escapeTagValue(
     dbGeneratedLiteral(expression, field, provider) ?? dbGeneratedSql(expression, provider),
@@ -309,7 +310,7 @@ const QUOTED_LITERAL = /^'((?:[^']|'')*)'$/u
 function defaultValueKind(field: DMMF.Field) {
   if (field.isList) return 'sql'
   if (field.type === 'String' || field.kind === 'enum') return 'string'
-  if (field.type === 'Int' || field.type === 'BigInt') return 'int'
+  if (isIntegerType(field.type)) return 'int'
   if (field.type === 'Float' || field.type === 'Decimal') return 'float'
   return field.type === 'Boolean' ? 'bool' : 'sql'
 }
@@ -389,7 +390,7 @@ function isFullyParenthesized(expression: string, isMysql: boolean) {
 // is what the table's DDL and a create that skips hooks see): an ISO string on SQLite, where
 // the text is compared, and the UTC value elsewhere.
 function dateTimeDefault(field: DMMF.Field, provider: string | undefined) {
-  if (!(isDateTimeScalar(field) && typeof field.default === 'string')) return null
+  if (!(isDateTime(field) && typeof field.default === 'string')) return null
   const iso = new Date(field.default).toISOString()
   const goType = dateTimeGoType(field)
   if (goType === 'Date') return `'${iso.slice(0, 10)}'`
@@ -399,37 +400,17 @@ function dateTimeDefault(field: DMMF.Field, provider: string | undefined) {
     : `'${iso.slice(0, 10)} ${iso.slice(11, 23)}'`
 }
 
-// Prisma's PostgreSQL connector, which CockroachDB's shares, and GORM's postgres driver.
-function isPostgresFamily(provider: string | undefined) {
-  return provider === 'postgresql' || provider === 'cockroachdb'
-}
-
-/** A PostgreSQL `Decimal @db.Money` that is not a list: held in the Money type beside the models. */
-function isMoney(field: DMMF.Field, provider: string | undefined) {
-  return (
-    provider === 'postgresql' &&
-    field.type === 'Decimal' &&
-    field.nativeType?.[0] === 'Money' &&
-    !field.isList
-  )
-}
-
 /** A PostgreSQL `Json @db.Json` that is not a list: held in the PlainJSON type beside the models. */
-function isPlainJson(field: DMMF.Field, provider: string | undefined) {
-  return (
-    provider === 'postgresql' &&
-    field.type === 'Json' &&
-    field.nativeType?.[0] === 'Json' &&
-    !field.isList
-  )
+function isPlainJsonColumn(field: DMMF.Field, provider: string | undefined) {
+  return isPlainJson(field, provider) && !field.isList
 }
 
 function usesMoney(models: readonly DMMF.Model[], provider: string | undefined) {
-  return models.some((m) => m.fields.some((f) => isMoney(f, provider)))
+  return someField(models, (f) => isMoney(f, provider))
 }
 
 function usesPlainJson(models: readonly DMMF.Model[], provider: string | undefined) {
-  return models.some((m) => m.fields.some((f) => isPlainJson(f, provider)))
+  return someField(models, (f) => isPlainJsonColumn(f, provider))
 }
 
 function gormDefault(
@@ -439,16 +420,15 @@ function gormDefault(
   enums: readonly DMMF.DatamodelEnum[] | undefined,
   provider: string | undefined,
 ) {
-  const isNowDefault =
-    field.type === 'DateTime' && isFunctionDefault(field.default) && field.default.name === 'now'
+  const isNow = isNowDefault(field)
   // Prisma Migrate writes now() as DEFAULT CURRENT_TIMESTAMP; the hook fills the value all the same.
-  const nowDefault = isNowDefault && isPostgresFamily(provider) ? 'CURRENT_TIMESTAMP' : null
+  const nowDefault = isNow && isPostgresFamily(provider) ? 'CURRENT_TIMESTAMP' : null
   const value =
     dbGeneratedDefault(field, provider) ??
     dateTimeDefault(field, provider) ??
     nowDefault ??
-    (keepsLiteralDefault(field, isPk, isCompositePk) && !isNowDefault && field.isUpdatedAt !== true
-      ? (enumMappedDefault(field, enums) ?? formatGoDefault(field.default, field.type, field.kind))
+    (keepsLiteralDefault(field, isPk, isCompositePk) && !isNow && field.isUpdatedAt !== true
+      ? formatGoDefault(storedDefault(field, enums), field.type, field.kind)
       : null)
   return value !== null && isMoney(field, provider) ? moneyDefault(value) : value
 }
@@ -458,7 +438,7 @@ function gormDefault(
 // of a zero one, as the column's DEFAULT would.
 function keepsLiteralDefault(field: DMMF.Field, isPk: boolean, isCompositePk: boolean) {
   if (!isPk || isCompositePk) return true
-  return ['Int', 'BigInt'].includes(field.type) && !isFunctionDefault(field.default)
+  return isIntegerType(field.type) && !isFunctionDefault(field.default)
 }
 
 // GORM parses a number default into a float64 and inserts it bare where the field is zero, past
@@ -481,8 +461,7 @@ function moneyDefault(value: string) {
 const DATABASE_FILLED_DEFAULTS = new Set(['autoincrement', 'sequence'])
 
 function isImplicitAutoIncrement(field: DMMF.Field, gormPicksKey: boolean) {
-  const isInteger =
-    field.kind === 'scalar' && !field.isList && ['Int', 'BigInt'].includes(field.type)
+  const isInteger = field.kind === 'scalar' && !field.isList && isIntegerType(field.type)
   const isDatabaseFilled =
     isFunctionDefault(field.default) &&
     (DATABASE_FILLED_DEFAULTS.has(field.default.name) ||
@@ -516,7 +495,7 @@ function primaryKeyTags(
       ? ['autoIncrement', '<-:create']
       : ['autoIncrement']
   }
-  const defaultName = isFunctionDefault(field.default) ? field.default.name : undefined
+  const defaultName = defaultFunction(field)?.name
   // A native type wins (columnTypeTag); on MySQL such a key is a String like any other,
   // VARCHAR(191) (isMysqlDefaultString), and on PostgreSQL text, as Prisma Migrate makes it.
   const fixedType =
@@ -540,7 +519,7 @@ function primaryKeyTags(
 // @unique String fails AutoMigrate).
 function isMysqlDefaultString(field: DMMF.Field, provider: string | undefined) {
   if (provider !== 'mysql' || field.type !== 'String' || field.kind !== 'scalar') return false
-  return !field.isList && (field.nativeType === undefined || field.nativeType === null)
+  return !field.isList && !hasNativeType(field)
 }
 
 // The column Prisma Migrate makes on PostgreSQL where GORM's postgres driver would make another:
@@ -602,7 +581,7 @@ const LIST_NATIVE_NAMES: { readonly [name: string]: string } = {
  * An enum list is read and written as text, as an enum is.
  */
 function scalarListColumnType(field: DMMF.Field, provider: string | undefined) {
-  if (field.nativeType !== undefined && field.nativeType !== null) {
+  if (hasNativeType(field)) {
     const [name] = field.nativeType
     const args = nativeArgs(field)
     const params = args.length > 0 ? `(${args.join(',')})` : ''
@@ -614,7 +593,7 @@ function scalarListColumnType(field: DMMF.Field, provider: string | undefined) {
 }
 
 function usesScalarList(models: readonly DMMF.Model[], provider: string | undefined) {
-  return models.some((m) => m.fields.some((f) => isScalarList(f, provider)))
+  return someField(models, (f) => isScalarList(f, provider))
 }
 
 // GORM's PostgreSQL and SQL Server drivers make an autoIncrement column serial or IDENTITY only
@@ -691,7 +670,7 @@ function sizeTag(field: DMMF.Field, provider: string | undefined) {
 // clock bound as a time.Time the driver formats and a number with the Unix seconds; the hooks
 // fill what the schema asks for, and a number is the caller's.
 function trackedTimeTags(field: DMMF.Field, fieldName: string) {
-  const isTracked = isDateTimeScalar(field) || ['Int', 'BigInt'].includes(field.type)
+  const isTracked = isDateTime(field) || isIntegerType(field.type)
   if (!isTracked) return []
   return [
     ...(fieldName === 'CreatedAt' ? ['autoCreateTime:false'] : []),
@@ -717,7 +696,7 @@ export function buildGormTags(
   fieldName = goFieldName(field.name),
   gormPicksKey?: boolean,
 ) {
-  const columnName = field.dbName ?? field.name
+  const columnName = dbNameOf(field)
   const defaultVal = gormDefault(field, isPk, isCompositePk, enums, provider)
 
   const parts = [
@@ -764,9 +743,7 @@ function jsonTagName(columnName: string, fieldName: string) {
 // a dbgenerated() default, or a mapped name), which would end it; such a tag is written as an
 // interpreted string literal, which Go reads as the same tag.
 function goTagLiteral(tag: string) {
-  return tag.includes('`')
-    ? `"${tag.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
-    : `\`${tag}\``
+  return tag.includes('`') ? backslashQuoted(tag) : `\`${tag}\``
 }
 
 // What keeps GORM from writing an index under a name, or undefined: in the tag, GORM reads past a
@@ -809,13 +786,13 @@ function indexTagName(
   idx: Pick<DMMF.Index, 'type' | 'dbName' | 'name' | 'fields'>,
   provider: string | undefined,
 ) {
-  const columnOf = new Map(model.fields.map((mf) => [mf.name, mf.dbName ?? mf.name]))
+  const columnOf = new Map(model.fields.map((mf) => [mf.name, dbNameOf(mf)]))
   const columns = idx.fields.map((f) => columnOf.get(f.name) ?? f.name)
   const unique = idx.type === 'unique'
   return (
     readableTagName(idx.dbName, provider) ??
     (unique ? undefined : readableTagName(idx.name, provider)) ??
-    constraintName(model.dbName ?? model.name, columns, unique ? 'key' : 'idx', provider ?? '')
+    constraintName(dbNameOf(model), columns, unique ? 'key' : 'idx', provider ?? '')
   )
 }
 
@@ -905,7 +882,7 @@ function leavesOutIndex(
   const where = indexWhere(model, idx)
   if (where !== undefined && indexWhereSetting(where) === null) return true
   if (idx.type === 'unique' && where === undefined) return false
-  const fieldByName = new Map(model.fields.map((mf) => [mf.name, mf]))
+  const fieldByName = indexByName(model.fields)
   return idx.fields.some((f) => operatorClassSetting(fieldByName.get(f.name), f, provider) === null)
 }
 
@@ -924,8 +901,8 @@ function collectCompositeIndexTags(
   // An index Prisma left unnamed is named as Prisma Migrate names it
   // (`Post_authorId_idx`, `User_email_key`), so AutoMigrate and the migration
   // agree; index names are global per schema in PostgreSQL either way.
-  const tableName = model.dbName ?? model.name
-  const fieldByName = new Map(model.fields.map((mf) => [mf.name, mf]))
+  const tableName = dbNameOf(model)
+  const fieldByName = indexByName(model.fields)
 
   const columnsOf = (fields: readonly string[]) =>
     fields.map((f) => fieldByName.get(f)?.dbName ?? f)
@@ -938,26 +915,21 @@ function collectCompositeIndexTags(
   // A @unique(map: "...") or @@unique(map: "...") keeps the name the schema gives it; one GORM
   // cannot write (readableTagName) is reported by gormProblems.
   const mappedUniques = new Map(
-    plainUniques.map((idx) => [
-      idx.fields.map((f) => f.name).join(','),
-      readableTagName(idx.dbName, provider),
-    ]),
+    plainUniques.map((idx) => [fieldNamesOf(idx).join(','), readableTagName(idx.dbName, provider)]),
   )
   // DMMF leaves isUnique off a field whose @unique has a partial unique index beside it on the same
   // field, so a field is also unique by an index that holds every row.
   const uniqueByIndex = new Set(
     plainUniques.filter((idx) => idx.fields.length === 1).map((idx) => idx.fields[0]?.name),
   )
-  const plainUniqueOf = new Map(
-    plainUniques.map((idx) => [idx.fields.map((f) => f.name).join(','), idx]),
-  )
+  const plainUniqueOf = new Map(plainUniques.map((idx) => [fieldNamesOf(idx).join(','), idx]))
   const singleUniqueTags = model.fields
     .filter((f) => f.isUnique || uniqueByIndex.has(f.name))
     .map((f): [string, string] => {
       const named = mappedUniques.get(f.name)
       return [
         f.name,
-        `uniqueIndex:${escapeTagValue(named ?? constraintName(tableName, [f.dbName ?? f.name], 'key', provider ?? ''))}${lengthSetting(model, plainUniqueOf.get(f.name), f.name, provider)}${sortSetting(plainUniqueOf.get(f.name), f.name)}`,
+        `uniqueIndex:${escapeTagValue(named ?? constraintName(tableName, [dbNameOf(f)], 'key', provider ?? ''))}${lengthSetting(model, plainUniqueOf.get(f.name), f.name, provider)}${sortSetting(plainUniqueOf.get(f.name), f.name)}`,
       ]
     })
 
@@ -1005,7 +977,7 @@ function collectCompositeIndexTags(
     }
     const whereSetting = condition === '' ? '' : `,where:${condition}`
     const typeSetting = indexTypeSetting(idx, provider)
-    const fieldNames = idx.fields.map((f) => f.name)
+    const fieldNames = fieldNamesOf(idx)
     return fieldNames.map((f, i): [string, string] => [
       f,
       `${setting}:${escapeTagValue(name)}${typeSetting}${expressions[i] ?? ''}${prioritySetting(fieldNames, f)}${lengthSetting(model, idx, f, provider)}${sortSetting(idx, f)}${whereSetting}`,
@@ -1083,9 +1055,7 @@ function splitGoWords(name: string) {
     .filter((part) => part !== '')
     .map((part) => {
       const lower = part.toLowerCase()
-      return GO_INITIALISMS.has(lower)
-        ? lower.toUpperCase()
-        : part.charAt(0).toUpperCase() + part.slice(1)
+      return GO_INITIALISMS.has(lower) ? lower.toUpperCase() : upperFirst(part)
     })
 }
 
@@ -1106,10 +1076,10 @@ export function goFieldName(name: string) {
  */
 function goFieldNames(model: DMMF.Model) {
   return allocate(
-    [
-      ...model.fields.filter((f) => f.kind !== 'object'),
-      ...model.fields.filter((f) => f.kind === 'object'),
-    ].map((f) => ({ key: f.name, candidate: goFieldName(f.name) })),
+    [...scalarFieldsOf(model), ...relationFieldsOf(model)].map((f) => ({
+      key: f.name,
+      candidate: goFieldName(f.name),
+    })),
     [],
     (name) => name,
   )
@@ -1165,11 +1135,8 @@ function generatedIdFields(model: DMMF.Model) {
  * ```
  */
 function createdTimeExpr(field: DMMF.Field) {
-  if (!isDateTimeScalar(field)) return null
-  if (
-    field.isUpdatedAt === true ||
-    (isFunctionDefault(field.default) && field.default.name === 'now')
-  ) {
+  if (!isDateTime(field)) return null
+  if (takesWriteTime(field)) {
     return 'now'
   }
   if (typeof field.default !== 'string') return null
@@ -1221,9 +1188,7 @@ function generateBeforeCreateHook(model: DMMF.Model, names: ReadonlyMap<string, 
 // application's clock as a time.Time, past the generated type, and GORM calls this hook on
 // Update, Updates and Save alike. A value the update sets itself is kept.
 function generateBeforeUpdateHook(model: DMMF.Model, names: ReadonlyMap<string, string>) {
-  const stamped = model.fields.filter(
-    (field) => isDateTimeScalar(field) && field.isUpdatedAt === true,
-  )
+  const stamped = model.fields.filter((field) => isDateTime(field) && field.isUpdatedAt === true)
   if (stamped.length === 0) return []
   return [
     '',
@@ -1258,21 +1223,8 @@ function hasNonZeroDefault(field: DMMF.Field, isPk: boolean) {
   )
 }
 
-/**
- * Whether a field is a MySQL `Boolean @db.Bit(1)`: a BIT(1) column, which go-sql-driver returns as
- * a byte (`[]byte{0x01}`) that does not scan into a Go bool, so it is held in a BitBool.
- */
-function isBitBool(field: DMMF.Field, provider: string | undefined) {
-  return (
-    provider === 'mysql' &&
-    field.type === 'Boolean' &&
-    !field.isList &&
-    field.nativeType?.[0] === 'Bit'
-  )
-}
-
 function usesBitBool(models: readonly DMMF.Model[], provider: string | undefined) {
-  return models.some((m) => m.fields.some((f) => isBitBool(f, provider)))
+  return someField(models, (f) => isBitBoolean(f, provider))
 }
 
 /**
@@ -1281,7 +1233,7 @@ function usesBitBool(models: readonly DMMF.Model[], provider: string | undefined
  * is optional or has a default other than the zero value.
  */
 function heldScalarType(field: DMMF.Field, provider: string | undefined) {
-  if (isBitBool(field, provider)) return 'BitBool'
+  if (isBitBoolean(field, provider)) return 'BitBool'
   if (isMoney(field, provider)) return 'Money'
   return null
 }
@@ -1295,9 +1247,9 @@ function structFieldGoType(field: DMMF.Field, isPk: boolean, provider: string | 
     const element = field.kind === 'enum' ? 'string' : prismaTypeToGoType(field.type, true)
     return isScalarList(field, provider) ? `ScalarList[${element}]` : `[]${element}`
   }
-  if (isDateTimeScalar(field)) return `${field.isRequired ? '' : '*'}${dateTimeGoType(field)}`
+  if (isDateTime(field)) return `${field.isRequired ? '' : '*'}${dateTimeGoType(field)}`
   if (field.kind === 'enum') return field.isRequired ? 'string' : '*string'
-  if (isPlainJson(field, provider)) return 'PlainJSON'
+  if (isPlainJsonColumn(field, provider)) return 'PlainJSON'
   const held = heldScalarType(field, provider)
   const value = field.isRequired && !hasNonZeroDefault(field, isPk)
   if (held !== null) return `${value ? '' : '*'}${held}`
@@ -1341,7 +1293,7 @@ function gormPickedKey(
   names: ReadonlyMap<string, string>,
 ) {
   const lookUp = (name: string) =>
-    scalarFields.find((f) => (f.dbName ?? f.name) === name) ??
+    scalarFields.find((f) => dbNameOf(f) === name) ??
     scalarFields.find((f) => (names.get(f.name) ?? goFieldName(f.name)) === name)
   const byName = lookUp('id') ?? lookUp('ID')
   if (byName !== undefined && keyNames.has(byName.name)) return byName.name
@@ -1382,25 +1334,13 @@ function foreignKeyName(
   provider: string | undefined,
 ) {
   const model = allModels.find((m) => m.name === holder)
-  const columnOf = new Map(model?.fields.map((f) => [f.name, f.dbName ?? f.name]))
+  const columnOf = new Map(model?.fields.map((f) => [f.name, dbNameOf(f)]))
   const columns = fieldNames.map((name) => columnOf.get(name) ?? name)
   return constraintName(model?.dbName ?? holder, columns, 'fkey', provider ?? '')
 }
 
 function buildRelationTag(parts: string[]) {
   return goTagLiteral(`gorm:"${parts.join(';')}"`)
-}
-
-/**
- * The prose of a `///` comment as Go `//` lines, a blank line as a bare `//`.
- *
- * @param text - the prose, as `stripAnnotations` returns it
- * @returns the comment lines, none when there is no prose
- */
-function goCommentLines(text: string | undefined) {
-  return text === undefined
-    ? []
-    : text.split('\n').map((line) => `//${line.trimEnd() === '' ? '' : ` ${line.trimEnd()}`}`)
 }
 
 function generateRelationFields(
@@ -1421,8 +1361,9 @@ function generateRelationFields(
   const of = (modelName: string) => (name: string) => goFieldNameIn(allModels, modelName, name)
   const own = of(model.name)
   const withDoc = (name: string, row: readonly string[]) => [
-    ...goCommentLines(
+    ...commentLines(
       stripAnnotations(model.fields.find((f) => f.name === name)?.documentation),
+      '//',
     ).map((line) => [line]),
     row,
   ]
@@ -1619,7 +1560,7 @@ function gormPrioritizedKey(
  */
 function keyOrdered(fields: readonly DMMF.Field[], keyFields: readonly string[]) {
   const keys = new Set(keyFields)
-  const byName = new Map(fields.map((f) => [f.name, f]))
+  const byName = indexByName(fields)
   const first = fields.findIndex((f) => keys.has(f.name))
   if (first === -1) return fields
   const keyed = keyFields.flatMap((name) => byName.get(name) ?? [])
@@ -1644,7 +1585,7 @@ export function generateModelStruct(
 ) {
   // A model with no @id or @@id is keyed by its first unique fields, as a composite key is: GORM
   // needs a primary key to load an association, and the other models name this one.
-  const idField = model.fields.find((f) => f.isId)
+  const idField = idFieldOf(model)
   const compositePkFieldNames = new Set(idField !== undefined ? [] : primaryKeyFields(model))
   const isCompositePk = idField === undefined && compositePkFieldNames.size > 0
 
@@ -1652,9 +1593,9 @@ export function generateModelStruct(
 
   const indexTags = collectCompositeIndexTags(model, indexes, provider, indexWhere)
 
-  const tableName = model.dbName ?? model.name
+  const tableName = dbNameOf(model)
   const scalarFields = keyOrdered(
-    model.fields.filter((f) => f.kind !== 'object'),
+    scalarFieldsOf(model),
     isCompositePk ? primaryKeyFields(model) : [],
   )
 
@@ -1667,7 +1608,7 @@ export function generateModelStruct(
     const fieldIndexTags = indexTags.tags.get(field.name) ?? []
     const fieldName = names.get(field.name) ?? goFieldName(field.name)
     const rows = [
-      ...goCommentLines(stripAnnotations(field.documentation)),
+      ...commentLines(stripAnnotations(field.documentation), '//'),
       ...(indexTags.notes.get(field.name) ?? []).map((note) => `// ${note}`),
       ...(provider === 'mysql' &&
       field.name !== prioritizedKey &&
@@ -1710,7 +1651,7 @@ export function generateModelStruct(
     '}',
   ]
 
-  const doc = goCommentLines(stripAnnotations(model.documentation))
+  const doc = commentLines(stripAnnotations(model.documentation), '//')
   return [
     ...doc,
     ...(views.has(model.name)
@@ -2036,7 +1977,7 @@ export function gormProblems(
     // `;` nor one ending in `\` can be written into the tag; nor can one QuoteTo would write as
     // another identifier (quoteFlaw).
     const columns = model.fields.flatMap((field) => {
-      const column = field.dbName ?? field.name
+      const column = dbNameOf(field)
       if (field.kind === 'object') return []
       if (column.includes(';')) {
         return [
@@ -2065,7 +2006,7 @@ export function gormProblems(
         : [],
     )
     // The table's name goes through the same QuoteTo in every statement GORM writes.
-    const tableFlaw = quoteFlaw(model.dbName ?? model.name, provider)
+    const tableFlaw = quoteFlaw(dbNameOf(model), provider)
     // So does the join table of an implicit many-to-many relation, `_` and the relation's name,
     // written into the tag (escapeTagValue) of either field; a `\` at its end would still join
     // the setting with the next one. Reported once, on side A.
@@ -2085,7 +2026,7 @@ export function gormProblems(
     const indexNames = (indexesOf.get(model.name) ?? [])
       .filter((idx) => idx.type !== 'id' && !leavesOutIndex(model, idx, provider, indexWhere))
       .flatMap((idx) => {
-        const fields = idx.fields.map((f) => f.name).join(', ')
+        const fields = fieldNamesOf(idx).join(', ')
         // A name the schema gives is the index's name in the database, so one GORM cannot write
         // would leave AutoMigrate making the index under another name.
         const given = idx.dbName ?? (idx.type === 'unique' ? undefined : idx.name)
@@ -2111,7 +2052,7 @@ export function gormProblems(
       const goName = goNames.get(field.name) ?? goFieldName(field.name)
       return {
         field: field.name,
-        json: field.kind === 'object' ? goName : jsonTagName(field.dbName ?? field.name, goName),
+        json: field.kind === 'object' ? goName : jsonTagName(dbNameOf(field), goName),
       }
     })
     const jsonClashes = jsonNames.flatMap(({ field, json }, i) => {
@@ -2131,7 +2072,7 @@ export function gormProblems(
       ...(tableFlaw === undefined
         ? []
         : [
-            `model ${model.name}: its table is named ${JSON.stringify(model.dbName ?? model.name)}, which GORM cannot write (${tableFlaw}); change its @@map`,
+            `model ${model.name}: its table is named ${JSON.stringify(dbNameOf(model))}, which GORM cannot write (${tableFlaw}); change its @@map`,
           ]),
       ...columns,
       ...moneyLists,
@@ -2160,15 +2101,15 @@ export function gormProblems(
 // later, but Prisma's mysql provider covers MySQL as well, where the model would write that row.
 function lastInsertIdProblems(model: DMMF.Model, provider: string | undefined) {
   if (provider !== 'mysql') return []
-  const idField = model.fields.find((f) => f.isId)
+  const idField = idFieldOf(model)
   const keyNames = new Set(idField === undefined ? primaryKeyFields(model) : [idField.name])
   const isCompositePk = idField === undefined && keyNames.size > 0
-  const scalarFields = model.fields.filter((f) => f.kind !== 'object')
+  const scalarFields = scalarFieldsOf(model)
   const keyName = gormPrioritizedKey(scalarFields, keyNames, goFieldNames(model))
   const key = scalarFields.find((f) => f.name === keyName)
   const counted = scalarFields.find((f) => f.name !== keyName && isCountedByDatabase(f))
   if (counted === undefined || key === undefined || isCountedByDatabase(key)) return []
-  const isInteger = !key.isList && ['Int', 'BigInt'].includes(key.type)
+  const isInteger = !key.isList && isIntegerType(key.type)
   const hasDatabaseDefault =
     gormDefault(key, true, isCompositePk, undefined, provider) !== null ||
     (isInteger && !isImplicitAutoIncrement(key, true))
@@ -2237,11 +2178,7 @@ function keyPrefixProblems(
   const keyFields = primaryKeyFields(model)
   const keyIndex = modelIndexes.find(
     (idx) =>
-      (idx.type === 'id' || idx.type === 'unique') &&
-      isSameList(
-        idx.fields.map((field) => field.name),
-        keyFields,
-      ),
+      (idx.type === 'id' || idx.type === 'unique') && isSameList(fieldNamesOf(idx), keyFields),
   )
   const fields = keyIndex?.fields ?? []
   const prefixed = fields.flatMap((field) => {
@@ -2249,7 +2186,7 @@ function keyPrefixProblems(
     return prefix === undefined ? [] : [{ name: field.name, prefix }]
   })
   if (prefixed.length === 0) return []
-  const byName = new Map(model.fields.map((field) => [field.name, field]))
+  const byName = indexByName(model.fields)
   const unsized = prefixed.filter((field) => mysqlKeyBytes(byName.get(field.name)) === Infinity)
   const bytes = fields.reduce((sum, field) => sum + mysqlKeyBytes(byName.get(field.name)), 0)
   const key = prefixed.map((field) => `${field.name}(length: ${field.prefix})`).join(', ')
@@ -2333,17 +2270,15 @@ function typeImportUses(
 }
 
 export function collectImports(models: readonly DMMF.Model[], provider?: string) {
-  const needsTime = models.some((m) =>
-    m.fields.some((f) => f.kind !== 'object' && f.type === 'DateTime'),
-  )
+  const needsTime = someField(models, (f) => f.kind !== 'object' && f.type === 'DateTime')
   const types = dateTypes(models)
-  const fillsTimes = models.some((m) =>
-    m.fields.some(
-      (f) => createdTimeExpr(f) !== null || (isDateTimeScalar(f) && f.isUpdatedAt === true),
-    ),
+  const fillsTimes = someField(
+    models,
+    (f) => createdTimeExpr(f) !== null || (isDateTime(f) && f.isUpdatedAt === true),
   )
-  const needsDatatypes = models.some((m) =>
-    m.fields.some((f) => f.kind !== 'object' && f.type === 'Json' && !isPlainJson(f, provider)),
+  const needsDatatypes = someField(
+    models,
+    (f) => f.kind !== 'object' && f.type === 'Json' && !isPlainJsonColumn(f, provider),
   )
   const money = usesMoney(models, provider)
   const plainJson = usesPlainJson(models, provider)

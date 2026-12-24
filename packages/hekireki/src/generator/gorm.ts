@@ -10,8 +10,8 @@ import {
   generateNativeTypes,
   generateScalarListType,
 } from '../helper/gorm.js'
-import { partialIndexWhere, withPlainUniques } from '../prisma/partial-index.js'
-import type { PrismaBlock } from '../prisma/schema-text.js'
+import { partialIndexWhere, withPlainUniques } from '../utils/prisma/partial-index.js'
+import type { PrismaBlock } from '../utils/prisma/schema-text.js'
 
 export function generateGormModels(
   schemaModels: readonly DMMF.Model[],

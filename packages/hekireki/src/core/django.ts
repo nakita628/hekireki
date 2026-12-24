@@ -4,7 +4,8 @@ import { Effect } from 'effect'
 import { emitRaw } from '../emit/index.js'
 import { djangoCode } from '../generator/django.js'
 import { djangoProblems, findNameConflicts } from '../helper/django.js'
-import { GeneratorConfigError } from './errors.js'
+import { activeProvider } from '../utils/prisma/provider.js'
+import { refuseProblems } from './errors.js'
 import { outputFile, requireOutput } from './output.js'
 
 export function django(options: GeneratorOptions) {
@@ -13,16 +14,11 @@ export function django(options: GeneratorOptions) {
     const resolved = outputFile(output, 'models.py')
     const enums = options.dmmf.datamodel.enums
     const indexes = options.dmmf.datamodel.indexes
-    const conflicts = [
+    const provider = activeProvider(options)
+    yield* refuseProblems('Hekireki-Django cannot represent this schema', [
       ...findNameConflicts(enums),
-      ...djangoProblems(options.dmmf.datamodel.models, options.datasources[0]?.activeProvider),
-    ]
-    if (conflicts.length > 0) {
-      return yield* new GeneratorConfigError({
-        message: `Hekireki-Django cannot represent this schema:\n${conflicts.map((c) => `  - ${c}`).join('\n')}`,
-      })
-    }
-    const provider = options.datasources[0]?.activeProvider
+      ...djangoProblems(options.dmmf.datamodel.models, provider),
+    ])
     const code = djangoCode(
       options.dmmf.datamodel.models,
       enums,

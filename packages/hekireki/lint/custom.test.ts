@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+
 import { RuleTester } from 'oxlint/plugins-dev'
 import { describe, expect, it } from 'vite-plus/test'
 
@@ -530,8 +532,8 @@ describe('shared helpers', () => {
     expect(resolveRelative('src/studio/index.tsx', './api/services/index.js')).toBe(
       'src/studio/api/services/index.js',
     )
-    expect(resolveRelative('src/studio/api/domain/sql.ts', '../../../sql/index.js')).toBe(
-      'src/sql/index.js',
+    expect(resolveRelative('src/studio/api/domain/sql.ts', '../../../utils/sql/affinity.js')).toBe(
+      'src/utils/sql/affinity.js',
     )
     expect(resolveRelative('src/studio/index.tsx', 'effect')).toBeNull()
   })
@@ -582,10 +584,11 @@ function fromPackage(file: string) {
   return decodeURIComponent(new URL(`../${file}`, import.meta.url).pathname)
 }
 
-tester.run('domain-require-test', rule('domain-require-test'), {
+tester.run('require-test', rule('require-test'), {
   valid: [
     tsCase('export const x = 1', fromPackage('src/migrate/domain/plan.ts')),
     tsCase('export const x = 1', fromPackage('src/migrate/domain/plan.test.ts')),
+    tsCase('export const x = 1', fromPackage('src/utils/list/index.ts')),
     tsCase("export * from './plan.js'", fromPackage('src/studio/api/domain/index.ts')),
   ],
   invalid: [
@@ -594,9 +597,17 @@ tester.run('domain-require-test', rule('domain-require-test'), {
       errors: [
         {
           message:
-            'Write untested.test.ts beside this domain module: domain is pure, and each module is tested where it is.',
+            'Write untested.test.ts beside this module: it is pure, and each pure module is tested where it is.',
         },
       ],
+    },
+    // An index that holds more than re-exports is a module like any other.
+    {
+      ...tsCase(
+        "export * from './a.js'\nexport const x = 1",
+        fromPackage('src/utils/untested/index.ts'),
+      ),
+      errors: [{ message: /index\.test\.ts/u }],
     },
   ],
 })
@@ -607,14 +618,15 @@ tester.run('domain-import-allowlist', rule('domain-import-allowlist'), {
     tsCase(`import { parse } from 'acorn'`, DOMAIN_FILE),
     tsCase(`import { makeCell } from './values.js'`, DOMAIN_FILE),
     tsCase(`import { quoteIdentifier } from 'er-sql'`, DOMAIN_FILE),
-    tsCase(`import { sqliteAffinity } from '../../../sql/index.js'`, DOMAIN_FILE),
-    tsCase(`import { erKey } from '../../../prisma/relation.js'`, DOMAIN_FILE),
+    tsCase(`import { erKey } from '../../../utils/prisma/relation.js'`, DOMAIN_FILE),
+    tsCase(`import { Dialects } from '../../../types/database.js'`, DOMAIN_FILE),
     tsCase(`import type { DMMF } from '@prisma/generator-helper'`, DOMAIN_FILE),
   ],
   invalid: [
     { ...tsCase(`import { Effect } from 'effect'`, DOMAIN_FILE), errors: 1 },
     { ...tsCase(`import fs from 'node:fs'`, DOMAIN_FILE), errors: 1 },
     { ...tsCase(`import * as LoadService from '../services/index.js'`, DOMAIN_FILE), errors: 1 },
+    { ...tsCase(`import { readFile } from '../../../file/index.js'`, DOMAIN_FILE), errors: 1 },
     { ...tsCase(`const m = import('./values.js')`, DOMAIN_FILE), errors: 1 },
   ],
 })
@@ -1113,7 +1125,7 @@ tester.run('generator-pure', rule('generator-pure'), {
 
 tester.run('helper-no-generator-import', rule('helper-no-generator-import'), {
   valid: [
-    generatorCase(`import { stripAnnotations } from '../annotation/index.js'`),
+    generatorCase(`import { stripAnnotations } from '../utils/annotation/index.js'`),
     generatorCase(`import { makeZodSchema } from './zod.js'`),
     {
       code: `import { djangoCode } from '../generator/django.js'`,
@@ -1123,28 +1135,76 @@ tester.run('helper-no-generator-import', rule('helper-no-generator-import'), {
   invalid: [
     {
       ...generatorCase(`import { djangoCode } from '../generator/django.js'`),
-      errors: [{ message: /leaves -> helper -> generator/u }],
+      errors: [{ message: /utils -> helper -> generator/u }],
     },
   ],
 })
 
-tester.run('no-utils-module', rule('no-utils-module'), {
+// reuse.js: what counts as the same code is held by reuse.test.ts.
+
+tester.run('utils-by-subject', rule('utils-by-subject'), {
   valid: [
-    tsCase('export const x = 1', fromPackage('src/naming/case.ts')),
-    tsCase('export const x = 1', fromPackage('src/list/index.test.ts')),
+    tsCase('export const x = 1', fromPackage('src/utils/naming/case.ts')),
+    tsCase('export const x = 1', fromPackage('src/utils/list/index.test.ts')),
     tsCase('export const x = 1', fromPackage('src/studio/lib/date-utils.ts')),
     tsCase('export const x = 1', fromPackage('src/utilities/index.ts')),
   ],
   invalid: [
     {
       ...tsCase('export const x = 1', fromPackage('src/utils/index.ts')),
-      errors: [{ message: /named `utils`/u }],
+      errors: [{ message: /src\/utils\/<subject>\/<module>\.ts/u }],
     },
+    { ...tsCase('export const x = 1', fromPackage('src/utils/case.ts')), errors: 1 },
+    { ...tsCase('export const x = 1', fromPackage('src/utils/common/index.ts')), errors: 1 },
+    { ...tsCase('export const x = 1', fromPackage('src/utils/naming/helpers.ts')), errors: 1 },
+    { ...tsCase('export const x = 1', fromPackage('src/utils/sql/mysql/quote.ts')), errors: 1 },
+    { ...tsCase('export const x = 1', fromPackage('src/studio/lib/utils.ts')), errors: 1 },
+    { ...tsCase('export const x = 1', fromPackage('src/studio/lib/util.tsx')), errors: 1 },
     {
-      ...tsCase('export const x = 1', fromPackage('src/studio/api/utils/format.test.ts')),
+      ...tsCase('export const x = 1', fromPackage('src/studio/api/utils/text/format.test.ts')),
       errors: 1,
     },
-    { ...tsCase('export const x = 1', fromPackage('src/studio/lib/utils.ts')), errors: 1 },
-    { ...tsCase('export const x = 1', fromPackage('src/studio/lib/utils.tsx')), errors: 1 },
+  ],
+})
+
+// These two look through the package's own sources, so the cases are about functions it has.
+
+const RESTATED = 'export const columns = fields.map((field) => field.dbName ?? field.name)'
+
+tester.run('no-restated-util', rule('no-restated-util'), {
+  valid: [
+    tsCase(
+      `import { dbNameOf } from '../utils/prisma/model.js'\nexport const columns = fields.map((field) => dbNameOf(field))`,
+      fromPackage('src/helper/x.ts'),
+    ),
+    // A test says what it expects in its own words.
+    tsCase(RESTATED, fromPackage('src/helper/x.test.ts')),
+  ],
+  invalid: [
+    {
+      ...tsCase(RESTATED, fromPackage('src/helper/x.ts')),
+      errors: [
+        {
+          message:
+            '`dbNameOf` of src/utils/prisma/model.ts says this: import it instead of writing it again.',
+        },
+      ],
+    },
+  ],
+})
+
+const RUN_WITH_FILES = readFileSync(fromPackage('src/file/run.ts'), 'utf8')
+
+tester.run('no-duplicate-function', rule('no-duplicate-function'), {
+  valid: [
+    // Where it is.
+    tsCase(RUN_WITH_FILES, fromPackage('src/file/run.ts')),
+    tsCase(RUN_WITH_FILES, fromPackage('src/file/again.test.ts')),
+  ],
+  invalid: [
+    {
+      ...tsCase(RUN_WITH_FILES, fromPackage('src/file/again.ts')),
+      errors: [{ message: /^src\/file\/run\.ts holds this function too, as `runWithFiles`/u }],
+    },
   ],
 })

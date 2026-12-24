@@ -3,7 +3,7 @@ import { getDMMF } from '@prisma/get-dmmf'
 import { describe, expect, it } from 'vite-plus/test'
 
 import { PRISMA_DATE_TIME_RS } from '../helper/sea-orm.js'
-import { prismaBlocks, viewNames } from '../prisma/schema-text.js'
+import { prismaBlocks, viewNames } from '../utils/prisma/schema-text.js'
 import { seaOrmFiles } from './sea-orm.js'
 
 /** The datamodel `getDMMF` parsed, or its parse error thrown. */

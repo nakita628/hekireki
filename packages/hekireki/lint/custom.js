@@ -64,7 +64,8 @@
 //                                   other namespace import stays banned (zod/valibot aside)
 // layers.js (the Studio server's layers), failures.js, docs.js and performance.js hold the rest;
 // codegen.js holds the generators' rules: `///` comments, purity, the helper -> generator
-// direction, options against the README, and no module named `utils`.
+// direction, and options against the README; reuse.js holds src/utils: where a reusable function
+// goes, and that it is written once.
 //
 // Tests are exempt from the structural rules (effect-gen-return, function-declaration, no-let,
 // no-mutation, no-pass-through): a test arranges and asserts imperatively when that is the clearest way to spell
@@ -85,6 +86,7 @@ import {
 } from './helpers.js'
 import { layerRules } from './layers.js'
 import { performanceRules } from './performance.js'
+import { reuseRules } from './reuse.js'
 
 const PASCAL_CASE = /^[A-Z][A-Za-z0-9]*$/u
 const CAMEL_CASE = /^[a-z][A-Za-z0-9]*$/u
@@ -723,6 +725,7 @@ const plugin = {
     ...codegenRules,
     ...absenceRules,
     ...clientRules,
+    ...reuseRules,
     'effect-gen-return': {
       meta: {
         docs: {

@@ -1,7 +1,9 @@
 import type { DMMF } from '@prisma/generator-helper'
 import * as z from 'zod'
 
-import { lowerFirst } from '../naming/case.js'
+import { indexByName, itemsNamed } from '../utils/list/index.js'
+import { lowerFirst } from '../utils/naming/case.js'
+import { idFieldOf, isScalarField, relationFieldsOf } from '../utils/prisma/model.js'
 
 /**
  * One query of a model as the docs show it: the Prisma Client call, and the request the client
@@ -82,7 +84,7 @@ function entriesOf(fields: readonly DMMF.Field[], enums: readonly DMMF.Datamodel
  * nothing unique identifies, which `findUnique`, `update` and `delete` cannot be called on.
  */
 function uniqueWhere(model: DMMF.Model, enums: readonly DMMF.DatamodelEnum[]) {
-  const single = model.fields.find((f) => f.isId) ?? model.fields.find((f) => f.isUnique)
+  const single = idFieldOf(model) ?? model.fields.find((f) => f.isUnique)
   const key = model.primaryKey ?? (single === undefined ? (model.uniqueIndexes[0] ?? null) : null)
   // `@@id([a])` and `@@unique([a])` mark the field itself, and Prisma Client finds it by `a`.
   const compound = key !== null && key.fields.length > 1 ? key : null
@@ -92,11 +94,8 @@ function uniqueWhere(model: DMMF.Model, enums: readonly DMMF.DatamodelEnum[]) {
       ? null
       : { fields: [single.name], where: objectOf(entries) }
   }
-  const byName = new Map(model.fields.map((f) => [f.name, f]))
-  const fields = compound.fields.flatMap((name) => {
-    const field = byName.get(name)
-    return field === undefined ? [] : [field]
-  })
+  const byName = indexByName(model.fields)
+  const fields = itemsNamed(compound.fields, byName)
   const entries = entriesOf(fields, enums)
   if (entries === null || fields.length !== compound.fields.length) return null
   const inner = objectOf(entries)
@@ -146,14 +145,14 @@ export function queryExamples(
       code,
       request: { modelName: model.name, action, query },
     })
-    const relations = model.fields.filter((f) => f.kind === 'object')
+    const relations = relationFieldsOf(model)
     const include = objectOf(relations.map((f) => ({ key: f.name, code: 'true', json: true })))
     const unique = uniqueWhere(model, datamodel.enums)
     const where = unique?.where ?? null
     // What a create has to be given: every required column with no default of its own.
     const required = model.fields.filter(
       (f) =>
-        (f.kind === 'scalar' || f.kind === 'enum') &&
+        isScalarField(f) &&
         f.isRequired &&
         !f.hasDefaultValue &&
         f.isUpdatedAt !== true &&
@@ -166,7 +165,7 @@ export function queryExamples(
     const findsRow = new Set(unique?.fields)
     const updated = model.fields.find(
       (f) =>
-        (f.kind === 'scalar' || f.kind === 'enum') &&
+        isScalarField(f) &&
         !f.isId &&
         f.isUpdatedAt !== true &&
         !keys.has(f.name) &&

@@ -2,7 +2,7 @@ import path from 'node:path'
 
 import { Effect } from 'effect'
 
-import { exists, readFile } from '../file/index.js'
+import { exists, readFileOrNull } from '../file/index.js'
 
 // Kept apart from index.ts, which loads the Prisma engine: the command line finds the schema with
 // this before `--help` or a rejected flag, and must not pay for the engine to do it.
@@ -30,7 +30,7 @@ export function readPrismaConfig(dir: string) {
   return Effect.gen(function* () {
     for (const name of CONFIG_FILES) {
       const file = path.join(dir, name)
-      const text = yield* readFile(file).pipe(Effect.orElseSucceed(() => null))
+      const text = yield* readFileOrNull(file)
       if (text !== null) return { file, text }
     }
     return null

@@ -6,13 +6,15 @@ import {
   makeAtlasSchemas,
   makeAtlasTable,
 } from '../helper/atlas.js'
+import type { SqlProvider } from '../utils/prisma/provider.js'
+import { dialectOf } from '../utils/prisma/provider.js'
 
 export function atlasSchema(
   datamodel: DMMF.Datamodel,
-  provider: 'postgresql' | 'cockroachdb' | 'mysql' | 'sqlite',
+  provider: SqlProvider,
   config: { readonly schemaName?: string },
 ) {
-  const dialect = provider === 'cockroachdb' ? 'postgresql' : provider
+  const dialect = dialectOf(provider)
   const defaultSchema = config.schemaName ?? (dialect === 'sqlite' ? 'main' : 'public')
   const models = datamodel.models
   const blocks = [

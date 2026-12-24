@@ -2,7 +2,11 @@ import type { DMMF } from '@prisma/generator-helper'
 
 import { tableExportNames } from '../helper/drizzle.js'
 import { isDbGenerated } from '../helper/kysely.js'
-import { tsString } from '../literal/typescript.js'
+import type { Dialect } from '../types/index.js'
+import { indexByName, itemsNamed } from '../utils/list/index.js'
+import { tsString } from '../utils/literal/typescript.js'
+import { dbNameOf, idFieldOf, isScalarField, relationFieldsOf } from '../utils/prisma/model.js'
+import type { SqlProvider } from '../utils/prisma/provider.js'
 
 /** The library the docs write each model's queries in. */
 export type QueryClient = 'prisma' | 'drizzle' | 'kysely'
@@ -76,22 +80,15 @@ function objectCode(entries: readonly Named[]) {
   return `{ ${written.join(', ')} }`
 }
 
-function isColumn(field: DMMF.Field) {
-  return field.kind === 'scalar' || field.kind === 'enum'
-}
-
 // The fields one row is found by: the primary key, else the first unique field, else the first
 // unique set of fields. None for a model nothing unique identifies.
 function keyFields(model: DMMF.Model) {
-  const byName = new Map(model.fields.map((field) => [field.name, field]))
-  const single = model.fields.find((f) => f.isId) ?? model.fields.find((f) => f.isUnique)
+  const byName = indexByName(model.fields)
+  const single = idFieldOf(model) ?? model.fields.find((f) => f.isUnique)
   const names =
     model.primaryKey?.fields ??
     (single === undefined ? (model.uniqueIndexes[0]?.fields ?? []) : [single.name])
-  const fields = names.flatMap((name) => {
-    const field = byName.get(name)
-    return field === undefined ? [] : [field]
-  })
+  const fields = itemsNamed(names, byName)
   return fields.length === names.length ? fields : []
 }
 
@@ -103,7 +100,7 @@ function updatedField(model: DMMF.Model, key: readonly DMMF.Field[]) {
   ])
   return model.fields.find(
     (field) =>
-      isColumn(field) && !field.isId && field.isUpdatedAt !== true && !held.has(field.name),
+      isScalarField(field) && !field.isId && field.isUpdatedAt !== true && !held.has(field.name),
   )
 }
 
@@ -136,9 +133,11 @@ function partsOf(
   const updated = updatedField(model, key)
   return {
     where: key.length === 0 ? null : named(key),
-    insert: written ? named(model.fields.filter((f) => isColumn(f) && library.inserted(f))) : null,
+    insert: written
+      ? named(model.fields.filter((f) => isScalarField(f) && library.inserted(f)))
+      : null,
     set: updated === undefined ? null : named([updated]),
-    relations: written ? model.fields.filter((field) => field.kind === 'object') : [],
+    relations: written ? relationFieldsOf(model) : [],
   }
 }
 
@@ -167,7 +166,7 @@ const DRIZZLE: Library = {
  */
 export function drizzleQueries(
   datamodel: DMMF.Datamodel,
-  provider: 'postgresql' | 'cockroachdb' | 'mysql' | 'sqlite',
+  provider: SqlProvider,
   views: ReadonlySet<string>,
 ): readonly ClientQuery[] {
   const exports = tableExportNames(datamodel.models, datamodel.enums, provider)
@@ -238,18 +237,18 @@ export function drizzleQueries(
  */
 export function kyselyQueries(
   datamodel: DMMF.Datamodel,
-  provider: 'postgresql' | 'cockroachdb' | 'mysql' | 'sqlite',
+  provider: SqlProvider,
   views: ReadonlySet<string>,
 ): readonly ClientQuery[] {
   const library: Library = {
     samples: provider === 'sqlite' ? KYSELY_SQLITE_SAMPLES : KYSELY_SAMPLES,
-    column: (field) => field.dbName ?? field.name,
+    column: (field) => dbNameOf(field),
     // Kysely fills nothing: an insert gives every required column the database has no default for.
     inserted: (field) =>
       field.isRequired && field.isGenerated !== true && !isDbGenerated(field, provider),
   }
   return datamodel.models.flatMap((model) => {
-    const from = tsString(model.dbName ?? model.name)
+    const from = tsString(dbNameOf(model))
     const { where, insert, set } = partsOf(model, datamodel.enums, views, library)
     // `run` is the method that sends the call, where `compile` returns its statement instead.
     const query = (
@@ -366,7 +365,7 @@ function statementLines(queries: readonly ClientQuery[]) {
  */
 export function drizzleSqlModule(
   schema: string,
-  provider: 'postgresql' | 'cockroachdb' | 'mysql' | 'sqlite',
+  provider: SqlProvider,
   queries: readonly ClientQuery[],
   resolve: (specifier: string) => string,
 ) {
@@ -409,7 +408,7 @@ const KYSELY_PREFIX = { postgresql: 'Postgres', mysql: 'Mysql', sqlite: 'Sqlite'
  * @param resolve - where Kysely is, as a URL
  */
 export function kyselySqlModule(
-  dialect: 'postgresql' | 'mysql' | 'sqlite',
+  dialect: Dialect,
   queries: readonly ClientQuery[],
   resolve: (specifier: string) => string,
 ) {
