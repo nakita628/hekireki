@@ -41,8 +41,8 @@ Three things differ from a run under `prisma generate`:
 - The schema is read by the Prisma engine hekireki comes with, as Studio and Seed read it, and not
   by the Prisma of the project. A schema that engine rejects fails here with its message.
 - `env("NAME")` in a block, as its `provider` or `output`, is read from the environment of the
-  command. A `.env` file is not loaded. A block whose variable is not set fails alone, where
-  Prisma stops the whole run.
+  command. What `prisma.config.ts` loads from a `.env` file is not there, as that file is not run.
+  A block whose variable is not set fails alone, where Prisma stops the whole run.
 - `binaryTargets` is handed to a generator empty. No generator of hekireki reads it.
 
 ## Prisma 8
