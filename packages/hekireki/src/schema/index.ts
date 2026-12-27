@@ -9,10 +9,11 @@ import { Effect } from 'effect'
 import * as z from 'zod'
 
 import { isDirectory, readDirectory, readFile } from '../file/index.js'
+import { errorMessage, issueLines } from '../utils/index.js'
 import { SchemaFileError, SchemaInvalidError } from './errors.js'
 
-// A Prisma schema as hekireki seed, hekireki migrate and Studio read it: the files, what Prisma
-// parses them into, and the datasource and generator blocks.
+// A Prisma schema as hekireki generate, hekireki seed, hekireki migrate and Studio read it: the
+// files, what Prisma parses them into, and the datasource and generator blocks.
 
 /** One Prisma schema file, as read. */
 export type SchemaFile = { readonly path: string; readonly content: string }
@@ -116,19 +117,21 @@ const Datasource = z
   })
   .meta({ description: 'One datasource block', example: { provider: 'postgresql' } })
 
+// What prisma-schema-wasm's get_config says of the files, as the JSON text it answers with. A
+// variable `env()` names is left as its name: nothing of the environment is read here.
+function configJson(files: readonly SchemaFile[]) {
+  return get_config(
+    JSON.stringify({
+      prismaSchema: files.map((f) => [f.path, f.content]),
+      ignoreEnvVarErrors: true,
+      env: {},
+    }),
+  )
+}
+
 /** The generator blocks and the first datasource's provider; none of either when Prisma cannot say. */
 export function readConfig(files: readonly SchemaFile[]) {
-  return Effect.try((): unknown =>
-    JSON.parse(
-      get_config(
-        JSON.stringify({
-          prismaSchema: files.map((f) => [f.path, f.content]),
-          ignoreEnvVarErrors: true,
-          env: {},
-        }),
-      ),
-    ),
-  ).pipe(
+  return Effect.try((): unknown => JSON.parse(configJson(files))).pipe(
     Effect.orElseSucceed(() => null),
     Effect.map((json) => {
       const result = PrismaConfig.safeParse(json)
@@ -180,5 +183,191 @@ export function parseSchema(files: readonly SchemaFile[]) {
       })
     }
     return { dmmf: result, ...(yield* readConfig(files)) }
+  })
+}
+
+const EnvValue = z
+  .union([
+    z
+      .object({
+        fromEnvVar: z.null().meta({
+          description: 'No variable: the setting is written out.',
+          example: null,
+        }),
+        value: z.string().meta({ description: 'The text written.', example: '../generated/zod' }),
+      })
+      .meta({
+        description: 'A setting written out as a text',
+        example: { fromEnvVar: null, value: '../generated/zod' },
+      }),
+
+    z
+      .object({
+        fromEnvVar: z.string().meta({
+          description: 'The variable `env("NAME")` names.',
+          example: 'ZOD_OUTPUT',
+        }),
+        value: z.null().meta({
+          description: "Not read here: the variable is the caller's to read.",
+          example: null,
+        }),
+      })
+      .meta({
+        description: 'A setting written as `env("NAME")`',
+        example: { fromEnvVar: 'ZOD_OUTPUT', value: null },
+      }),
+  ])
+  .meta({
+    description: 'A setting of a block as written: a text, or the variable `env()` names',
+    example: { fromEnvVar: null, value: '../generated/zod' },
+  })
+
+const ConfigValue = z.union([z.string(), z.array(z.string())]).meta({
+  description: 'A setting of a generator block: a text, which a boolean is written as, or a list.',
+  example: 'true',
+})
+
+export const GeneratorDeclaration = z
+  .object({
+    name: z.string().meta({ description: 'The name of the block.', example: 'Hekireki-Zod' }),
+    provider: EnvValue.meta({
+      description: 'The `provider` of the block.',
+      example: { fromEnvVar: null, value: 'hekireki-zod' },
+    }),
+    output: EnvValue.nullable().meta({
+      description: 'The `output` of the block, or null without one.',
+      example: { fromEnvVar: null, value: '../generated/zod' },
+    }),
+    config: z.record(z.string(), ConfigValue).meta({
+      description: 'Every other setting of the block, by its name.',
+      example: { type: 'true' },
+    }),
+    previewFeatures: z.array(z.string()).meta({
+      description: 'The `previewFeatures` of the block.',
+      example: [],
+    }),
+    sourceFilePath: z.string().meta({
+      description: 'The schema file that declares the block.',
+      example: '/app/prisma/schema.prisma',
+    }),
+  })
+  .meta({
+    description:
+      'A generator block whole, as `get_config` writes it: what Prisma hands the generator, before `output` is resolved',
+    example: {
+      name: 'Hekireki-Zod',
+      provider: { fromEnvVar: null, value: 'hekireki-zod' },
+      output: { fromEnvVar: null, value: '../generated/zod' },
+      config: { type: 'true' },
+      previewFeatures: [],
+      sourceFilePath: '/app/prisma/schema.prisma',
+    },
+  })
+
+const DatasourceDeclaration = z
+  .object({
+    name: z.string().meta({ description: 'The name of the block.', example: 'db' }),
+    provider: z
+      .enum([
+        'mysql',
+        'mongodb',
+        'sqlite',
+        'postgresql',
+        'postgres',
+        'prisma+postgres',
+        'sqlserver',
+        'cockroachdb',
+      ])
+      .meta({ description: 'The `provider` as written.', example: 'postgresql' }),
+    activeProvider: z
+      .enum(['mysql', 'mongodb', 'sqlite', 'postgresql', 'sqlserver', 'cockroachdb'])
+      .meta({ description: 'The connector the provider stands for.', example: 'postgresql' }),
+    schemas: z.array(z.string()).meta({
+      description: 'The `schemas` of the block, none without the setting.',
+      example: [],
+    }),
+    sourceFilePath: z.string().meta({
+      description: 'The schema file that declares the block.',
+      example: '/app/prisma/schema.prisma',
+    }),
+  })
+  .meta({
+    description: 'A datasource block whole, as `get_config` writes it and Prisma hands a generator',
+    example: {
+      name: 'db',
+      provider: 'postgresql',
+      activeProvider: 'postgresql',
+      schemas: [],
+      sourceFilePath: '/app/prisma/schema.prisma',
+    },
+  })
+
+const PrismaBlocks = z
+  .object({
+    config: z
+      .object({
+        generators: z.array(GeneratorDeclaration).meta({
+          description: 'The generator blocks in declaration order.',
+          example: [],
+        }),
+        datasources: z.array(DatasourceDeclaration).meta({
+          description: 'The datasource blocks in declaration order.',
+          example: [],
+        }),
+      })
+      .meta({
+        description: 'The parsed configuration blocks.',
+        example: { generators: [], datasources: [] },
+      }),
+    errors: z
+      .array(
+        z
+          .object({
+            message: z.string().meta({
+              description: 'What the engine rejects, with the lines it is in.',
+              example: 'error: Argument "provider" is missing in generator block "zod".',
+            }),
+          })
+          .meta({
+            description: 'One thing the engine rejects in the blocks',
+            example: { message: 'error: Argument "provider" is missing in generator block "zod".' },
+          }),
+      )
+      .meta({
+        description: 'What the engine rejects in the blocks; it then answers with no block.',
+        example: [],
+      }),
+  })
+  .meta({
+    description: 'The get_config result of prisma-schema-wasm, every block read whole',
+    example: { config: { generators: [], datasources: [] }, errors: [] },
+  })
+
+/**
+ * The generator and datasource blocks whole, in declaration order: what Prisma hands a generator
+ * beside the DMMF, and what `hekireki generate` hands it. Where `readConfig` answers with none or
+ * drops a block it cannot read, this fails, with what the engine says of the blocks it rejects: a
+ * generator left out here would be one that silently did not run.
+ */
+export function readBlocks(files: readonly SchemaFile[]) {
+  return Effect.gen(function* () {
+    const json = yield* Effect.try({
+      try: (): unknown => JSON.parse(configJson(files)),
+      catch: (error) => new SchemaInvalidError({ message: errorMessage(error) }),
+    })
+    const result = PrismaBlocks.safeParse(json)
+    if (!result.success) {
+      return yield* new SchemaInvalidError({
+        message: `The blocks of the schema do not read: ${issueLines(result.error.issues).join('; ')}`,
+      })
+    }
+    if (result.data.errors.length > 0) {
+      return yield* new SchemaInvalidError({
+        message: stripVTControlCharacters(
+          result.data.errors.map((rejected) => rejected.message).join('\n'),
+        ).trim(),
+      })
+    }
+    return result.data.config
   })
 }

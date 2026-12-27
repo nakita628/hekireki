@@ -86,6 +86,16 @@ Details: [Database and documents](https://github.com/nakita628/hekireki/blob/mai
 
 Details: [API](https://github.com/nakita628/hekireki/blob/main/docs/api.md).
 
+## Generate
+
+```bash
+npx hekireki generate
+```
+
+The hekireki generators of the schema, run without `prisma generate`: the same files, with no
+Prisma CLI in the project. The Prisma Client stays `prisma generate`'s. Details:
+[Generate](https://github.com/nakita628/hekireki/blob/main/docs/generate.md).
+
 ## Studio
 
 ```bash
