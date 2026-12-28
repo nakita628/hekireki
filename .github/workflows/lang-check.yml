@@ -125,7 +125,7 @@ jobs:
       - if: matrix.lang == 'exposed'
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
         with:
-          gradle-version: '9.7.1'
+          gradle-version: '9.9.4'
       # The efcore and exposed legs compare the model against the schema Prisma Migrate creates,
       # and read and write it, on the PostgreSQL the runner image ships (installed, not started).
       # The server only lives as long as the job, so its password is no secret. The exposed
