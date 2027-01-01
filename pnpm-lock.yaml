@@ -440,7 +440,7 @@ importers:
         version: 8.1.0-2.59be4fda12412a79eeb9c2ae727b6aa723593323
       acorn:
         specifier: ^8.19.0
-        version: 8.19.0
+        version: 8.19.2
       cuid:
         specifier: ^3.0.0
         version: 3.0.0
@@ -4358,8 +4358,8 @@ packages:
   '@yuku-toolchain/types@0.19.0':
     resolution: {integrity: sha512-tFkNbsP4WXX9UMUC5syJGdK9dPMLK0PPaIuXCcCYH75sZ8MrebfBZ2XvCILRTw8AgLivSSCfDa4R67iYBDa4Kg==}
 
-  acorn@8.19.0:
-    resolution: {integrity: sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==}
+  acorn@8.19.2:
+    resolution: {integrity: sha512-UlXz1bm+5jr58+6wbIbp2doUeFW8j+aQzLQjdP5o3jymYJ4GzQcYgqEKrMXG+4GSaQ3UB6pF6TmtxQwLmLq6gA==}
     engines: {node: '>=0.4.0'}
     hasBin: true
 
@@ -10662,7 +10662,7 @@ snapshots:
 
   '@yuku-toolchain/types@0.19.0': {}
 
-  acorn@8.19.0: {}
+  acorn@8.19.2: {}
 
   actionlint@2.0.6: {}
 
