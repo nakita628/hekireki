@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: seed
@@ -37,7 +37,7 @@ jobs:
           --health-timeout 5s
           --health-retries 20
       mysql:
-        image: mysql:8.4
+        image: mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
         env:
           MYSQL_ROOT_PASSWORD: root
           MYSQL_DATABASE: seed
@@ -50,7 +50,7 @@ jobs:
           --health-retries 30
       # MariaDB converts text to numbers otherwise than MySQL, which the check tells apart.
       mariadb:
-        image: mariadb:10.11
+        image: mariadb:10.11@sha256:c337adf7a93246ddfda55015e45c8c7a0c7cb04674e4fcde7f8c471dd4f1cf71
         env:
           MARIADB_ROOT_PASSWORD: root
           MARIADB_DATABASE: seed
