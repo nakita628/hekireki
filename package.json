@@ -44,7 +44,7 @@
     "pg": "^8.23.1",
     "textlint": "^15.8.0",
     "textlint-rule-terminology": "^5.2.16",
-    "vite-plus": "1.4.0"
+    "vite-plus": "1.12.0"
   },
   "packageManager": "pnpm@11.25.0"
 }
