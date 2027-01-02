@@ -55,7 +55,7 @@ An edit to the client shows in the open page; an edit to the API (`src/studio/ap
 
 The test suite is split into two Vitest projects:
 
-- **`unit`** — `packages/hekireki/src/**/*.test.ts`. Owns the byte-equality codegen contract (`toBe` / `toStrictEqual` exact matches). Needs no toolchain beyond Node. `src/core/example.test.ts` runs every generator on `example/schema.prisma` and compares against the committed `example/generated/` byte for byte, so a change to what a generator writes fails there until `pnpm example` refreshes the golden files and the diff is committed with the change.
+- **`unit`** — `packages/hekireki/src/**/*.test.ts`. Owns the byte-equality codegen contract (`toBe` / `toStrictEqual` exact matches). Needs no toolchain beyond Node. `src/core/example.test.ts` runs every generator on `example/schema.prisma` and compares against the committed `example/generated/` byte for byte, so a change to what a generator writes fails there until `pnpm example` refreshes the golden files and the diff is committed with the change. The golden files are written by `prisma generate` and the test runs `hekireki generate`, so it also holds the two to the same output.
 - **`lang`** — `test/lang/*.test.ts`. Regenerates `test/harness/*` from `test/prisma/schema.prisma` and verifies the output against the **real** toolchains (currently Go, Rust, Python, Elixir, Ruby, PHP, TypeScript, C#, and Kotlin). This is what a string comparison cannot see: recursive struct embedding, bad column attributes, malformed associations.
 
 Toolchains you don't have installed are skipped locally with a note — CI runs the full matrix, so you don't need every language installed to contribute. The C# check (`test/lang/efcore.test.ts`) also compares the generated EF Core model with the schema Prisma Migrate creates, on a PostgreSQL server you name with `HEKIREKI_EFCORE_PG` (a connection string without a database, such as `Host=localhost;Username=postgres;Password=postgres`); without it, those steps are skipped. The Kotlin check (`test/lang/exposed.test.ts`) does the same for the generated Exposed tables with Gradle and JDK 21, on the server named by `HEKIREKI_EXPOSED_PG` (a JDBC URL without a database, such as `jdbc:postgresql://localhost:5432/?user=postgres&password=postgres`). Run a single language with `pnpm exec vp test --project lang test/lang/gorm.test.ts`.
@@ -113,13 +113,14 @@ packages/hekireki/src/
 ├── sql/         # What er-sql leaves to this package: laying a statement out for reading (sql-formatter) and SQLite's type affinity. The parser and analyzer, statement splitting, identifier quoting and placeholders are er-sql's
 ├── helper/      # composition of the modules above — the per-target codegen logic lives here, with what the validation generators share
 ├── generator/   # assembles helper output into files
-├── core/        # Prisma generator entrypoints (options → generate → emit)
+├── core/        # Prisma generator entrypoints (options → generate → emit); index.ts lists every one by its provider
 ├── bin/         # CLI shims registered as prisma generator providers
+├── generate/    # `hekireki generate`: the generator blocks of a schema run in this process, each handed what `prisma generate` hands it
 ├── emit/        # file-writing boundary (the only place with I/O side effects)
 ├── format/      # oxfmt formatting for TypeScript output
 ├── database/    # where a database URL comes from (--url, hekireki.config.ts, prisma.config.ts, .env) and the driver that opens it (PostgreSQL, MySQL, SQLite, libSQL), shared by studio, seed and migrate
 │   └── domain/    # pure: the URL as text (the dialect, which place wins, how it is shown) and a driver's result as Driver answers it; no Effect, no I/O
-├── schema/      # the Prisma schema as studio, seed and migrate read it: the files (down through a schema directory), getDMMF, the datasource and generator blocks; path.ts finds it and the Prisma config as Prisma does, apart from the engine so `--help` stays light
+├── schema/      # the Prisma schema as generate, studio, seed and migrate read it: the files (down through a schema directory), getDMMF, the datasource and generator blocks; path.ts finds it and the Prisma config as Prisma does, apart from the engine so `--help` stays light
 ├── migrate/     # `hekireki migrate check` and `plan`: DMMF and the database's catalogue → count queries (read through the CTEs of the fixes the Studio decisions make, `.hekireki/migrate.json`) → report, or the fixes as SQL, written into Prisma's migration.sql with `--migration`
 │   ├── domain/    # pure: expected tables, the catalogue's rows as tables, conversions, checks, fixes (`fixes/`), advice, the rewritten migration, the plan; no Effect, no I/O
 │   └── adapter/   # what reaches outside: the Prisma schema engine and the connection it is given, catalogue queries, the decisions file, the migrations directory, backups, a rehearsal
@@ -232,7 +233,7 @@ Most of these are enforced by `pnpm exec vp lint` (the oxlint plugin in `package
 New targets (a new ORM, validator, or language) are the biggest contributions we take — and the most design-sensitive. Please:
 
 1. **Open an issue first** describing the target, its official docs, and a sketch of the generated output for a small schema.
-2. Mirror the existing structure: `bin/<target>.ts` → `core/<target>.ts` → `generator/<target>.ts` → `helper/<target>.ts`, with unit tests at every layer.
+2. Mirror the existing structure: `bin/<target>.ts` → `core/<target>.ts` → `generator/<target>.ts` → `helper/<target>.ts`, with unit tests at every layer, and list the generator in `core/index.ts`: `prisma generate` and `hekireki generate` both run it from there.
 3. Cover the hard schema shapes — `test/prisma/schema.prisma` shows what every generator must survive: every scalar type, enum defaults, `@map`/`@@map`, self-relations, two relations to the same model, composite primary keys, implicit many-to-many join tables (Prisma's `A`/`B` columns), `uuid(7)`/`ulid()` defaults, and reserved-word field names.
 4. Add a language check leg (a generator block in `test/prisma/schema.prisma` + `test/harness/<target>/` + `test/lang/<target>.test.ts` + a `Lang Check` matrix entry) so the generated code is compiled against the real toolchain in CI.
 

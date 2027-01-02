@@ -185,6 +185,63 @@ function studio() {
   )
 }
 
+const generateFlags = {
+  schema: studioFlags.schema,
+  generator: Flag.String('generator').pipe(
+    Flag.withAlias('g'),
+    Flag.withDescription(
+      'Run only the generator block of this name; give the flag again for another (default: every block whose provider is a hekireki generator)',
+    ),
+    Flag.withMetavar('name'),
+    Flag.atLeast(0),
+  ),
+}
+
+// The generators pull in the Prisma schema engine and every target's templates, so they are
+// imported when the command runs.
+function runGenerateCommand(args: Command.Command.Config.Infer<typeof generateFlags>) {
+  return Effect.gen(function* () {
+    const schemaPath = yield* resolveSchemaPath(args.schema, [COMMAND_NAME, 'generate'])
+    const { generateBanner, runGenerate } = yield* Effect.promise(
+      () => import('../generate/index.js'),
+    )
+    const report = yield* runGenerate({
+      schemaPath,
+      cwd: process.cwd(),
+      only: args.generator,
+    }).pipe(Effect.mapError((error) => new CliError.UserError({ cause: error.message })))
+    yield* Console.log(generateBanner(report, process.cwd()))
+    const failed = report.generators.filter((generator) => generator.error !== null).length
+    if (failed > 0) {
+      yield* new CliError.UserError({
+        cause: `${failed} generator${failed === 1 ? '' : 's'} failed.`,
+      })
+    }
+  })
+}
+
+function generate() {
+  return Command.make('generate', generateFlags, runGenerateCommand).pipe(
+    Command.withDescription(
+      "Run the schema's hekireki generators in this process, without `prisma generate`: each block whose provider is one of hekireki's, with the options Prisma would hand it",
+    ),
+    Command.withExamples([
+      {
+        command: `${COMMAND_NAME} generate`,
+        description: `Run every hekireki generator block of ./${DEFAULT_SCHEMA_PATHS[0]}`,
+      },
+      {
+        command: `${COMMAND_NAME} generate --schema prisma/schema`,
+        description: 'Read a multi-file schema: every .prisma file of the directory, together',
+      },
+      {
+        command: `${COMMAND_NAME} generate -g Hekireki-Zod -g Hekireki-ER`,
+        description: 'Run two blocks by their names and leave the others',
+      },
+    ]),
+  )
+}
+
 const seedFlags = {
   config: Flag.String('config').pipe(
     Flag.withAlias('c'),
@@ -482,7 +539,7 @@ function migrate() {
 function cli() {
   return Command.make(COMMAND_NAME).pipe(
     Command.withDescription('⚡️ Prisma schema tools'),
-    Command.withSubcommands([studio(), seed(), migrate()]),
+    Command.withSubcommands([generate(), studio(), seed(), migrate()]),
   )
 }
 

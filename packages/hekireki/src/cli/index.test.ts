@@ -76,9 +76,62 @@ GLOBAL FLAGS
   --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)
 
 SUBCOMMANDS
-  studio     Open Hekireki Studio: ER diagram, docs, model data and SQL for a Prisma schema
-  seed       Fill the database with faker rows that follow the schema: relations, enums, unique keys and date ranges
-  migrate    Data checks and fixes for a schema migration`
+  generate    Run the schema's hekireki generators in this process, without \`prisma generate\`: each block whose provider is one of hekireki's, with the options Prisma would hand it
+  studio      Open Hekireki Studio: ER diagram, docs, model data and SQL for a Prisma schema
+  seed        Fill the database with faker rows that follow the schema: relations, enums, unique keys and date ranges
+  migrate     Data checks and fixes for a schema migration`
+
+const GENERATE_HELP = `DESCRIPTION
+  Run the schema's hekireki generators in this process, without \`prisma generate\`: each block whose provider is one of hekireki's, with the options Prisma would hand it
+
+USAGE
+  hekireki generate [flags]
+
+FLAGS
+  --schema, -s schema.prisma|dir    Path to schema.prisma or a directory of .prisma files (default: \`schema\` in prisma.config.ts, then prisma/schema.prisma, then schema.prisma)
+  --generator, -g name              Run only the generator block of this name; give the flag again for another (default: every block whose provider is a hekireki generator)
+
+GLOBAL FLAGS
+  --help, -h                                                          Show help information
+  --version, -v                                                       Show version information
+  --wizard                                                            Start wizard mode for a command
+  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)
+  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)
+
+EXAMPLES
+  # Run every hekireki generator block of ./prisma/schema.prisma
+  hekireki generate
+
+  # Read a multi-file schema: every .prisma file of the directory, together
+  hekireki generate --schema prisma/schema
+
+  # Run two blocks by their names and leave the others
+  hekireki generate -g Hekireki-Zod -g Hekireki-ER`
+
+// A block of Prisma's own beside two of hekireki's, as a project's schema has them.
+const GENERATE_SCHEMA = `generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+generator zod {
+  provider = "hekireki-zod"
+  output   = "../src/zod"
+}
+
+generator er {
+  provider = "hekireki-er"
+  output   = "../docs/er.md"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id Int @id
+}
+`
 
 const STUDIO_HELP = `DESCRIPTION
   Open Hekireki Studio: ER diagram, docs, model data and SQL for a Prisma schema
@@ -251,7 +304,7 @@ describe('hekireki', () => {
   })
 
   describe('hekireki --help', () => {
-    it('lists the studio, seed and migrate subcommands', async () => {
+    it('lists the generate, studio, seed and migrate subcommands', async () => {
       const { exit, out, err } = await cli(['--help'])
       expect(Exit.isSuccess(exit)).toBe(true)
       expect(out).toBe(ROOT_HELP)
@@ -453,6 +506,150 @@ describe('hekireki', () => {
       expect(out).toBe('')
       expect(err).toBe(
         '\nERROR\n  Config not found: missing.ts\n   Check the path passed to --config.',
+      )
+    })
+  })
+
+  describe('hekireki generate', () => {
+    it('documents its flags and examples', async () => {
+      const { exit, out, err } = await cli(['generate', '--help'])
+      expect(Exit.isSuccess(exit)).toBe(true)
+      expect(out).toBe(GENERATE_HELP)
+      expect(err).toBe('')
+    })
+
+    it.each([
+      [['generate', '--generator'], 'Missing value for flag --generator. Expected: name'],
+      [['generate', '--nope'], 'Unrecognized flag: --nope in command hekireki generate'],
+      [['generate', 'zod'], 'Unexpected positional argument: "zod"'],
+    ])('rejects %j while reading the command line: %s', async (args, message) => {
+      const { exit, out, err } = await cli(args)
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(out).toBe(GENERATE_HELP)
+      expect(err).toBe(`\nERROR\n  ${message}`)
+    })
+
+    it('runs the hekireki generators of the schema Prisma reads, and says where each wrote', async () => {
+      const dir = tmp()
+      mkdirSync(path.join(dir, 'prisma'))
+      writeFileSync(path.join(dir, 'prisma', 'schema.prisma'), GENERATE_SCHEMA)
+      process.chdir(dir)
+      const { exit, out, err } = await cli(['generate'])
+      expect(Exit.isSuccess(exit)).toBe(true)
+      expect(out).toBe(
+        [
+          '⚡️ Ran 2 generators',
+          `   Schema: ${path.join(dir, 'prisma', 'schema.prisma')}`,
+          '   ✓ Hekireki-Zod to src/zod',
+          '   ✓ Hekireki-ER to docs/er.md',
+          '   Left to prisma generate: client (prisma-client)',
+        ].join('\n'),
+      )
+      expect(err).toBe('')
+      expect(readFileSync(path.join(dir, 'src', 'zod', 'index.ts'), 'utf8'))
+        .toBe(`import * as z from 'zod'
+
+export const UserSchema = z.object({
+  id: z.number(),
+})
+`)
+      expect(readFileSync(path.join(dir, 'docs', 'er.md'), 'utf8')).toBe(
+        '```mermaid\nerDiagram\n    User {\n        int id PK\n    }\n```',
+      )
+      // The Prisma Client is Prisma's to write.
+      expect(existsSync(path.join(dir, 'src', 'generated'))).toBe(false)
+    })
+
+    it('runs the blocks --generator names, given once or again', async () => {
+      const dir = tmp()
+      mkdirSync(path.join(dir, 'prisma'))
+      writeFileSync(path.join(dir, 'prisma', 'schema.prisma'), GENERATE_SCHEMA)
+      process.chdir(dir)
+      const one = await cli(['generate', '--generator', 'er'])
+      expect(Exit.isSuccess(one.exit)).toBe(true)
+      expect(one.out).toBe(
+        [
+          '⚡️ Ran 1 generator',
+          `   Schema: ${path.join(dir, 'prisma', 'schema.prisma')}`,
+          '   ✓ Hekireki-ER to docs/er.md',
+        ].join('\n'),
+      )
+      expect(existsSync(path.join(dir, 'src', 'zod'))).toBe(false)
+      const two = await cli(['generate', '-g', 'er', '-g', 'zod'])
+      expect(Exit.isSuccess(two.exit)).toBe(true)
+      // In the order the schema declares them, whichever was named first.
+      expect(two.out).toBe(
+        [
+          '⚡️ Ran 2 generators',
+          `   Schema: ${path.join(dir, 'prisma', 'schema.prisma')}`,
+          '   ✓ Hekireki-Zod to src/zod',
+          '   ✓ Hekireki-ER to docs/er.md',
+        ].join('\n'),
+      )
+    })
+
+    it('prints the report and fails when a generator fails', async () => {
+      const dir = tmp()
+      const schema = path.join(dir, 'schema.prisma')
+      writeFileSync(
+        schema,
+        'generator zod {\n  provider = "hekireki-zod"\n}\n\ngenerator er {\n  provider = "hekireki-er"\n  output   = "er.md"\n}\n\nmodel User {\n  id Int @id\n}\n',
+      )
+      // An output outside the working directory is shown whole.
+      const { exit, out, err } = await cli(['generate', '--schema', schema])
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(out).toBe(
+        [
+          '⚡️ Ran 2 generators, 1 failed',
+          `   Schema: ${schema}`,
+          '   ✗ Hekireki-Zod: output is required for Hekireki-Zod. Please specify output in your generator config.',
+          `   ✓ Hekireki-ER to ${path.join(dir, 'er.md')}`,
+        ].join('\n'),
+      )
+      expect(err).toBe('\nERROR\n  1 generator failed.')
+      expect(existsSync(path.join(dir, 'er.md'))).toBe(true)
+    })
+
+    it('says what to add where the schema has no hekireki generator', async () => {
+      const dir = tmp()
+      writeFileSync(path.join(dir, 'schema.prisma'), 'model User {\n  id Int @id\n}\n')
+      process.chdir(dir)
+      const { exit, out, err } = await cli(['generate'])
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(out).toBe('')
+      expect(err).toBe(
+        `\nERROR\n  No hekireki generator to run in ${path.join(dir, 'schema.prisma')}.\n   Add a generator block whose provider is one of hekireki's, such as "hekireki-zod": the README lists them.`,
+      )
+    })
+
+    it('names the block --generator asks for that the schema does not declare', async () => {
+      const dir = tmp()
+      mkdirSync(path.join(dir, 'prisma'))
+      writeFileSync(path.join(dir, 'prisma', 'schema.prisma'), GENERATE_SCHEMA)
+      process.chdir(dir)
+      const { exit, out, err } = await cli(['generate', '-g', 'Hekireki-Zod'])
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(out).toBe('')
+      expect(err).toBe(
+        `\nERROR\n  No generator named "Hekireki-Zod" in ${path.join(dir, 'prisma', 'schema.prisma')}.\n   The schema declares: client, zod, er.`,
+      )
+      expect(existsSync(path.join(dir, 'src'))).toBe(false)
+    })
+
+    it('reports a missing explicit schema, and where it looked when none is named', async () => {
+      const dir = tmp()
+      process.chdir(dir)
+      const named = await cli(['generate', '--schema', 'nope.prisma'])
+      expect(Exit.isFailure(named.exit)).toBe(true)
+      expect(named.out).toBe('')
+      expect(named.err).toBe(
+        '\nERROR\n  Schema not found: nope.prisma\n   Check the path passed to --schema.',
+      )
+      const unnamed = await cli(['generate'])
+      expect(Exit.isFailure(unnamed.exit)).toBe(true)
+      expect(unnamed.out).toBe(GENERATE_HELP)
+      expect(unnamed.err).toBe(
+        '\nERROR\n  No Prisma schema found (looked for `schema` in prisma.config.ts, then prisma/schema.prisma, schema.prisma).\n   Pass --schema <path> to point at your schema.prisma or a directory of .prisma files.',
       )
     })
   })

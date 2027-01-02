@@ -6,7 +6,8 @@ installation, the quick start and the table of every generator with its options.
 
 ## Generators
 
-Each is a `generator` block of `schema.prisma`, run by `prisma generate`.
+Each is a `generator` block of `schema.prisma`, run by `prisma generate` or by
+[`hekireki generate`](generate.md).
 
 | Page                                                | What it covers                                                                                                                                                                                                                            |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -19,10 +20,11 @@ Each is a `generator` block of `schema.prisma`, run by `prisma generate`.
 
 ## Commands
 
-| Page                | What it covers                                                                                              |
-| ------------------- | ----------------------------------------------------------------------------------------------------------- |
-| [Studio](studio.md) | `hekireki studio`: the schema and the database in the browser, and the databases it connects to.            |
-| [Seed](seed.md)     | `hekireki seed`: rows for every model, from `hekireki.config.ts`, through Prisma Client or as a SQL script. |
+| Page                    | What it covers                                                                                                               |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| [Generate](generate.md) | `hekireki generate`: the hekireki generators of the schema, run without `prisma generate`, and what is left to it; Prisma 8. |
+| [Studio](studio.md)     | `hekireki studio`: the schema and the database in the browser, and the databases it connects to.                             |
+| [Seed](seed.md)         | `hekireki seed`: rows for every model, from `hekireki.config.ts`, through Prisma Client or as a SQL script.                  |
 
 ## Pictures
 
