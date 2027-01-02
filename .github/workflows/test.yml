@@ -21,7 +21,7 @@ jobs:
     # seed-db.yml; move the tag with @libsql/client in the root package.json.
     services:
       libsql:
-        image: ghcr.io/tursodatabase/libsql-server:v0.24.33
+        image: ghcr.io/tursodatabase/libsql-server:v0.24.33@sha256:f8ca0134cdded747793888e48591aece07647d9d598d3ac229aabfa93159ca88
         ports:
           - 8080:8080
     steps:
